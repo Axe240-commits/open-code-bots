@@ -208,8 +208,10 @@ export function createLimits(options: Options) {
 
   /** Whether a known session still counts for the same bot or team. Forgets it otherwise. */
   async function isStill(sessionID: string, entry: Entry, session: Session | null | undefined): Promise<boolean> {
+    // A subtask that is being cleaned up has no owner any more, but its session never gets another one.
+    if (entry.member && !options.owner(sessionID)) return true;
     const place = await placeOf(sessionID, session);
-    // Without an answer the own records decide. A deleted subtask is not listed there any more.
+    // Without an answer the own records decide.
     const owner = options.owner(sessionID) ?? options.owner(entry.root);
     const same = place === "unknown" || !session ? (session === undefined && entry.member) || (!!owner && limitKey(owner) === entry.key) : place?.key === entry.key;
     if (!same) forget(sessionID);
@@ -537,8 +539,9 @@ export function createLimits(options: Options) {
         if (over.has(sessionID) || !limits.has(key)) return;
         if (!sessions.has(sessionID)) {
           // From before the start: without an entry it is not known what was counted.
-          if (late) return;
+          if (late || counted.has(sessionID)) return;
           const place = placeFor(owner, sessionID);
+          counted.set(sessionID, []);
           sessions.set(sessionID, { ...place, active: isRunning(session), began: number(session.time?.busy) ?? 0, total: NO_USAGE, member: true });
           if (!runs.has(place.root) && isWorking(place.root)) runs.set(place.root, { tokens: 0, cost: 0 });
         }

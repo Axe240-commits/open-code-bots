@@ -520,6 +520,8 @@ try {
     const count = (await runsOf(limited.id)).length;
     console.log(`  Heute gezählt: ${JSON.stringify(used)}, Läufe in der Historie: ${count}`);
     assert.equal(used.runs, count);
+    // Der Subagent (120) steht nicht in der Historie des Bots.
+    assert.equal(used.tokens, (await runsOf(limited.id)).reduce((sum, run) => sum + run.usage.input + run.usage.output, 120));
     await set({ dayRuns: count });
     await assert.rejects(rpc("run", { id: limited.id }), /Die Zahl der Läufe für heute ist erreicht/);
     assert.equal((await runsOf(limited.id)).length, count);
@@ -548,7 +550,8 @@ try {
     assert.deepEqual(teamRuns.map((run) => [run.kind, run.reason]).sort(), [["member", "limit-runTokens"], ["team", "limit-runTokens"]]);
     const { tokens, runs } = (await rpc("getLimits", { teamId: group.id })).used;
     console.log(`  Team heute: ${tokens} Tokens, ${runs} Lauf`);
-    assert.ok(tokens >= 120 && runs === 1);
+    // Historie und Limits zählen getrennt und müssen sich einig sein.
+    assert.deepEqual([tokens, runs], [teamRuns.reduce((sum, run) => sum + run.usage.input + run.usage.output, 0), 1]);
     await rpc("removeTeam", { id: group.id });
     await rpc("remove", { id: member.id });
     await rpc("remove", { id: lead.id });

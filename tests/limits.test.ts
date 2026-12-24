@@ -397,6 +397,25 @@ describe("the watchdog", () => {
     await limits.close();
   });
 
+  it("counts a subtask once when it is cleaned up before its end has arrived (W230)", async () => {
+    const member = { kind: "member" as const, agentId: "m", teamId: "t", name: "" };
+    let owner: typeof member | null = member;
+    const session: any = { ...total(0), time: { busy: 5 } };
+    const { limits, send } = make({ s: session }, { owner: () => owner, sessions: () => [] });
+    await limits.load();
+    await limits.set("team:t", { dayTokens: 1_000 });
+    await send("execution.started", 5);
+    await send("usage.updated", undefined, total(120));
+    Object.assign(session, total(120), { time: { busy: 5, idle: 6 } });
+    const ended = send("execution.interrupted");
+    limits.observe("s", member, session);
+    owner = null;
+    limits.gone("s");
+    await ended;
+    expect((await limits.get("team:t")).used).toMatchObject({ tokens: 120 });
+    await limits.close();
+  });
+
   it("goes on watching a subtask whose deletion has failed (W230)", async () => {
     const owner = { kind: "member" as const, agentId: "m", teamId: "t", name: "" };
     const session = { ...total(5), time: { busy: 5 } };
