@@ -3,6 +3,15 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K80 preserves the repair journal on failed finalState proof with unchanged config and skill/memory/automation checks",
+  "K82 blocks missing target without ownership proof and accepts explicit journalized deletion in recovery",
+  "W109 treats missing, null and unknown automation statuses as unconfirmed",
+  "W112 rejects malformed automation list shapes and accepts only valid empty lists",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

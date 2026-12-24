@@ -901,4 +901,42 @@ export const MESSAGES_DE: Record<string, string> = {
     "Die Antwort des Hosts ist unbrauchbar.",
   "“{{name}}” has started this subagent and is not allowed to do this, so the subagent is not either.":
     "„{{name}}“ hat diesen Subagenten gestartet und darf das nicht, deshalb darf es auch der Subagent nicht.",
+  "routines.json contains invalid data. Nothing was changed.":
+    "routines.json enthält ungültige Daten. Es wurde nichts geändert.",
+  "The routines are not loaded yet.":
+    "Die Routinen sind noch nicht geladen.",
+  "The old automation could not be removed: {{error}}":
+    "Die alte Automation konnte nicht entfernt werden: {{error}}",
+  "There is no chat this routine could write to.":
+    "Es gibt keinen Chat, in den diese Routine schreiben könnte.",
+  "The automation was not created.":
+    "Die Automation wurde nicht angelegt.",
+  "The trigger of the routine is invalid.":
+    "Der Auslöser der Routine ist ungültig.",
+  "The routine has no task.":
+    "Die Routine hat keinen Auftrag.",
+  "This routine no longer exists.":
+    "Diese Routine gibt es nicht mehr.",
+  "There can be no more than {{count}} routines here.":
+    "Hier sind höchstens {{count}} Routinen möglich.",
+  "Routine":
+    "Routine",
+  "The routine contains invalid data and was not saved.":
+    "Die Routine enthält ungültige Daten und wurde nicht gespeichert.",
+  "OpenCode gives no answer.":
+    "OpenCode antwortet nicht.",
+  "The folder {{directory}} cannot be checked for an old automation of this routine.":
+    "Der Ordner {{directory}} lässt sich nicht auf eine alte Automation dieser Routine prüfen.",
+  "Automation {{id}} belongs to something else and was left alone. Save the routine to create a new one.":
+    "Die Automation {{id}} gehört zu etwas anderem und blieb unberührt. Speichere die Routine, um eine neue anzulegen.",
+  "The routine has been changed in the meantime. Reload it before you save – your older version was not applied.":
+    "Die Routine wurde inzwischen geändert. Lade sie neu, bevor du speicherst – deine ältere Fassung wurde nicht übernommen.",
+  "Agent":
+    "Agent",
+  "OpenCode is still creating the automation of this routine.":
+    "OpenCode legt die Automation dieser Routine noch an.",
+  "Automation {{id}} is noted for two routines, and OpenCode does not show it. Delete one of the two routines first.":
+    "Die Automation {{id}} ist für zwei Routinen vermerkt, und OpenCode zeigt sie nicht an. Lösche zuerst eine der beiden Routinen.",
+  "Chat {{sessionID}} does not belong to this bot or team; the routine was not set up there.":
+    "Der Chat {{sessionID}} gehört nicht zu diesem Agenten oder Team; die Routine wurde dort nicht eingerichtet.",
 };

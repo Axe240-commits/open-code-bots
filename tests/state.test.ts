@@ -20,6 +20,7 @@ function agent(id: string, name: string, previousSessions: string[] = []): Agent
     customSkills: [],
     memory: "",
     routine: null,
+    routines: [],
     templateId: "blank",
     created: 1,
     updated: 1,

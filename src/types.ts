@@ -37,6 +37,18 @@ export type RoutineView = RoutineInput & {
   lastOutcome?: string;
 };
 
+/** One of the routines of a bot or team. */
+export type RoutineEntry = RoutineInput & {
+  id: string;
+  name: string;
+  automationId: string | null;
+  status: "active" | "paused" | "done" | "off" | "waiting" | "missing" | "error";
+  error: string | null;
+  nextDueAt?: string;
+  lastRunAt?: string;
+  lastOutcome?: string;
+};
+
 export type CustomSkill = {
   id: string;
   name: string;
@@ -80,7 +92,11 @@ export type AgentView = AgentInput & {
   sessionID: string | null;
   sessionDirectory: string | null;
   previousSessions: string[];
+  /** The first routine, for the editor that knows only one. */
   routine: RoutineView | null;
+  routines: RoutineEntry[];
+  /** The bot was saved, but not its routines. */
+  routineError?: string;
   /** W49: ID of an open routine repair journal affecting this agent, if any. */
   repairTxId?: string | null;
 };

@@ -3,6 +3,14 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K108 rejects conflicting old/new automation ID representations and keeps the journal untouched",
+  "K109 keeps the old routine active when replacement session creation leaves a new open marker",
+  "K110 treats an own-marker automation with mismatching signature as unconfirmed and keeps its session",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

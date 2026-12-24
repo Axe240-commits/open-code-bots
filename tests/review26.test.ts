@@ -3,6 +3,14 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K127 a technical refreshed-baseline failure keeps the old active routine and never disables it",
+  "K128 a lost create response with an immediately empty list keeps the new session and old runtime",
+  "W164 returning to a still-valid original automation clears failed-attempt provenance and stale finalState",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

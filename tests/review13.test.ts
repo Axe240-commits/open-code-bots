@@ -3,6 +3,18 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K67 keeps an unconfirmed startup replacement automation journaled instead of disabling the routine",
+  "K68 handles lost automation delete and lead handoff responses without dropping repair evidence",
+  "W100 surfaces combined journal completion errors and recovers completion from verified final state",
+  "W93 restores the journaled name, old directory and model after a combined change with an archived session",
+  "W95 keeps rename usable for active and paused routines by remembering the confirmed automation name",
+  "W98 keeps confirmed previous chats when adopting a legacy replacement snapshot without previousSessions",
+  "W99 distinguishes expected replacement candidates, paused automations, conflicts and unknown ownership",
+]);
 
 const activeHarnesses = new Set<Harness>();
 async function newHarness(options: any = {}): Promise<Harness> {

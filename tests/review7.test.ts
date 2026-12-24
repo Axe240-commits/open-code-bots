@@ -3,6 +3,15 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "does not recreate the restored old automation on repeated restarts after a failed recovery persist",
+  "restores staged files and automation when agents.json persistence fails during removal",
+  "restores team instructions and lead handoff when automation deletion fails during agent removal",
+  "uses the actually recreated session when the old session was archived during compensation",
+]);
 
 let harness: Harness | undefined;
 

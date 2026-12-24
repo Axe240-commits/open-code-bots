@@ -3,6 +3,29 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { singleRoutine } from "../src/single-routine.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "accepts only exact automation not-found tags/codes when removing routines",
+  "compensates a failed normal save and keeps the journal when cleanup delete fails (K12)",
+  "does not recreate or unpause a routine when its status cannot be determined (K8)",
+  "does not swallow automation deletion errors",
+  "keeps chat history, routine and disk state unchanged when session creation fails in newChat (W35)",
+  "keeps the journal and leaked automation after a failed newChat persist and adopts it on restart (K12)",
+  "keeps the old routine mapping when automation deletion fails during newChat (K5)",
+  "keeps unknown when only the supplementary directory list succeeds (W27)",
+  "leaves memory and session unchanged when a routine change fails before memory is written (W34)",
+  "recovers a never-persisted agent with its session, survives missing agents.json and avoids duplicates",
+  "recreates the old active routine after a final persist failure and keeps runtime, disk and restart consistent (W41)",
+  "refuses to change or replace a paused routine instead of risking its paused state (K13)",
+  "repairs a confirmed missing automation but not an inconclusive query (W16)",
+  "reports a failed move rollback after an automation deletion failure with the actual session state",
+  "restores an existing routine when newChat persist fails but cleanup succeeds (K12/W41)",
+  "restores automation and session together on newChat persist failure and keeps history consistent (K15)",
+  "reverts the session move when deleting the old routine fails during agent save",
+]);
 
 let harness: Harness | undefined;
 
@@ -48,7 +71,10 @@ async function saveAgent(h: Harness, input: AgentInput): Promise<AgentView> {
 }
 
 async function saveExisting(h: Harness, id: string, input: AgentInput): Promise<AgentView> {
-  return (await h.rpc("save", { id, input })) as unknown as AgentView;
+  if (singleRoutine.kept) return (await h.rpc("save", { id, input })) as unknown as AgentView;
+  const { routines } = (await h.rpc("get", { id }).catch(() => ({ routines: [] }))) as unknown as AgentView;
+  const routineBase = routines[0] ? { id: routines[0].id, routine: routines[0] } : null;
+  return (await h.rpc("save", { id, input, routineBase })) as unknown as AgentView;
 }
 
 async function saveTeam(h: Harness, name: string, memberIDs: string[], leadID: string): Promise<TeamView> {
@@ -525,6 +551,7 @@ describe("routine lifecycle (W2/W3)", () => {
       id: created.id,
       input: makeAgent({ name: "Editor", routine: makeRoutine(), directory: newDir, memory: "Stand A" }),
       memoryBase: "Stand A",
+      routineBase: { id: created.routines[0]!.id, routine: created.routines[0] },
     });
     await waiting;
     await h.tool("memory", { action: "append", text: "neue Notiz" }, { agent: created.id });

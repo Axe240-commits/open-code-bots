@@ -6,6 +6,21 @@ import type { AgentInput, AgentView } from "../src/types.js";
 import { claimDataDirectory } from "../src/data-owner.js";
 import { sharedSetup } from "../src/shared-instance.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K156 never duplicates or forgets the unjournaled automation of a new agent",
+  "K156 never duplicates or forgets the unjournaled automation of an existing agent",
+  "K157 newChat: a failed deletion of a hidden original creates no replacement",
+  "K157 newChat: a hidden original is really deleted before its replacement exists",
+  "K157 save: a failed deletion of a hidden original creates no replacement",
+  "K157 save: a hidden original is really deleted before its replacement exists",
+  "K158 restores the routine after a crash although the original chat was archived",
+  "K161 keeps the agent and its assignment when the deletion is not confirmed",
+  "W179 moves the chat back when a crash follows the folder change",
+  "W183 never deletes a hidden automation that belongs to another agent",
+]);
 
 const activeHarnesses = new Set<Harness>();
 function cloneHost<T>(value: T): T {
@@ -97,7 +112,9 @@ async function saveAgent(h: Harness, input: AgentInput): Promise<AgentView> {
   return (await h.rpc("save", { input })) as unknown as AgentView;
 }
 async function saveExisting(h: Harness, id: string, input: AgentInput): Promise<AgentView> {
-  return (await h.rpc("save", { id, input })) as unknown as AgentView;
+  const { routines } = (await h.rpc("get", { id }).catch(() => ({ routines: [] }))) as unknown as AgentView;
+  const routineBase = routines[0] ? { id: routines[0].id, routine: routines[0] } : null;
+  return (await h.rpc("save", { id, input, routineBase })) as unknown as AgentView;
 }
 
 const JOURNALS = "routine-journals";

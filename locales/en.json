@@ -348,6 +348,7 @@
   "{{emoji}} {{name}}: error": "{{emoji}} {{name}}: error",
   "{{input}} tokens in, {{output}} out": "{{input}} tokens in, {{output}} out",
   "{{name}} (copy)": "{{name}} (copy)",
+  "{{name}} was saved, but the routine was not": "{{name}} was saved, but the routine was not",
   "{{name}} – the old history is kept.": "{{name}} – the old history is kept.",
   "{{read}} read, {{write}} written": "{{read}} read, {{write}} written",
   "👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log.": "👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log.",

@@ -3,6 +3,17 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K102 does not adopt a matching legacy deletion-recovery automation without provenance",
+  "K104 compensates the new chat session before restoring an archived/missing old routine, and keeps an unresolved marker open",
+  "W135 treats multiple marker matches as ambiguity even with a valid direct create ID",
+  "W137 compensates a restore session through the shared repair path when baseline capture fails",
+  "W138 validates JSON values, object shapes and cycles for code/event args and automation state",
+  "W140 keeps journals with inconsistent provenance or conflicting creation markers open",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

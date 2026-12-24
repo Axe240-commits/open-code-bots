@@ -3,6 +3,18 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K98 rejects an unconfirmed post-create empty list and never trusts a syntactically valid fake ID",
+  "K99 requires a durably stored baseline before create and refuses signature adoption without provenance",
+  "W129 keeps creation markers until a durable outcome and clears them after persist, confirmed removal or persisted repair",
+  "W130 records durable session repairs for failed newChat and routine-save cleanup",
+  "W132 validates model formats, resource ID formats and JSON code args per the host contract",
+  "W133 accepts a persisted replacement with confirmed original session steps and cleaned previous history",
+  "W134 treats a concurrent matching unmarked automation as unverified ambiguity, never adopting or deleting it",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

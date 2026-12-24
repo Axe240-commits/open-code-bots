@@ -348,6 +348,7 @@
   "{{emoji}} {{name}}: error": "{{emoji}} {{name}}: Fehler",
   "{{input}} tokens in, {{output}} out": "{{input}} Token rein, {{output}} raus",
   "{{name}} (copy)": "{{name}} (Kopie)",
+  "{{name}} was saved, but the routine was not": "{{name}} wurde gespeichert, die Routine aber nicht",
   "{{name}} – the old history is kept.": "{{name}} – der alte Verlauf bleibt erhalten.",
   "{{read}} read, {{write}} written": "{{read}} gelesen, {{write}} geschrieben",
   "👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log.": "👥 So arbeitet das Team: Der Lead zerlegt die Aufgabe, delegiert Teilaufgaben an die Mitglieder (jede Delegation läuft in einer isolierten temporären Session, die danach aufgeräumt wird), sammelt die Ergebnisse ein und schreibt wichtige Zwischenstände ins gemeinsame Team-Board. Du kannst das Board unten ansehen und bearbeiten. Mitglieder können sich über das Team-Protokoll Nachrichten hinterlassen.",

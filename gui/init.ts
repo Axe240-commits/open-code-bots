@@ -192,6 +192,8 @@ export default plugin.defineWindow((ctx) => {
     draft: null as AgentInput | null,
     editingId: null as string | null,
     memoryBase: "",
+    /** The routine as it was when the editor was opened, so that no other window is overwritten. */
+    routineBase: null as { id: string; routine: AgentInput["routine"] } | null,
     triggerMode: null as string | null,
     teamDraft: null as TeamInput | null,
     editingTeamId: null as string | null,
@@ -218,6 +220,11 @@ export default plugin.defineWindow((ctx) => {
 
   function toast(title: string, description?: string, variant: ToastVariant = "default") {
     Toast.Show({ title, description, variant });
+  }
+
+  function toastSaved(title: string, saved: AgentView) {
+    if (saved.routineError) toast(t("{{name}} was saved, but the routine was not", { name: saved.name }), saved.routineError, "error");
+    else toast(title, saved.name, "success");
   }
 
   function setError(err: unknown) {
@@ -562,6 +569,7 @@ export default plugin.defineWindow((ctx) => {
     bumpEditorGeneration();
     state.draft = input;
     state.memoryBase = "";
+    state.routineBase = null;
     state.editingId = null;
     state.triggerMode = null;
     state.error = null;
@@ -575,6 +583,7 @@ export default plugin.defineWindow((ctx) => {
     const input = agentToInput(agent);
     state.draft = input;
     state.memoryBase = agent.memory;
+    state.routineBase = agent.routines?.[0] ? { id: agent.routines[0].id, routine: clone(input.routine) } : null;
     state.editingId = agent.id;
     state.triggerMode = null;
     state.error = null;
@@ -845,7 +854,7 @@ export default plugin.defineWindow((ctx) => {
         const saved = (await rpcCall<AgentView>("save", {
           id: editingId ?? undefined,
           input: current,
-          ...(editingId ? { memoryBase: state.memoryBase } : {}),
+          ...(editingId ? { memoryBase: state.memoryBase, routineBase: state.routineBase } : {}),
         })) as AgentView;
         await refresh(false);
         if (state.editorGeneration !== generation || state.editingId !== editingId || state.view.mode !== "edit") {
@@ -857,7 +866,7 @@ export default plugin.defineWindow((ctx) => {
         state.editingId = null;
         state.view = { mode: "list" };
         notify();
-        toast(t("Agent saved"), saved.name, "success");
+        toastSaved(t("Agent saved"), saved);
       } catch (err) {
         await refresh(false);
         if (state.editorGeneration !== generation || state.editingId !== editingId || state.view.mode !== "edit") {
@@ -1124,7 +1133,7 @@ export default plugin.defineWindow((ctx) => {
     await withBusy(agent.id, async () => {
       const copy = await rpcCall<AgentView>("duplicate", { id: agent.id, name: t("{{name}} (copy)", { name: agent.name }) });
       await refresh(false);
-      toast(t("Agent duplicated"), copy.name, "success");
+      toastSaved(t("Agent duplicated"), copy);
     });
   }
 
@@ -1250,7 +1259,7 @@ export default plugin.defineWindow((ctx) => {
       if (!picked || picked.length === 0) return;
       const created = await rpcCall<AgentView>("importFile", { path: picked[0] });
       await refresh(false);
-      toast(t("Agent imported"), created.name, "success");
+      toastSaved(t("Agent imported"), created);
     } catch (err) {
       setError(err);
     }

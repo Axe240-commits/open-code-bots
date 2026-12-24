@@ -315,6 +315,8 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 ## Goal 4 – Memory-Ausbau (Phase 3, nur offene Punkte)
 
+> **Zurückgestellt (24.12.2026, Entscheidung des Nutzers):** Dieses Goal wartet auf eine eigene Memory-Engine, die Hindsight ersetzen soll. Die Punkte unten stammen aus der Zeit davor und werden dann neu geplant. Nach Goal 3 geht es mit Goal 5 weiter.
+
 **Ziel:** Bots erinnern sich strukturiert und nachvollziehbar; Hindsight bleibt unangetastet.
 
 - [ ] Strukturierte Memory-Einträge: Text, Tags, pinned, erstellt/geändert, Quelle.

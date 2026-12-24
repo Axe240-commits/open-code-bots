@@ -10,6 +10,8 @@ import { claimDataDirectory } from "./data-owner.js";
 import { createLimits, limitKey } from "./limits.js";
 import { createRunHistory, createStreamState, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
 import { createOpenRequests, type Listing } from "./open-requests.js";
+import { createRoutines, MAX_ROUTINES, type RoutineConfig, type RoutineOwner } from "./routines.js";
+import { singleRoutine } from "./single-routine.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
@@ -29,6 +31,7 @@ import type {
   ModelOption,
   PresetId,
   RepairView,
+  RoutineEntry,
   RoutineInput,
   RoutineView,
   Rule,
@@ -213,6 +216,10 @@ const TEAM_MEMBER_PERMISSIONS: Rule[] = [
 const MAX_DELEGATIONS_PER_CHAT = 8;
 /** How long the control center waits for the chat of a running run, in milliseconds. */
 const SESSION_ANSWER = 2_000;
+/** How long to wait for the chat of a routine. */
+const CHAT_ANSWER = 10_000;
+/** How long to wait before trying again to bring the routines in line with the host. */
+const ROUTINE_RETRY = 60_000;
 const LOOKUP_LIFETIME = 15_000;
 
 function customSkillGlobalId(agentID: string, skillID: string): string {
@@ -7251,7 +7258,10 @@ export default Plugin.define({
       },
       startedByRoutine: async (sessionID, owner, started) => {
         // Reading the whole chat is only worth it for bots that have a routine at all.
-        if (owner.kind !== "agent" || !getRecord(owner.agentId ?? undefined)?.routine?.automationId) return false;
+        if (owner.kind === "member") return false;
+        const target = owner.kind === "team" ? { agentId: null, teamId: owner.teamId! } : { agentId: owner.agentId!, teamId: null };
+        const single = owner.kind === "agent" && getRecord(owner.agentId ?? undefined)?.routine?.automationId;
+        if (!single && !routines.list(target).some((item) => item.known.length > 0)) return false;
         const messages = messagesFromContext(await ctx.session.context({ sessionID }));
         // The host adds the prompt right after the start; later ones have joined the run or belong to the next.
         const since = messages.filter((message) => Number(message?.time?.created) >= started);
@@ -7264,6 +7274,211 @@ export default Plugin.define({
       changed: () => void pushChanged({ source: "runs" }),
       processStarted: Date.now() - process.uptime() * 1000,
     });
+    const routinesFile = (): string => path.join(dataDir(), "routines.json");
+    const agentOwner = (agentId: string): RoutineOwner => ({ agentId, teamId: null });
+    const chatOf = (owner: RoutineOwner) => (owner.teamId === null ? getRecord(owner.agentId) : teams.find((item) => item.id === owner.teamId));
+    const folderOf = (owner: RoutineOwner) => {
+      const chat = chatOf(owner);
+      return chat?.sessionDirectory || chat?.directory || ctx.location.directory;
+    };
+    const routines = createRoutines({
+      read: async () => {
+        await assertNoSymlinkEscape(dataDir(), routinesFile());
+        return (await readJsonFile(routinesFile(), "routines.json", true, () => readRegularFile(routinesFile(), MAX_RUNS_FILE))) ?? null;
+      },
+      write: async (content) => {
+        // The next core may already be using the file.
+        if (runsReleased) throw new Error(say("The bots are not active in this folder. Please restart OpenCode completely."));
+        if (Buffer.byteLength(content) > MAX_RUNS_FILE) throw new Error(say("not a regular file or larger than 20 MB"));
+        await ensureDirs();
+        await assertNoSymlinkEscape(dataDir(), routinesFile());
+        await writeOwnedFile(routinesFile(), content);
+      },
+      automations: {
+        list: async (directory) => {
+          const raw = (await ctx.experimental.automation.list(directory ? { directory } : undefined)) as any;
+          const listed = Array.isArray(raw) ? raw : raw?.data;
+          // Not stricter: an automation of others in a format unknown here must not stop the routines.
+          if (!Array.isArray(listed) || listed.some((item) => typeof item?.id !== "string" || !item.id)) throw new Error(say("Invalid automation list"));
+          return listed;
+        },
+        create: (input) => ctx.experimental.automation.create(input as Parameters<typeof ctx.experimental.automation.create>[0]),
+        delete: async (id) => {
+          try {
+            await ctx.experimental.automation.delete({ automationID: id } as Parameters<typeof ctx.experimental.automation.delete>[0]);
+          } catch (error) {
+            if (!isAutomationNotFoundError(error)) throw new Error(errorMessage(error));
+          }
+        },
+      },
+      target: async (owner, assertOpen) => {
+        /** Whether the chat can be used as it is. A late answer changes nothing. */
+        const isUsable = async (sessionID: string | null, owns: (session: any) => boolean): Promise<boolean> => {
+          if (!sessionID) return false;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const late = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(say("OpenCode gives no answer."))), CHAT_ANSWER);
+            timer.unref?.();
+          });
+          const checked = await Promise.race([readSessionInfoForOwnership(sessionID), late]).finally(() => clearTimeout(timer));
+          if (!checked.exists || checked.info.time?.archived) return false;
+          if (!owns(checked.info)) throw new Error(say("Chat {{sessionID}} does not belong to this bot or team; the routine was not set up there.", { sessionID }));
+          return true;
+        };
+        await assertNoUnknownDeletionBase("agent");
+        await assertNoUnknownDeletionBase("team");
+        if (owner.teamId !== null) {
+          const team = teams.find((item) => item.id === owner.teamId);
+          if (!team) return null;
+          const usable = await isUsable(team.sessionID, (session) => isTeamOwnSession(team.id, team.sessionID!, session));
+          assertOpen();
+          return { sessionID: usable ? team.sessionID! : await prepareTeamSession(team, assertOpen, true), directory: folderOf(owner) };
+        }
+        const record = getRecord(owner.agentId);
+        if (!record) return null;
+        await assertNoOpenJournal(record.id);
+        const usable = await isUsable(record.sessionID, (session) => isAgentOwnSession(record.id, record.sessionID!, session));
+        assertOpen();
+        // Creating a chat keeps the lock until it is done, as everywhere else.
+        return { sessionID: usable ? record.sessionID! : await ensureSession(record, true, assertOpen, true), directory: folderOf(owner) };
+      },
+      changed: () => void (closed.aborted || pushChanged({ source: "routines" })),
+    });
+    let routinesTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Tries again later as long as something is left to do. */
+    function retryRoutines(): void {
+      if (routinesTimer || closed.aborted || !routines.isUnfinished()) return;
+      routinesTimer = setTimeout(() => {
+        routinesTimer = null;
+        void withLock(() => settleRoutines(() => routines.reconcile())).catch(() => undefined);
+      }, ROUTINE_RETRY);
+      routinesTimer.unref?.();
+    }
+    /** Needs the lock. */
+    async function settleRoutines(work: () => Promise<unknown>): Promise<void> {
+      try {
+        await work();
+      } finally {
+        retryRoutines();
+      }
+    }
+    const atMost = (ms: number, work: Promise<unknown>) =>
+      Promise.race([
+        work,
+        new Promise((resolve) => {
+          setTimeout(resolve, ms).unref?.();
+        }),
+      ]).catch(() => undefined);
+    /** Routines write to the current chat of their owner; call after anything that may have changed it. */
+    async function followChats(): Promise<void> {
+      const current = (owner: RoutineOwner) => chatOf(owner)?.sessionID ?? null;
+      if (loadError || routines.moved(current).length === 0) return;
+      await withLock(async () => {
+        for (const owner of routines.moved(current)) if (chatOf(owner)) await settleRoutines(() => routines.reconcile(owner));
+      });
+    }
+    /** Removes the routines of bots and teams whose deletion was carried out, also when only a restart finished it. */
+    async function dropLeftRoutines(): Promise<void> {
+      // An open deletion may still be finished or taken back.
+      const open = await listOpenDeletionIntentsForMutation().catch(() => null);
+      if (routines.error() || !open || open.length > 0) return;
+      await settleRoutines(() => routines.settleLeaving((owner) => !!chatOf(owner) || incompleteRecords.has(owner.agentId ?? "")));
+    }
+    /** Before a deletion begins; without this note its routines would run on if the plugin ended in between. */
+    const leaveRoutines = async (owners: RoutineOwner[]): Promise<void> => {
+      if (!singleRoutine.kept) await routines.leave(owners);
+    };
+    /** Moves the single routines from agents.json to the list. The old code finds nothing to manage afterwards. */
+    async function takeOverRoutines(): Promise<void> {
+      await routines.load();
+      if (singleRoutine.kept) return;
+      const open = await listOpenDeletionIntentsForMutation().catch(() => null);
+      const journals = await listRoutineJournals().catch(() => null);
+      if (routines.error() || !open || open.length > 0 || !journals) return;
+      const settled = records.filter((item) => item.routine && !incompleteRecords.has(item.id) && !journals.some((journal) => journal.agentId === item.id));
+      if (settled.length > 0) {
+        await routines.takeOver(settled.map((item) => ({ agentId: item.id, agentName: item.name, runPrompt: item.runPrompt, sessions: [item.sessionID, ...item.previousSessions].filter((id): id is string => !!id), directory: folderOf(agentOwner(item.id)), routine: item.routine! })));
+        for (const item of settled) item.routine = null;
+        // If this fails the next start does it again; what has been taken over is remembered.
+        await persist().catch(() => undefined);
+      }
+      // A missing file is no proof that its bots were deleted.
+      if (await fs.stat(dataFile()).catch(() => null)) await dropLeftRoutines();
+    }
+    function routineEntries(record: AgentRecord): RoutineEntry[] {
+      return routines.list(agentOwner(record.id)).map((item) => ({
+        id: item.id,
+        name: item.name,
+        enabled: item.enabled,
+        trigger: item.trigger,
+        prompt: item.prompt,
+        automationId: item.automationId,
+        status: item.status,
+        error: item.error,
+        nextDueAt: toIso(item.nextDueAt),
+        lastRunAt: toIso(item.lastRunAt),
+        lastOutcome: item.lastOutcome ?? undefined,
+      }));
+    }
+    /** What a client sent, with everything filled in that may be left out. */
+    function routineConfig(raw: unknown, bot: { name: string; runPrompt: string }): RoutineConfig {
+      const routine = normalizeRoutine(raw, bot.runPrompt);
+      if (!routine) throw new Error(say("There is no routine."));
+      return { name: routine.name ?? `Agent-Routine: ${bot.name}`, enabled: routine.enabled, trigger: routine.trigger, prompt: routine.prompt || "Führe deine Aufgabe aus." };
+    }
+    /**
+     * Saves a bot; `added` are the routines of a new one. The editor so far knows only one routine and tells with
+     * `seen` which one that was and what it looked like, or `null` if there was none.
+     */
+    async function saveBot(raw: unknown, id?: unknown, memoryBase?: unknown, seen?: unknown, added?: unknown[]): Promise<AgentView> {
+      const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const before = getRecord(id);
+      // Still with its single routine because of an open repair case.
+      if (before?.routine || singleRoutine.kept) return saveAgent(added ? { ...input, routine: added[0] ?? null } : raw, id, memoryBase);
+      const config = (item: unknown) => routineConfig(item, { name: String(input.name ?? "").trim() || say("Agent"), runPrompt: String(input.runPrompt ?? "").trim() });
+      const wanted = input.routine ? config(input.routine) : null;
+      let work: ((owner: RoutineOwner) => Promise<unknown>) | null = null;
+      if (!before) {
+        const configs = added?.map(config) ?? (wanted ? [wanted] : []);
+        if (configs.length > 0) work = (owner) => routines.add(owner, configs);
+      } else if (input.routine !== undefined) {
+        const owner = agentOwner(before.id);
+        const known = seen as { id?: unknown; routine?: unknown } | null | undefined;
+        if (known) {
+          const base = config(known.routine);
+          const routineId = String(known.id ?? "");
+          if (wanted && !(input.routine as RoutineInput).name) wanted.name = base.name;
+          // Before anything is saved: another window may have changed or removed it.
+          routines.check(owner, routineId, base);
+          const status = routines.list(owner).find((item) => item.id === routineId)?.status;
+          if (!wanted) work = () => routines.remove(owner, routineId, base);
+          else if (canonicalJson(wanted) !== canonicalJson(base) || status === "missing" || status === "error") work = () => routines.save(owner, routineId, wanted, base);
+        } else if (seen === undefined && routines.list(owner).length > 0) {
+          throw new Error(say("The routine has been changed in the meantime. Reload it before you save – your older version was not applied."));
+        } else if (wanted) work = () => routines.add(owner, [wanted]);
+      }
+      const unusable = work && routines.error();
+      if (unusable) throw new Error(unusable);
+      const saved = await saveAgent({ ...input, routine: null }, id, memoryBase);
+      const record = getRecord(saved.id)!;
+      let routineError: string | null = null;
+      try {
+        if (work) await settleRoutines(() => work(agentOwner(record.id)));
+      } catch (error) {
+        // The bot itself is saved; an error alone would hide that and lead to a second one.
+        routineError = errorMessage(error);
+      }
+      return { ...(await agentView(record)), ...(routineError ? { routineError } : {}) };
+    }
+    /** How the client has seen the routine it wants to change. */
+    function routineBase(raw: unknown, bot: { name: string; runPrompt: string }): RoutineConfig {
+      if (!raw) throw new Error(say("The routine has been changed in the meantime. Reload it before you save – your older version was not applied."));
+      return routineConfig(raw, bot);
+    }
+    const importedRoutines = (data: { routine?: unknown; routines?: unknown }) => switchedOff(Array.isArray(data.routines) ? data.routines.slice(0, MAX_ROUTINES) : [data.routine]);
+    /** Copies and imports start with their routines switched off. */
+    const switchedOff = (items: unknown[]) => items.filter((item) => item && typeof item === "object").map((item) => ({ ...(item as object), enabled: false }));
+
     const subagents = createSubagentGuard({
       isBot: (agent) => !!getRecord(agent),
       name: (agent) => getRecord(agent)?.name ?? agent,
@@ -7786,7 +8001,22 @@ export default Plugin.define({
         repairTxId !== undefined
           ? repairTxId
           : unresolvedJournals.find((journal) => journal.agentId === record.id)?.txId ?? null;
-      let routine: RoutineView | null = null;
+      const own = routineEntries(record);
+      const first = own[0];
+      let routine: RoutineView | null = first
+        ? {
+            enabled: first.enabled,
+            trigger: first.trigger,
+            prompt: first.prompt,
+            name: first.name,
+            automationId: first.automationId,
+            status: first.status === "off" ? undefined : first.status === "error" || first.status === "waiting" ? "unknown" : first.status,
+            nextDueAt: first.nextDueAt,
+            lastRunAt: first.lastRunAt,
+            lastOutcome: first.lastOutcome,
+          }
+        : null;
+      // Not taken over yet, for example because of an open repair case.
       if (record.routine) {
         const automationID = record.routine.automationId ?? null;
         const lookup = automationID ? await queryAutomation(record, automationID) : { state: "missing" as const };
@@ -7812,6 +8042,7 @@ export default Plugin.define({
       const view: AgentView = {
         ...record,
         routine,
+        routines: own,
         memory,
         ...(repair ? { repairTxId: repair } : {}),
       } as AgentView;
@@ -7945,7 +8176,7 @@ Regeln:
       return "ok";
     }
 
-    async function ensureTeamSession(team: TeamRecord): Promise<string> {
+    async function ensureTeamSession(team: TeamRecord, proceed?: () => void, gone = false): Promise<string> {
       const leadID = teamLeadID(team);
       if (!leadID) throw new Error(say("The team has no valid member as its lead."));
       const lead = getRecord(leadID)!;
@@ -7957,6 +8188,10 @@ Regeln:
         team.sessionDirectory = originalSessionDirectory;
         team.updated = originalUpdated;
       };
+      if (gone) {
+        team.sessionID = null;
+        team.sessionDirectory = null;
+      }
       if (team.sessionID) {
         let missing = false;
         try {
@@ -8003,6 +8238,7 @@ Regeln:
         assertNoPendingSessionCreation(team.id);
         const directory = team.directory || lead.directory || ctx.location.directory;
         const model = lead.model ?? (await resolveDefaultModel());
+        proceed?.();
         const createMarker = `team-session-create-${Date.now().toString(36)}-${randomSuffix()}`;
         const createInput: Record<string, unknown> = {
           title: teamSessionTitle(team),
@@ -8100,6 +8336,7 @@ Regeln:
         team.sessionDirectory = directory;
         team.updated = Date.now();
         try {
+          proceed?.();
           await persistTeams();
         } catch (persistError) {
           const compensation = await compensateCreatedSession(
@@ -8124,11 +8361,11 @@ Regeln:
       }
     }
 
-    async function prepareTeamSession(team: TeamRecord): Promise<string> {
+    async function prepareTeamSession(team: TeamRecord, proceed?: () => void, gone = false): Promise<string> {
       const leadID = teamLeadID(team);
       if (!leadID) throw new Error(say("The team has no valid member as its lead."));
       const lead = getRecord(leadID)!;
-      const sessionID = await ensureTeamSession(team);
+      const sessionID = await ensureTeamSession(team, proceed, gone);
       await ctx.session.instructions.entry
         .put({ sessionID, key: "agents-sidebar-team", value: buildTeamInstructions(team, lead) })
         .catch(() => undefined);
@@ -8952,9 +9189,14 @@ Regeln:
       return verifiedID;
     }
 
-    async function ensureSession(record: AgentRecord, persistSession = true): Promise<string> {
+    /** `proceed` throws when nothing may be changed any more; `gone`: the current chat was just found to be unusable. */
+    async function ensureSession(record: AgentRecord, persistSession = true, proceed?: () => void, gone = false): Promise<string> {
       const originalSessionID = record.sessionID;
       const originalSessionDirectory = record.sessionDirectory;
+      if (gone) {
+        record.sessionID = null;
+        record.sessionDirectory = null;
+      }
       if (record.sessionID) {
         let missing = false;
         try {
@@ -8992,9 +9234,11 @@ Regeln:
       }
       let createdSessionID: string | null = null;
       try {
+        proceed?.();
         createdSessionID = await createFreshSession(record);
         if (persistSession) {
           try {
+            proceed?.();
             await persist();
           } catch (persistError) {
             const compensation = await compensateCreatedSession(
@@ -10328,6 +10572,7 @@ Regeln:
         remainingDeletions === null || remainingDeletions.length > 0 || teamLeadJournals.size > 0,
       );
       await hydrateLegacyAutomationNames();
+      await takeOverRoutines();
       await syncStoredSkillFiles();
       await loadPendingDelegationCleanups();
       await retryPendingDelegationCleanups().catch(() => undefined);
@@ -10356,6 +10601,7 @@ Regeln:
         await loadState();
         if (!loadError) await reloadRuntime();
         await recordRuns();
+        if (!loadError && !routines.error()) await settleRoutines(() => routines.reconcile()).catch(() => undefined);
       });
 
     // Mark bot/team sessions with their emoji in the session title (visible in every client, incl. mobile).
@@ -11501,6 +11747,8 @@ Regeln für dich:
 
     const rpcHandlers: Record<string, (raw: any, callContext?: any) => Promise<Record<string, unknown>>> = {
       list: async (): Promise<Record<string, unknown>> => {
+        await atMost(SESSION_ANSWER, routines.refresh());
+        retryRoutines();
         const agents: AgentView[] = [];
         const openJournals = await listRoutineJournals().catch(() => unresolvedJournals);
         const openByAgent = new Map(openJournals.map((journal) => [journal.agentId, journal.txId]));
@@ -11628,8 +11876,8 @@ Regeln für dich:
 
       save: (raw) =>
         withLock(async () => {
-          const input = raw as { id?: string | null; input?: unknown; memoryBase?: unknown };
-          const view = await saveAgent(input?.input, input?.id ?? undefined, input?.memoryBase);
+          const input = raw as { id?: string | null; input?: unknown; memoryBase?: unknown; routineBase?: unknown };
+          const view = await saveBot(input?.input, input?.id ?? undefined, input?.memoryBase, input?.routineBase);
           return view as unknown as Record<string, unknown>;
         }),
 
@@ -11645,6 +11893,11 @@ Regeln für dich:
           await assertNoOpenTeamLeadJournalForAgent(record.id);
           await assertNoUnknownDeletionBase("agent");
           await assertNoUnknownDeletionBase("team");
+          await leaveRoutines([
+            agentOwner(record.id),
+            // Teams without any other member are deleted as well.
+            ...teams.filter((team) => team.memberIDs.includes(record.id) && !team.memberIDs.some((id) => id !== record.id && getRecord(id))).map((team) => ({ agentId: null, teamId: team.id })),
+          ]);
           return withFileLock(`memory:${record.id}`, async () => {
           return withTeamResourceLocks(
             teams.filter((team) => team.memberIDs.includes(record.id)).map((team) => team.id),
@@ -12547,7 +12800,7 @@ Regeln für dich:
           return {};
             },
           );
-          });
+          }).finally(() => dropLeftRoutines().catch(() => undefined));
         }),
 
       duplicate: (raw) =>
@@ -12560,9 +12813,9 @@ Regeln für dich:
             ...source,
             name: String(input?.name ?? "").trim() || `${source.name} (Kopie)`,
             memory,
-            routine: source.routine ? { ...source.routine, enabled: false } : null,
+            routine: null,
           };
-          const view = await saveAgent(copyInput);
+          const view = await saveBot(copyInput, undefined, undefined, undefined, switchedOff(source.routine ? [source.routine] : routines.list(agentOwner(source.id))));
           return view as unknown as Record<string, unknown>;
         }),
 
@@ -12678,6 +12931,7 @@ Regeln für dich:
             String(input?.prompt ?? "").trim() ||
             record.runPrompt ||
             record.routine?.prompt ||
+            routines.list(agentOwner(record.id))[0]?.prompt ||
             "Führe deine Aufgabe aus und berichte das Ergebnis.";
           await sendExpectedPrompt(sessionID, text, limitKey({ agentId: record.id, teamId: null }));
           await persist();
@@ -12727,6 +12981,32 @@ Regeln für dich:
         return { ...result, interrupted: stream.interrupted(), unreachable: await unreachableChats(result.runs) };
       },
 
+      saveRoutine: (raw) =>
+        withLock(async () => {
+          const input = raw as { agentId?: string; routineId?: string; routine?: unknown; base?: unknown };
+          const record = getRecord(input?.agentId);
+          if (!record) throw new Error(say("Agent not found."));
+          await assertNoOpenJournal(record.id);
+          const owner = agentOwner(record.id);
+          let id = input.routineId || undefined;
+          const config = routineConfig(input.routine, record);
+          await settleRoutines(async () => {
+            if (id) await routines.save(owner, id, config, routineBase(input.base, record));
+            else [id] = await routines.add(owner, [config]);
+          });
+          return { id, agent: await agentView(record) };
+        }),
+
+      removeRoutine: (raw) =>
+        withLock(async () => {
+          const input = raw as { agentId?: string; routineId?: string; base?: unknown };
+          const record = getRecord(input?.agentId);
+          if (!record) throw new Error(say("Agent not found."));
+          const base = routineBase(input.base, record);
+          await settleRoutines(() => routines.remove(agentOwner(record.id), input.routineId ?? "", base));
+          return { agent: await agentView(record) };
+        }),
+
       getLimits: async (raw): Promise<Record<string, unknown>> => limits.get(limitTarget(raw)),
 
       setLimits: async (raw): Promise<Record<string, unknown>> => {
@@ -12761,7 +13041,8 @@ Regeln für dich:
         const record = getRecord(input?.id);
         if (!record) throw new Error(say("Agent not found."));
         const memory = await readMemory(record.id, true);
-        const agent: AgentInput = {
+        const exported = (record.routine ? [record.routine] : routines.list(agentOwner(record.id))).map(({ enabled, trigger, prompt, name }) => ({ enabled, trigger, prompt, name }));
+        const agent: AgentInput & { routines: RoutineInput[] } = {
           name: record.name,
           emoji: record.emoji,
           avatar: record.avatar ?? null,
@@ -12776,14 +13057,9 @@ Regeln für dich:
           skills: record.skills,
           customSkills: record.customSkills,
           memory,
-          routine: record.routine
-            ? {
-                enabled: record.routine.enabled,
-                trigger: record.routine.trigger,
-                prompt: record.routine.prompt,
-                name: record.routine.name,
-              }
-            : null,
+          // Older versions of the plugin read only this one.
+          routine: exported[0] ?? null,
+          routines: exported,
           templateId: record.templateId,
         };
         const payload: ExportPayload = {
@@ -12812,9 +13088,9 @@ Regeln für dich:
           const imported: AgentInput = {
             ...agentData,
             name: String(agentData.name),
-            routine: agentData.routine ? { ...agentData.routine, enabled: false } : null,
+            routine: null,
           };
-          const view = await saveAgent(imported);
+          const view = await saveBot(imported, undefined, undefined, undefined, importedRoutines(agentData));
           return view as unknown as Record<string, unknown>;
         }),
 
@@ -12842,9 +13118,9 @@ Regeln für dich:
           const imported: AgentInput = {
             ...agentData,
             name: String(agentData.name),
-            routine: agentData.routine ? { ...agentData.routine, enabled: false } : null,
+            routine: null,
           };
-          const view = await saveAgent(imported);
+          const view = await saveBot(imported, undefined, undefined, undefined, importedRoutines(agentData));
           return view as unknown as Record<string, unknown>;
         }),
 
@@ -13153,6 +13429,7 @@ Regeln für dich:
           // K56: dependency locks must block before delegation cleanup, file moves or chat deletion.
           await assertNoUnknownDeletionBase("team");
           await assertNoUnknownDeletionBase("agent");
+          await leaveRoutines([{ agentId: null, teamId: team.id }]);
           return withTeamResourceLocks([team.id], async () => {
             await assertNoSymlinkEscape(dataDir(), teamDir(team.id));
             await assertNoSymlinkEscape(dataDir(), teamBoardFile(team.id));
@@ -13294,7 +13571,7 @@ Regeln für dich:
             await clearDeletionIntent(intent).catch(() => undefined);
             await pushChanged({ teamId: team.id, removed: true });
             return {};
-          });
+          }).finally(() => dropLeftRoutines().catch(() => undefined));
         }),
 
       getTeamBoard: async (raw): Promise<Record<string, unknown>> => {
@@ -13467,10 +13744,12 @@ Regeln für dich:
               if (ownedElsewhere) await retryOwnership();
               assertLoaded();
             }
-            return await (handler as (raw: unknown, callContext: unknown) => Promise<Record<string, unknown>>)(
+            const result = await (handler as (raw: unknown, callContext: unknown) => Promise<Record<string, unknown>>)(
               raw,
               callContext,
             );
+            await followChats().catch(() => undefined);
+            return result;
           } catch (error) {
             return callContext.error(RPC_FAILURE, errorMessage(error), {});
           }
@@ -13481,10 +13760,13 @@ Regeln für dich:
 
     emitChanged = (data = {}) => registration.events.emit("changed", data);
     await recordRuns();
+    // A host that hangs must not keep the plugin from starting.
+    if (!loadError && !routines.error()) await atMost(5_000, withLock(() => settleRoutines(() => routines.reconcile())));
     return async () => {
+      if (routinesTimer) clearTimeout(routinesTimer);
       // Events that have already arrived still get into the queue.
       await new Promise((resolve) => setImmediate(resolve));
-      await Promise.all([limits.close(3_000), runHistory.close(3_000)]);
+      await Promise.all([limits.close(3_000), runHistory.close(3_000), routines.close(3_000)]);
       runsReleased = true;
     };
   }),

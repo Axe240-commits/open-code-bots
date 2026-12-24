@@ -4,6 +4,16 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K120 never validates an old ID against the new snapshot when a restored ID is also valid",
+  "K121 stops a new routine/deletion replacement when the refreshed baseline reveals the previous marker attempt",
+  "K122 adopts the marked new automation while safely removing the still-existing original old automation",
+  "K124 keeps the old routine active when the host session was removed but the durable creation marker could not be cleared",
+  "W161 updates updated and finalState consistently when adopting a marker-found automation after persist",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

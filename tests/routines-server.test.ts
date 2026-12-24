@@ -1,0 +1,282 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { AgentView } from "../src/types.js";
+import { createHarness, type Harness, type HarnessOptions } from "./harness.js";
+
+let h: Harness | null = null;
+afterEach(async () => {
+  await h?.cleanup();
+  h = null;
+});
+
+const BOT = "bot-eins";
+const trigger = { type: "cron", cron: "0 9 * * *" };
+const single = { enabled: true, trigger, prompt: "Berichte", automationId: "aut-old", automationName: "Agent-Routine: Eins" };
+const bot = (extra = {}) => ({ id: BOT, name: "Eins", runPrompt: "Start", directory: "/tmp", sessionID: "ses-eins", sessionDirectory: "/tmp", previousSessions: [], future: 1, ...extra });
+const chat = (id: string, extra = {}) => ({ id, agent: BOT, title: id, location: { directory: "/tmp" }, metadata: { agentSidebarAgentId: BOT }, ...extra });
+const automation = (id: string, extra = {}) => ({
+  id,
+  status: "active",
+  directory: "/tmp",
+  name: "Agent-Routine: Eins",
+  trigger,
+  action: { type: "prompt", prompt: "Berichte", to: { session: "ses-eins" } },
+  state: { agentSidebarCreateId: "aut-create-1" },
+  ...extra,
+});
+const start = async (options: HarnessOptions = {}) => (h = await createHarness({ agents: [bot()], sessions: [chat("ses-eins")], ...options }));
+const read = async (name: string) => JSON.parse(await fs.readFile(path.join(h!.dataDir, name), "utf8"));
+/** Ends the plugin and starts it anew with the same files and the same host. */
+async function restart(options: HarnessOptions = {}) {
+  const before = h!;
+  const files: Record<string, string> = {};
+  for (const name of ["agents.json", "teams.json", "routines.json"]) {
+    const text = await fs.readFile(path.join(before.dataDir, name), "utf8").catch(() => null);
+    if (text !== null) files[name] = text;
+  }
+  const state = { sessions: [...before.sessions.values()] as any[], automations: [...before.automations.values()] };
+  await before.cleanup();
+  h = await createHarness({ ...state, files, reservedAutomationIDs: state.automations.map((item) => item.id), ...options });
+}
+const view = () => h!.rpc("get", { id: BOT }) as Promise<AgentView>;
+const add = (prompt: string, extra = {}, routineId?: string, base?: unknown) =>
+  h!.rpc("saveRoutine", { agentId: BOT, routineId, base, routine: { enabled: true, trigger, prompt, name: prompt, ...extra } }) as Promise<{ id: string; agent: AgentView }>;
+const live = () => [...h!.automations.values()].map((item) => [item.action.prompt, item.action.to.session]);
+
+describe("moving the single routine to the list", () => {
+  const old = { agents: [bot({ routine: single }), { id: "bot-zwei", name: "Zwei", directory: "/tmp" }], automations: [automation("aut-old"), automation("aut-foreign", { state: undefined })] };
+
+  it("keeps the automation, all other data and does it only once", async () => {
+    await start(old);
+    expect(await view()).toMatchObject({ routine: { automationId: "aut-old", status: "active" }, routines: [{ name: "Agent-Routine: Eins", prompt: "Berichte", trigger, status: "active" }] });
+    const stored = await read("agents.json");
+    expect(stored.agents[0]).toMatchObject({ id: BOT, future: 1, sessionID: "ses-eins", routine: null });
+    expect((await read("routines.json")).migrated).toEqual([BOT]);
+    const before = await read("routines.json");
+    await restart();
+    expect(await read("routines.json")).toEqual(before);
+    expect([h!.createdAutomations, h!.deletedAutomations, h!.automations.size]).toEqual([[], [], 2]);
+  });
+
+  it("goes on after a crash between the two files", async () => {
+    await start(old);
+    const agents = JSON.stringify({ version: 1, agents: old.agents });
+    const routines = await fs.readFile(path.join(h!.dataDir, "routines.json"), "utf8");
+    await restart({ files: { "agents.json": agents, "routines.json": routines } });
+    expect((await view()).routines).toHaveLength(1);
+    expect((await read("agents.json")).agents[0].routine).toBeNull();
+    expect([h!.createdAutomations, h!.deletedAutomations]).toEqual([[], []]);
+  });
+
+  it("leaves a paused routine paused", async () => {
+    await start({ ...old, automations: [automation("aut-old", { status: "paused" })] });
+    expect((await view()).routines[0]!.status).toBe("paused");
+    expect(h!.createdAutomations).toEqual([]);
+  });
+
+  it("does not touch the single routine while the list is damaged", async () => {
+    await start({ files: { "agents.json": JSON.stringify({ version: 1, agents: old.agents }), "routines.json": '{"version":1,"routines":[{}]}' }, agents: undefined, automations: old.automations });
+    expect((await read("agents.json")).agents[0].routine).toMatchObject({ automationId: "aut-old" });
+    expect((await view()).routine).toMatchObject({ automationId: "aut-old" });
+    await expect(add("Neu")).rejects.toThrow(/routines\.json/);
+    expect([h!.createdAutomations, h!.deletedAutomations]).toEqual([[], []]);
+    expect(await fs.readFile(path.join(h!.dataDir, "routines.json"), "utf8")).toBe('{"version":1,"routines":[{}]}');
+  });
+});
+
+describe("several routines of a bot", () => {
+  it("adds, changes and removes them one by one and keeps them over a restart", async () => {
+    await start();
+    await add("A");
+    const { id, agent } = await add("B");
+    expect(live()).toEqual([["A", "ses-eins"], ["B", "ses-eins"]]);
+    // Without telling what it looked like, nothing can be changed.
+    await expect(add("B2", {}, id)).rejects.toThrow();
+    await expect(h!.rpc("removeRoutine", { agentId: BOT, routineId: id })).rejects.toThrow();
+    await add("B2", {}, id, agent.routines[1]);
+    expect(live()).toEqual([["A", "ses-eins"], ["B2", "ses-eins"]]);
+    await restart();
+    expect((await view()).routines.map((item) => [item.name, item.status])).toEqual([["A", "active"], ["B2", "active"]]);
+    expect(h!.createdAutomations).toEqual([]);
+    await h!.rpc("removeRoutine", { agentId: BOT, routineId: id, base: (await view()).routines[1] });
+    expect(live()).toEqual([["A", "ses-eins"]]);
+    await expect(add("X", {}, id)).rejects.toThrow();
+  });
+
+  it("moves all of them to a new chat, even if one is paused", async () => {
+    await start();
+    await add("A");
+    await add("B");
+    const paused = [...h!.automations.values()].find((item) => item.action.prompt === "B")!;
+    paused.status = "paused";
+    const { sessionID } = (await h!.rpc("newChat", { id: BOT })) as { sessionID: string };
+    expect(live()).toEqual([["A", sessionID]]);
+    expect((await view()).routines.map((item) => item.status)).toEqual(["active", "off"]);
+  });
+
+  it("follows when a run needs a new chat", async () => {
+    await start();
+    await add("A");
+    Object.assign(h!.sessions.get("ses-eins")!, { archived: true, time: { created: 1, archived: 2 } });
+    const { sessionID } = (await h!.rpc("run", { id: BOT })) as { sessionID: string };
+    expect(sessionID).not.toBe("ses-eins");
+    expect(live()).toEqual([["A", sessionID]]);
+  });
+
+  it("removes them with the bot, but keeps them when the deletion fails", async () => {
+    await start();
+    await add("A");
+    await add("B");
+    h!.failNextSessionRemove("ses-eins");
+    await expect(h!.rpc("remove", { id: BOT })).rejects.toThrow();
+    expect([live().length, (await read("routines.json")).routines.length]).toEqual([2, 2]);
+    await h!.rpc("remove", { id: BOT });
+    expect([live(), await read("routines.json")]).toMatchObject([[], { routines: [], removed: [], leaving: [] }]);
+  });
+
+  const seen = (item: AgentView) => (item.routines[0] ? { id: item.routines[0].id, routine: item.routines[0] } : null);
+  const save = (from: AgentView, extra = {}) => h!.rpc("save", { id: BOT, input: { ...from, ...extra }, routineBase: seen(from) }) as Promise<AgentView>;
+
+  it("lets the editor change only the routine it shows", async () => {
+    await start();
+    await add("A");
+    await add("B");
+    const before = await view();
+    // Saving without a change touches nothing.
+    await save(before);
+    expect([h!.createdAutomations.length, h!.deletedAutomations]).toEqual([2, []]);
+    const changed = await save(before, { routine: { ...before.routine, prompt: "A2" } });
+    expect(live()).toEqual([["B", "ses-eins"], ["A2", "ses-eins"]]);
+    expect((await save(changed, { routine: null })).routines.map((item) => item.name)).toEqual(["B"]);
+  });
+
+  it("refuses what an outdated editor sends and saves nothing of it (K184)", async () => {
+    await start();
+    const { id } = await add("A");
+    await add("B");
+    const old = await view();
+    await h!.rpc("removeRoutine", { agentId: BOT, routineId: id, base: old.routines[0] });
+    for (const routine of [{ ...old.routine, prompt: "X" }, null, old.routine]) await expect(save(old, { name: "Neu", routine })).rejects.toThrow();
+    // A client that does not tell what it has seen.
+    await expect(h!.rpc("save", { id: BOT, input: { ...old, routine: null } })).rejects.toThrow();
+    expect(await view()).toMatchObject({ name: "Eins", routines: [{ name: "B", prompt: "B" }] });
+    await add("B2", {}, old.routines[1]!.id, old.routines[1]);
+    await expect(save({ ...old, routines: [{ ...old.routines[1]! }] }, { routine: null })).rejects.toThrow();
+    expect(live()).toEqual([["B2", "ses-eins"]]);
+  });
+
+  it("tells when the bot was saved but its routine was not (W244)", async () => {
+    await start();
+    const before = await view();
+    const file = path.join(h!.dataDir, "routines.json");
+    // Writing the file fails, everything else works.
+    await fs.mkdir(file);
+    const saved = await save(before, { name: "Neu", routine: { enabled: true, trigger, prompt: "A" } });
+    expect(saved).toMatchObject({ name: "Neu", routines: [] });
+    expect(saved.routineError).toBeTruthy();
+    const { data } = (await h!.rpc("exportAgent", { id: BOT })) as { data: string };
+    const agent = { ...JSON.parse(data).agent, routines: [{ trigger, prompt: "A" }, { trigger, prompt: "B" }] };
+    const copy = (await h!.rpc("importAgent", { data: JSON.stringify({ agent }) })) as AgentView;
+    expect([copy.routineError ? "gemeldet" : "", copy.routines]).toEqual(["gemeldet", []]);
+    expect(h!.automations.size).toBe(0);
+  });
+
+  it.each([
+    ["agents.json is missing", null, false],
+    ["the list is empty without a deletion", '{"version":1,"agents":[]}', false],
+    ["the deletion had begun", '{"version":1,"agents":[]}', true],
+  ])("removes routines without a bot only for a proven deletion: %s (K183)", async (_name, agents, begun) => {
+    await start();
+    await add("A");
+    const routines = await read("routines.json");
+    if (begun) routines.leaving = [{ agentId: BOT, teamId: null }];
+    const files: Record<string, string> = { "routines.json": JSON.stringify(routines) };
+    if (agents) files["agents.json"] = agents;
+    await restart({ files });
+    expect([h!.automations.size, (await read("routines.json")).routines.length]).toEqual(begun ? [0, 0] : [1, 1]);
+  });
+
+  it("copies, exports and imports all of them, switched off", async () => {
+    await start();
+    await add("A");
+    await add("B");
+    const names = (item: unknown) => (item as AgentView).routines.map((routine) => [routine.name, routine.status]);
+    const off = [["A", "off"], ["B", "off"]];
+    expect(names(await h!.rpc("duplicate", { id: BOT }))).toEqual(off);
+    const { data } = (await h!.rpc("exportAgent", { id: BOT })) as { data: string };
+    expect(data).not.toContain("automationId");
+    expect(names(await h!.rpc("importAgent", { data }))).toEqual(off);
+    // A file from before the list.
+    const { routines: _, ...older } = JSON.parse(data).agent;
+    expect(names(await h!.rpc("importAgent", { data: JSON.stringify({ agent: older }) }))).toEqual([["A", "off"]]);
+    expect(live()).toHaveLength(2);
+  });
+
+  it("saves the bot and shows the reason when the host refuses the automation", async () => {
+    await start();
+    h!.setAutomationCreateHook(async () => {
+      throw new Error("abgelehnt");
+    });
+    const { agent } = await add("A");
+    expect(agent.routines).toMatchObject([{ status: "error", error: "abgelehnt" }]);
+    h!.setAutomationCreateHook(null);
+    // The next comparison, here at a restart, makes up for it.
+    await restart();
+    expect((await view()).routines).toMatchObject([{ status: "active", error: null }]);
+  });
+
+  it("asks only once about a chat that is gone (W245)", async () => {
+    await start();
+    await add("A");
+    Object.assign(h!.sessions.get("ses-eins")!, { archived: true, time: { created: 1, archived: 2 } });
+    const get = h!.ctx.session.get;
+    let asked = 0;
+    h!.ctx.session.get = async (input: { sessionID: string }) => {
+      if (input.sessionID === "ses-eins" && ++asked > 1) return new Promise(() => {});
+      return get(input);
+    };
+    const { agent } = await add("B");
+    expect(agent.routines.map((item) => item.status)).toEqual(["active", "active"]);
+    expect(live().every(([, chat]) => chat === agent.sessionID && chat !== "ses-eins")).toBe(true);
+  });
+
+  it("creates no chat for a routine once the plugin is closing (W245)", async () => {
+    await start();
+    await add("A");
+    Object.assign(h!.sessions.get("ses-eins")!, { archived: true, time: { created: 1, archived: 2 } });
+    const get = h!.ctx.session.get;
+    let answer = () => {};
+    h!.ctx.session.get = async (input: { sessionID: string }) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return get(input);
+    };
+    const saving = add("B").catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const left = h!.leave();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    h!.ctx.session.get = get;
+    answer();
+    await left;
+    await saving;
+    expect([h!.createdSessions, h!.automations.size, (await read("agents.json")).agents[0].sessionID]).toEqual([[], 1, "ses-eins"]);
+  });
+
+  it("is not stopped by an automation of others in an unknown format", async () => {
+    await start({ automations: [{ id: "neu:1", status: "sleeping", trigger: { type: "moon" }, action: { type: "sing" } }] });
+    expect((await add("A")).agent.routines[0]!.status).toBe("active");
+    expect(h!.automations.has("neu:1")).toBe(true);
+  });
+
+  it("shows in the list what was paused or deleted in OpenCode", async () => {
+    await start();
+    await add("A");
+    await add("B");
+    const [a, b] = [...h!.automations.values()];
+    a.status = "paused";
+    h!.automations.delete(b.id);
+    const { agents } = (await h!.rpc("list")) as { agents: AgentView[] };
+    expect(agents[0]!.routines.map((item) => item.status)).toEqual(["paused", "missing"]);
+    expect(h!.automations.size).toBe(1);
+  });
+});

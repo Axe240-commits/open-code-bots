@@ -3,6 +3,33 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K150 B missing -> stays open",
+  "K150 B paused -> stays open",
+  "K150 B unchanged -> completed",
+  "K150 B with changed marker -> stays open",
+  "K150 B with changed prompt -> stays open",
+  "K150 B with other session -> stays open",
+  "K150 C with the old signature -> stays open",
+  "K150 C with the same marker -> stays open",
+  "K150 C with the same signature only -> stays open",
+  "K150 an unrelated automation appears -> completed",
+  "K153 a hidden but existing original is removed before its routine is restored",
+  "K153 keeps the case open when the repeated deletion cannot be confirmed",
+  "K153 newChat: a single failed write after the confirmed deletion restores the old routine",
+  "K153 newChat: lasting write failure keeps runtime and disk on the old state and is restored after restart",
+  "K153 save: a single failed write after the confirmed deletion restores the old routine",
+  "K153 save: lasting write failure keeps runtime and disk on the old state and is restored after restart",
+  "K154 newChat: the first journal is guarded and a hidden original is neither recreated nor deleted",
+  "K154 save: the first journal is guarded and a hidden original is neither recreated nor deleted",
+  "K155 keeps exactly the confirmed automation of a new agent while it is hidden",
+  "K155 keeps exactly the confirmed automation of an existing agent while it is hidden",
+  "W172 treats cyclic and implausibly deep rejection chains as an unconfirmed outcome",
+  "rejects a deletion phase without guard as contradictory",
+]);
 
 const activeHarnesses = new Set<Harness>();
 function cloneHost<T>(value: T): T {
