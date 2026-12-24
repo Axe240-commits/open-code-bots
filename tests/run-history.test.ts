@@ -556,8 +556,8 @@ describe("review 48", () => {
     time += 50;
     end("ses-lead", "succeeded", {}, time + jump);
     await until((runs) => expect(runs).toMatchObject([{ trigger: null, outcome: "succeeded" }]));
-    // The next run was started in the chat, also after the clock has passed the time of the button again.
-    time += 100_000;
+    // The next run was started in the chat, shortly after the clock has passed the time of the button again (H149).
+    time += 1_000 - jump;
     run(time + jump);
     await until((runs) => expect(runs.map((item) => item.trigger)).toEqual(["chat", null]));
   });
