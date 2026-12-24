@@ -16,6 +16,7 @@ export type Evaluation = {
 
 type Session = { parentID?: unknown; agent?: unknown; time?: { busy?: unknown; idle?: unknown } };
 type Starter = { sessionID: string; agent: string };
+type Search = { since: number; bots: Promise<Starter[]> };
 
 export type SubagentGuardOptions = {
   isBot(agent: string): boolean;
@@ -31,6 +32,8 @@ export type SubagentGuardOptions = {
 const PROBE = "agentSidebarProbe";
 const MAX_KNOWN = 5_000;
 const PATIENCE = 5_000;
+/** The host sets the time of an event and the one of the session a moment apart. */
+const EVENT_DELAY = 1;
 const STRICTNESS: Record<Effect, number> = { allow: 0, ask: 1, deny: 2 };
 
 /** It cannot be said for whom a subagent works. Never shown; the decision becomes stricter instead. */
@@ -47,65 +50,43 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
   const secret = randomUUID();
   let counter = 0;
   const probes = new Map<string, (effect: Effect) => void>();
-  /** Bots above a session, as they were when it began. A bot stays responsible if its chat switches the agent. */
-  const known = new Map<string, Starter[]>();
-  const searches = new Map<string, Promise<Starter[]>>();
-  /** Sessions at work; what is known about them is never forgotten. */
+  /** For whom a session works, as looked up at `since`. That holds for the run that was going on then. */
+  const known = new Map<string, Search>();
+  /** Sessions at work, with the time their run was seen; what is known about them is never displaced. */
   const active = new Map<string, number>();
-  /** Sessions at work whose bot could not be found out at the start. */
-  const unclear = new Set<string>();
+  const patience = options.patience ?? PATIENCE;
 
   /** Rejects when the host takes too long: a tool call must never hang because of this check. */
   function inTime<T>(work: Promise<T>): Promise<T> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new UnknownStarter()), options.patience ?? PATIENCE);
+      const timer = setTimeout(() => reject(new UnknownStarter()), patience);
       timer.unref?.();
       work.then(resolve, reject).finally(() => clearTimeout(timer));
     });
   }
 
+  /** Whether the session has begun another run since then, perhaps for another bot. */
+  const isOver = (since: number, session: Session) => typeof session.time?.busy === "number" && session.time.busy > since + EVENT_DELAY;
+
   /** The bots that have led to this session, the nearest first. */
-  const starters = (sessionID: string) => inTime(searchFor(sessionID));
+  function starters(sessionID: string): Promise<Starter[]> {
+    return inTime(
+      read(sessionID).then((session) => {
+        const before = known.get(sessionID);
+        if (before && isOver(before.since, session)) known.delete(sessionID);
+        return search(sessionID, Date.now());
+      }),
+    );
+  }
 
-  function searchFor(sessionID: string): Promise<Starter[]> {
+  /**
+   * Whoever asks meanwhile gets the same answer: a second look could already see another agent in the chat. The search
+   * therefore also goes on when somebody has stopped waiting for it.
+   */
+  function search(sessionID: string, since: number): Promise<Starter[]> {
     const before = known.get(sessionID);
-    if (before) return Promise.resolve(before);
-    if (unclear.has(sessionID)) return Promise.reject(new UnknownStarter());
-    // Whoever asks meanwhile gets the same answer: a second look could already see another agent in the chat. The search
-    // therefore also goes on when somebody has stopped waiting for it.
-    let search = searches.get(sessionID);
-    if (!search) {
-      const started = find(sessionID);
-      search = started;
-      searches.set(sessionID, started);
-      // An answer that arrives after the end of the run says nothing about the next one.
-      const settle = (keep: () => void) => {
-        if (searches.get(sessionID) !== started) return;
-        searches.delete(sessionID);
-        keep();
-      };
-      started.then(
-        (found) => settle(() => found.length > 0 && remember(sessionID, found)),
-        // Later on it may look different; until the end of this run nobody can say who has started it.
-        () => settle(() => active.has(sessionID) && unclear.add(sessionID)),
-      );
-    }
-    return search;
-  }
-
-  async function find(sessionID: string): Promise<Starter[]> {
-    const session = await options.session(sessionID);
-    // Deleting a chat deletes its subagents too, so this one is about to disappear.
-    if (!session) throw new UnknownStarter();
-    if (typeof session.parentID !== "string" || !session.parentID) return [];
-    const parentID = session.parentID;
-    const parent = await options.session(parentID);
-    if (!parent) throw new UnknownStarter();
-    const direct = typeof parent.agent === "string" && options.isBot(parent.agent) ? [{ sessionID: parentID, agent: parent.agent }] : [];
-    return [...direct, ...(await searchFor(parentID))];
-  }
-
-  function remember(sessionID: string, found: Starter[]): void {
+    if (before) return before.bots;
+    const entry: Search = { since, bots: find(sessionID, since) };
     if (known.size >= MAX_KNOWN) {
       for (const id of known.keys()) {
         if (active.has(id)) continue;
@@ -113,7 +94,35 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
         break;
       }
     }
-    known.set(sessionID, found);
+    known.set(sessionID, entry);
+    const drop = () => {
+      if (known.get(sessionID) === entry) known.delete(sessionID);
+    };
+    entry.bots.then(
+      (bots) => bots.length === 0 && drop(),
+      // Later on it may look different: until the end of a run whose start was seen, nobody can say who has started it.
+      () => !active.has(sessionID) && drop(),
+    );
+    return entry.bots;
+  }
+
+  async function read(sessionID: string): Promise<Session> {
+    const session = await options.session(sessionID);
+    // Deleting a chat deletes its subagents too, so this one is about to disappear.
+    if (!session) throw new UnknownStarter();
+    return session;
+  }
+
+  async function find(sessionID: string, since: number): Promise<Starter[]> {
+    const { parentID } = await read(sessionID);
+    if (typeof parentID !== "string" || !parentID) return [];
+    const parent = await read(parentID);
+    // Too late: the chat may have switched the agent in the meantime.
+    if (Date.now() - since > patience) throw new UnknownStarter();
+    const direct = typeof parent.agent === "string" && options.isBot(parent.agent) ? [{ sessionID: parentID, agent: parent.agent }] : [];
+    const above = known.get(parentID);
+    if (above && isOver(above.since, parent)) known.delete(parentID);
+    return [...direct, ...(await search(parentID, since))];
   }
 
   function effectFor(starter: Starter, event: Evaluation): Promise<Effect> {
@@ -144,26 +153,29 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
     active.delete(sessionID);
     // Its next run may be started by another bot.
     known.delete(sessionID);
-    unclear.delete(sessionID);
-    searches.delete(sessionID);
+  }
+
+  function began(sessionID: string, at: number): void {
+    const before = known.get(sessionID);
+    if (before && at > before.since + EVENT_DELAY) known.delete(sessionID);
+    active.set(sessionID, at);
+    void inTime(search(sessionID, Date.now())).catch(() => undefined);
   }
 
   return {
     starters,
-    /** A session begins to work: from now on it is known for whom, even if its chat switches the agent. */
-    began(sessionID: string): void {
-      active.set(sessionID, ++counter);
-      void starters(sessionID).catch(() => undefined);
-    },
+    /** A run has begun: from now on it is known for whom, even if its chat switches the agent. */
+    began,
     ended,
-    /** After the event stream was interrupted: sessions whose end was missed are no longer at work. */
+    /** After the event stream was interrupted: catches up on missed ends and starts. */
     async sync(): Promise<void> {
       await Promise.all(
-        [...active].map(async ([sessionID, began]) => {
+        [...active].map(async ([sessionID, at]) => {
           const session = await inTime(options.session(sessionID)).catch(() => null);
-          if (session === null || active.get(sessionID) !== began) return;
+          if (session === null || active.get(sessionID) !== at) return;
           const { busy, idle } = session?.time ?? {};
           if (!session || typeof busy !== "number" || (typeof idle === "number" && idle >= busy)) ended(sessionID);
+          else if (isOver(at, session)) began(sessionID, busy);
         }),
       );
     },

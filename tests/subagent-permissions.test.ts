@@ -95,7 +95,7 @@ describe("subagents of a bot", () => {
 
   it("keeps the bot from the start, even if the chat switches the agent before the first check (K179)", async () => {
     const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" });
-    guard.began("k");
+    guard.began("k", Date.now());
     await new Promise((resolve) => setTimeout(resolve, 5));
     sessions.s!.agent = "bot2";
     expect((await decide("k")).effect).toBe("deny");
@@ -107,7 +107,7 @@ describe("subagents of a bot", () => {
 
   it("never forgets a subagent at work, however many others are added (K179)", async () => {
     const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" });
-    guard.began("k");
+    guard.began("k", Date.now());
     await guard.starters("k");
     sessions.s!.agent = "bot2";
     const add = async (prefix: string) => {
@@ -139,7 +139,7 @@ describe("subagents of a bot", () => {
       },
       assert: async () => undefined,
     });
-    guard.began("k");
+    guard.began("k", Date.now());
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(reads).toBe(2);
     sessions.s!.agent = "bot2";
@@ -176,7 +176,7 @@ describe("subagents of a bot", () => {
       await guard.restrict(event);
       return event.effect;
     };
-    guard.began("k");
+    guard.began("k", Date.now());
     await new Promise((resolve) => setTimeout(resolve, 40));
     sessions.s!.agent = "bot2";
     expect(await decide()).toBe("ask");
@@ -187,18 +187,49 @@ describe("subagents of a bot", () => {
     if (how === "late") return;
     guard.ended("k");
     guard.ended("s");
-    guard.began("k");
+    guard.began("k", Date.now());
     expect(await decide()).toBe("allow");
   });
 
   it("asks the bot that has started the current run, not the one before", async () => {
     const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "allow", bot2: "deny" });
-    guard.began("k");
+    guard.began("k", Date.now());
     expect((await decide("k")).effect).toBe("allow");
     guard.ended("k");
     sessions.s!.agent = "bot2";
-    guard.began("k");
+    guard.began("k", Date.now());
     expect((await decide("k")).effect).toBe("deny");
+  });
+
+  it.each(["check first", "sync first", "start event"])("does not keep the bot of an earlier run whose end was missed (K179), %s", async (order) => {
+    const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "allow", bot2: "deny" });
+    const at = Date.now();
+    sessions.k!.time = { busy: at };
+    guard.began("k", at);
+    expect((await decide("k")).effect).toBe("allow");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // While the stream was gone, the other bot has let the same subagent go on.
+    sessions.s!.agent = "bot2";
+    sessions.k!.time = { idle: at + 5, busy: Date.now() };
+    if (order === "sync first") await guard.sync();
+    if (order === "start event") guard.began("k", sessions.k!.time.busy!);
+    expect((await decide("k")).effect).toBe("deny");
+    await guard.sync();
+    expect((await decide("k")).effect).toBe("deny");
+  });
+
+  it("asks until the end of the run if not even the subagent itself could be read in time (K179)", async () => {
+    let release = () => {};
+    const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" }, { session: new Promise<void>((resolve) => (release = resolve)) });
+    guard.began("k", Date.now());
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    sessions.s!.agent = "bot2";
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await decide("k")).effect).toBe("ask");
+    expect((await decide("k")).effect).toBe("ask");
+    guard.ended("k");
+    expect((await decide("k")).effect).toBe("allow");
   });
 
   it("protects only sessions that are still at work after an interrupted stream (H147)", async () => {
@@ -206,7 +237,7 @@ describe("subagents of a bot", () => {
     sessions.e!.parentID = "s";
     for (const id of ["k", "e"]) {
       sessions[id]!.time = { busy: 5 };
-      guard.began(id);
+      guard.began(id, 5);
       await guard.starters(id);
     }
     sessions.s!.agent = "bot2";

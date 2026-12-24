@@ -7389,7 +7389,7 @@ export default Plugin.define({
           handle: (received) => {
             const sessionID = received.data?.sessionID;
             if (sessionID && received.type === "session.execution.started") {
-              if (records.length > 0) subagents.began(sessionID);
+              if (records.length > 0) subagents.began(sessionID, received.created ?? Date.now());
             } else if (sessionID && received.type.startsWith("session.execution.")) subagents.ended(sessionID);
             const event = limits.explain(received);
             void limits.handle(event).catch(() => undefined);
