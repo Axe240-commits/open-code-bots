@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Host-Smoke-Test: prüft das Plugin gegen den echten OpenCode-Host statt gegen Mocks.
 // Startet einen isolierten Server (eigene Config-, Daten-, State- und Cache-Ordner in einem
-// temporären Verzeichnis) und ruft dieselben RPC-Methoden auf wie die GUI. Es werden keine
-// Modelle aufgerufen und keine vorhandenen Bots, Chats oder Zugangsdaten gelesen.
+// temporären Verzeichnis) und ruft dieselben RPC-Methoden auf wie die GUI. Läufe beantwortet ein
+// lokaler Ersatz-Modellserver; es werden keine echten Modelle aufgerufen und keine vorhandenen
+// Bots, Chats oder Zugangsdaten gelesen.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +33,40 @@ for (const name of ["home", "config/opencode/plugins", "data", "state", "cache",
   await fs.mkdir(dir(name), { recursive: true });
 }
 await fs.symlink(repo, path.join(dir("config"), "opencode/plugins/agent-sidebar"));
+
+// Ersatz-Modell: 100 Tokens hinein, 20 heraus. „FEHLER“ und „LANGSAM“ im Auftrag steuern den Ausgang.
+const llm = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (chunk) => (body += chunk));
+  req.on("end", async () => {
+    const last = JSON.stringify(JSON.parse(body || "{}").messages?.at(-1) ?? "");
+    if (last.includes("FEHLER")) {
+      res.writeHead(400, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: { message: "Ersatz-Modell defekt", type: "invalid_request_error" } }));
+    }
+    if (last.includes("LANGSAM")) await new Promise((resolve) => setTimeout(resolve, 20_000).unref());
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const send = (data) => res.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "m", ...data })}\n\n`);
+    send({ choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }] });
+    send({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+    send({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } });
+    res.end("data: [DONE]\n\n");
+  });
+});
+await new Promise((resolve) => llm.listen(0, "127.0.0.1", resolve));
+await fs.writeFile(
+  path.join(dir("config"), "opencode/opencode.json"),
+  JSON.stringify({
+    model: "ersatz/m",
+    providers: {
+      ersatz: {
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL: `http://127.0.0.1:${llm.address().port}/v1`, apiKey: "x" },
+        models: { m: { name: "m", cost: { input: 1000, output: 2000 }, limit: { context: 100_000, output: 1000 } } },
+      },
+    },
+  }),
+);
 
 let server = null;
 let base = "";
@@ -64,12 +100,12 @@ async function start() {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }
-async function stop() {
+async function stop(signal = "SIGTERM") {
   const child = server;
   server = null;
   if (!child || child.exitCode !== null) return;
   const done = new Promise((resolve) => child.once("exit", resolve));
-  child.kill("SIGTERM");
+  child.kill(signal);
   const timer = setTimeout(() => child.kill("SIGKILL"), 5_000);
   await done;
   clearTimeout(timer);
@@ -301,11 +337,75 @@ try {
     const list = await rpc("list");
     assert.deepEqual([list.agents, list.teams, list.repairs ?? []], [[], [], []]);
   });
+
+  const runsOf = async (agentId) => {
+    const { runs, error } = await rpc("listRuns", { agentId });
+    assert.equal(error, null);
+    return runs;
+  };
+  const waitForRun = async (agentId, count, outcome) => {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const runs = await runsOf(agentId);
+      if (runs.length === count && runs[0].outcome === outcome) return runs[0];
+      if (Date.now() > deadline) throw new Error(`Lauf ${count} (${outcome}) fehlt: ${JSON.stringify(runs)}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+  const runner = await rpc("save", { input: agentInput("Läufer", { routine: routine("Routine") }) });
+
+  await step("Lauf erscheint mit Auslöser, Zeiten, Tokens und Kosten in der Historie", async () => {
+    const { sessionID } = await rpc("run", { id: runner.id });
+    const first = await waitForRun(runner.id, 1, "succeeded");
+    assert.deepEqual([first.kind, first.trigger, first.name, first.sessionID], ["agent", "manual", "Läufer", sessionID]);
+    assert.ok(first.ended >= first.started && Date.now() - first.started < 60_000);
+    assert.ok(first.usage.input >= 100 && first.usage.cost > 0, JSON.stringify(first.usage));
+    await rpc("run", { id: runner.id });
+    const second = await waitForRun(runner.id, 2, "succeeded");
+    assert.deepEqual([second.usage.input, second.usage.output, second.usage.cost], [100, 20, 0.14]);
+  });
+
+  await step("Routine, Fehler und Abbruch werden erkannt", async () => {
+    const [automation] = await automations();
+    const { status } = await request("POST", `/api/experimental/automation/${automation.id}/run`, {});
+    assert.equal(status, 200);
+    assert.equal((await waitForRun(runner.id, 3, "succeeded")).trigger, "routine");
+    await rpc("run", { id: runner.id, prompt: "FEHLER" });
+    assert.match((await waitForRun(runner.id, 4, "failed")).error, /Ersatz-Modell defekt/);
+    await rpc("run", { id: runner.id, prompt: "LANGSAM" });
+    await waitForRun(runner.id, 5, "running");
+    await rpc("stop", { id: runner.id });
+    assert.equal((await waitForRun(runner.id, 5, "interrupted")).reason, "user");
+  });
+
+  await step("Lauf in einem zweiten Ordner wird genau einmal erfasst", async () => {
+    const elsewhere = await rpc("save", { input: agentInput("Woanders", { directory: dir("other") }) });
+    await rpc("run", { id: elsewhere.id });
+    await waitForRun(elsewhere.id, 1, "succeeded");
+    await rpc("remove", { id: elsewhere.id });
+    assert.equal((await runsOf(elsewhere.id)).length, 1);
+  });
+
+  await step("Absturz im Lauf: Historie bleibt, der Lauf gilt als abgebrochen", async () => {
+    await rpc("run", { id: runner.id, prompt: "LANGSAM" });
+    await waitForRun(runner.id, 6, "running");
+    const before = await runsOf(runner.id);
+    await stop("SIGKILL");
+    await start();
+    const last = await waitForRun(runner.id, 6, "interrupted");
+    assert.deepEqual([last.id, last.reason, last.ended], [before[0].id, "shutdown", null]);
+    assert.deepEqual((await runsOf(runner.id)).slice(1), before.slice(1));
+    await rpc("run", { id: runner.id });
+    await waitForRun(runner.id, 7, "succeeded");
+    await rpc("remove", { id: runner.id });
+  });
   console.log("Host-Smoke-Test bestanden.");
 } catch (error) {
   console.error(`✗ ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;
 } finally {
   await stop();
+  llm.closeAllConnections();
+  llm.close();
   await fs.rm(root, { recursive: true, force: true });
 }

@@ -76,7 +76,7 @@ Give an agent a schedule (cron or interval) and a task. Routines use OpenCode's 
 
 ## Data & privacy
 
-The plugin keeps its data in `~/.config/opencode/agent-sidebar/`: agents, teams, memory, custom skills, team boards, and journals used to recover after a crash. Chats are stored by OpenCode itself; the plugin only keeps references to them, so a backup of this folder does not include chat contents.
+The plugin keeps its data in `~/.config/opencode/agent-sidebar/`: agents, teams, run history, memory, custom skills, team boards, and journals used to recover after a crash. Chats are stored by OpenCode itself; the plugin only keeps references to them, so a backup of this folder does not include chat contents.
 
 The plugin needs no external service or account of its own. Your agents use the models configured in OpenCode, so content can be sent to those model providers.
 

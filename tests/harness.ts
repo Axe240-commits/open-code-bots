@@ -265,6 +265,43 @@ export async function createHarness(options: HarnessOptions = {}) {
     session.messages.push({ type: "assistant", content: [{ type: "text", text }] });
   }
 
+  type Stream = { push: (event: any) => void; end: (error?: Error) => void };
+  const streams = new Set<Stream>();
+  const eventApi = {
+    subscribe: (input: { types?: string[]; signal?: AbortSignal } = {}) => ({
+      [Symbol.asyncIterator]() {
+        const queue: any[] = [];
+        let wake: (() => void) | null = null;
+        let ended = false;
+        let failure: Error | undefined;
+        const stream: Stream = {
+          push: (event) => {
+            if (!input.types || input.types.includes(event.type)) queue.push(event);
+            wake?.();
+          },
+          end: (error) => {
+            ended = true;
+            failure = error;
+            streams.delete(stream);
+            wake?.();
+          },
+        };
+        input.signal?.addEventListener("abort", () => stream.end(), { once: true });
+        if (input.signal?.aborted) ended = true;
+        return {
+          // Like the host: the stream opens with the first request.
+          next: async () => {
+            if (!ended) streams.add(stream);
+            while (queue.length === 0 && !ended) await new Promise<void>((resolve) => (wake = resolve));
+            if (queue.length > 0) return { done: false, value: queue.shift() };
+            if (failure) throw failure;
+            return { done: true, value: undefined };
+          },
+        };
+      },
+    }),
+  };
+
   const sessionApi = {
     create: async (input: any) => {
       const createFailure = sessionCreateFailures.shift();
@@ -519,6 +556,7 @@ export async function createHarness(options: HarnessOptions = {}) {
       },
     },
     session: sessionApi,
+    event: eventApi,
   };
 
   const hiddenAutomations = new Set(options.hiddenAutomations ?? []);
@@ -548,6 +586,11 @@ export async function createHarness(options: HarnessOptions = {}) {
     removedSessions,
     interruptedSessions,
     events,
+    /** Open event streams of the plugin. */
+    streams,
+    emitHostEvent: (type: string, data: Record<string, any>, created = Date.now()) => {
+      for (const stream of streams) stream.push({ id: "evt", type, created, data });
+    },
     sessionUpdates,
     addedSkills,
     transformedAgents,

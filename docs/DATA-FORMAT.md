@@ -1,6 +1,6 @@
 # Datenformat, Migration und Wiederherstellung
 
-Gilt für `agents.json` und `teams.json` in `~/.config/opencode/agent-sidebar/`. Umsetzung: `src/data-format.ts`, `migrateDataFiles` in `src/index.ts`, Tests: `tests/data-format.test.ts`.
+Gilt für `agents.json` und `teams.json`, zum Teil auch für `runs.json` (eigener Abschnitt), in `~/.config/opencode/agent-sidebar/`. Umsetzung: `src/data-format.ts`, `migrateDataFiles` in `src/index.ts`, Tests: `tests/data-format.test.ts`.
 
 ## Versionen
 
@@ -24,7 +24,17 @@ Sicherungen werden nicht automatisch gelöscht.
 - Ein neues, optionales Feld an der Datei, an einem Bot oder an einem Team braucht keine neue Version. Ältere Plugin-Stände ab dieser Änderung erhalten ihnen unbekannte Felder dort beim Speichern.
 - **Nicht** erhalten bleiben unbekannte Felder innerhalb verschachtelter Werte (etwa `routine` oder `customSkills`) und an einem Bot, der aus einem Löschjournal wiederhergestellt wird. Solche Änderungen brauchen eine neue Version.
 - Eine neue Version ist ein weiterer Eintrag in `MIGRATIONS`, dazu Fixture und Test. Veröffentlichte Einträge werden nicht mehr geändert.
-- Neue Dateien wie `runs.json` tragen von Anfang an `version` und werden in `MIGRATIONS` aufgenommen.
+- Neue Dateien tragen von Anfang an `version` und werden in `MIGRATIONS` aufgenommen.
+
+## Laufhistorie `runs.json`
+
+`{ "version": 1, "since": …, "runs": [...] }`, von alt nach neu, höchstens 100 Läufe je Bot und Team und 500 insgesamt. `since` ist der Beginn der Aufzeichnung; frühere Läufe werden nicht nachgetragen. Umsetzung: `src/run-history.ts`.
+
+- Ein Lauf enthält Bot oder Team mit damaligem Namen, Session, Auslöser, Beginn, Ende, Ergebnis, gekürzte Fehlermeldung und Verbrauch, aber keine Aufträge oder Antworten.
+- Teilaufgaben von Teammitgliedern sind eigene Läufe (`kind: "member"`). Der Verbrauch eines Teamlaufs enthält sie nicht.
+- `usage: null` heißt „nicht bekannt“, etwa wenn der Beginn verpasst wurde. `cost: 0` heißt nicht „kostenlos“: OpenCode meldet bei vielen Modellen keinen Preis.
+- `ended: null` bei einem beendeten Lauf heißt, dass das Ende nicht beobachtet wurde, etwa nach einem Absturz.
+- Ist die Datei beschädigt, zu neu oder von außen geändert, arbeiten die Bots weiter. Die Datei bleibt, wie sie ist; neue Läufe stehen bis zum nächsten Start nur im Arbeitsspeicher. Zum Neuanfang OpenCode beenden und die Datei verschieben.
 
 ## Beschädigte Datei reparieren
 

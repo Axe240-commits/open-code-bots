@@ -51,7 +51,7 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 - Eine Session trägt `cost` (US-Dollar) und `tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`), jeweils als Summe über die ganze Session. Die Werte eines Laufs sind die Differenz zwischen Ende und Beginn.
 - **Der Preis ist oft 0.** Am Server gelesen: Von 96 Sitzungen mit Token-Verbrauch hatten 91 den Preis 0. Ein reines Kostenlimit wäre dort wirkungslos. Limits brauchen deshalb zusätzlich Tokens und Läufe, und die Oberfläche darf „0 $“ nicht als „kostenlos“ ausgeben.
 - `session.usage.updated` liefert laufend den neuen Stand und eignet sich für die Überwachung während eines Laufs.
-- Delegationssessions werden nach der Teilaufgabe gelöscht. Ihr Verbrauch muss **vorher** gelesen werden. Zum Teamlauf addiert wird er nur, wenn die übergeordnete Session ihn nicht schon enthält (offener Punkt 4), sonst zählt er doppelt.
+- Delegationssessions werden nach der Teilaufgabe gelöscht. Ihr Verbrauch muss **vorher** gelesen werden. Er ist nicht im Verbrauch des Team-Chats enthalten und muss für den Teamlauf addiert werden.
 - `/api/experimental/usage/limits` betrifft nur OpenCode-Go- und Console-Budgets, keine Limits je Bot.
 
 ## Routinen und Auslöser (Goal 3)
@@ -70,7 +70,21 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 
 ## Offen, vor der Nutzung zu testen
 
-1. Meldet `ctx.event.subscribe` Läufe und Freigaben aus allen geöffneten Ordnern, und wie verhält es sich nach einem Abbruch?
+1. ~~Meldet `ctx.event.subscribe` Läufe aus allen geöffneten Ordnern?~~ Ja, siehe „Gemessen“. Für Freigaben (`permission.asked`) noch zu testen.
 2. Für welche Ordner und Dateien kommt `filesystem.changed`?
 3. Lässt sich ein MCP-Event-Auslöser aus dem Server-Teil anlegen?
-4. Zählt der Verbrauch einer Session ihre Unter-Sessions mit?
+4. ~~Zählt der Verbrauch einer Session ihre Unter-Sessions mit?~~ Nein, siehe „Gemessen“.
+
+## Gemessen (24.12.2026)
+
+Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem lokalen Ersatz-Modell:
+
+- **Ein Abo genügt:** Jedes Plugin bekommt die Lauf-Events aller Ordner, auch wenn es nur in einem Ordner läuft. Wer je Ordner abonniert, zählt doppelt.
+- **Beginn und Ende:** `time.busy` ist der Beginn, `time.idle` das Ende des letzten Laufs; die Events folgen wenige Millisekunden später. Aktiv ist eine Session, solange `idle` fehlt oder kleiner als `busy` ist.
+- **`outcome` bleibt stehen:** Während eines neuen Laufs zeigt es noch das Ergebnis des vorigen.
+- **Harter Absturz:** Danach bleibt `busy` größer als `idle`, obwohl nichts mehr läuft; ein Ende-Event kommt nicht nach.
+- **Verbrauch:** Beim Start-Event enthält die Session noch den alten Stand, beim Ende-Event den neuen. Beim ersten Lauf kommt der Verbrauch für den automatischen Titel hinzu.
+- **Unter-Sessions** (`parentID`) zählen nicht zum Verbrauch der übergeordneten Session.
+- **Mehrere Prompts** in der Warteschlange können zu einem einzigen Lauf werden.
+- **Routine:** Ihr Auftrag steht als Nachricht vom Typ `synthetic` mit `metadata.source: "automation"` in der Session.
+- **Löschen im Lauf:** Es folgen `interrupted` (`reason: "user"`) und `session.deleted`; die Session ist dann schon nicht mehr lesbar.

@@ -5,8 +5,9 @@ import path from "node:path";
 import { Plugin } from "@opencode/plugin";
 import { buildAgentPermissions, DEFAULT_CUSTOM_PERMISSIONS, isSafeSkillID, presetGuardsSecrets, redactSecretGrepResult, secretFilePathEffect, secretGrepSelectionEffect } from "./permissions.js";
 import { Agents, RPC_FAILURE } from "./rpc.js";
-import { currentVersion, DATA_FILES, type DataFileName, dataVersion, isDataFile, migrateData, unknownFields } from "./data-format.js";
+import { currentVersion, DATA_FILES, type DataFileName, dataVersion, isDataFile, isVersionedFile, migrateData, unknownFields } from "./data-format.js";
 import { claimDataDirectory } from "./data-owner.js";
+import { createRunHistory, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
@@ -467,7 +468,7 @@ function toIso(value: unknown): string | undefined {
 
 export default Plugin.define({
   id: PLUGIN_ID,
-  setup: sharedSetup(() => path.join(configRoot(), "opencode", PLUGIN_ID), async (ctx) => {
+  setup: sharedSetup(() => path.join(configRoot(), "opencode", PLUGIN_ID), async (ctx, closed) => {
     // H16: bind the data directory to this plugin instance. Reading the process-wide
     // XDG_CONFIG_HOME on every access would let an env change or concurrent harness
     // redirect a running instance (and its cleanup) to a different configuration.
@@ -1876,6 +1877,8 @@ export default Plugin.define({
           delegationCleanupErrors.set(entry.sessionID, message);
           return { ok: false, error: message };
         }
+        // The last chance to read what the subtask has used.
+        runHistory.observe(entry.sessionID, info);
         try {
           await ctx.session.remove({ sessionID: entry.sessionID } as any);
         } catch (error) {
@@ -5454,7 +5457,7 @@ export default Plugin.define({
       } catch (error) {
         throw new Error(say("{{label}} does not contain valid JSON: {{error}}", { label, error: errorMessage(error) }));
       }
-      if (isDataFile(label) && dataVersion(label, parsed) < currentVersion(label) && track) {
+      if (isVersionedFile(label) && dataVersion(label, parsed) < currentVersion(label) && track) {
         // Only possible when the file was replaced after migrateDataFiles.
         throw changedOutside(file);
       }
@@ -7180,6 +7183,56 @@ export default Plugin.define({
       await Promise.all([ctx.agent.reload().catch(() => undefined), ctx.skill.reload().catch(() => undefined)]);
     }
 
+    const runsFile = (): string => path.join(dataDir(), "runs.json");
+    const runHistory = createRunHistory({
+      read: async () => {
+        await assertNoSymlinkEscape(dataDir(), runsFile());
+        return (await readJsonFile(runsFile(), "runs.json", true)) ?? null;
+      },
+      write: async (content) => {
+        if (closed.aborted) return;
+        await ensureDirs();
+        await assertNoSymlinkEscape(dataDir(), runsFile());
+        await writeOwnedFile(runsFile(), content);
+      },
+      session: async (sessionID) => {
+        const checked = await readSessionInfoForOwnership(sessionID);
+        return checked.exists ? checked.info : undefined;
+      },
+      startedByRoutine: async (sessionID, owner) => {
+        // Reading the whole chat is only worth it for bots that have a routine at all.
+        if (owner.kind !== "agent" || !getRecord(owner.agentId ?? undefined)?.routine?.automationId) return false;
+        const messages = messagesFromContext(await ctx.session.context({ sessionID }));
+        const prompt = messages.slice().reverse().find((message) => message?.type === "user" || message?.type === "synthetic");
+        return prompt?.type === "synthetic" && prompt.metadata?.source === "automation";
+      },
+      owner: (sessionID) => {
+        const delegation = teamDelegations.get(sessionID);
+        if (delegation) {
+          return { kind: "member", agentId: delegation.memberId, teamId: delegation.teamId, name: getRecord(delegation.memberId)?.name ?? "" };
+        }
+        const team = teams.find((item) => item.sessionID === sessionID);
+        if (team) return { kind: "team", agentId: teamLeadID(team), teamId: team.id, name: team.name };
+        const record = records.find((item) => item.sessionID === sessionID || item.previousSessions.includes(sessionID));
+        return record ? { kind: "agent", agentId: record.id, teamId: null, name: record.name } : null;
+      },
+      sessions: () => [...records, ...teams].map((item) => item.sessionID).filter((id): id is string => !!id),
+      changed: () => void pushChanged({ source: "runs" }),
+      processStarted: Date.now() - process.uptime() * 1000,
+    });
+    let recordingRuns = false;
+    /** Only once this process manages the data and has loaded it. */
+    async function recordRuns(): Promise<void> {
+      if (recordingRuns || loadError) return;
+      recordingRuns = true;
+      await runHistory.load();
+      void followRuns(
+        runHistory,
+        (signal) => ctx.event.subscribe({ types: [...RUN_EVENTS], signal }) as AsyncIterable<RunEvent>,
+        closed,
+      );
+    }
+
     async function pushChanged(data: Record<string, unknown> = {}) {
       await emitChanged({ at: Date.now(), ...data }).catch(() => undefined);
     }
@@ -8030,6 +8083,7 @@ Regeln:
           } as any)
           .catch(() => undefined);
       }
+      runHistory.expect(sessionID);
       await ctx.session.prompt({ sessionID, text, delivery: "queue" } as any);
       return { sessionID, directory: team.sessionDirectory || team.directory || lead?.directory || ctx.location.directory };
     }
@@ -10098,6 +10152,7 @@ Regeln:
         if (!ownedElsewhere) return;
         await loadState();
         if (!loadError) await reloadRuntime();
+        await recordRuns();
       });
 
     // Mark bot/team sessions with their emoji in the session title (visible in every client, incl. mobile).
@@ -12406,6 +12461,7 @@ Regeln für dich:
             record.runPrompt ||
             record.routine?.prompt ||
             "Führe deine Aufgabe aus und berichte das Ergebnis.";
+          runHistory.expect(sessionID);
           await ctx.session.prompt({ sessionID, text, delivery: "queue" } as any);
           await persist();
           return { sessionID, directory: record.sessionDirectory || record.directory || ctx.location.directory };
@@ -12443,6 +12499,15 @@ Regeln für dich:
           }
           return {};
         }),
+
+      listRuns: async (raw): Promise<Record<string, unknown>> => {
+        const input = raw as { agentId?: unknown; teamId?: unknown; limit?: unknown };
+        return runHistory.list({
+          ...(typeof input.agentId === "string" ? { agentId: input.agentId } : {}),
+          ...(typeof input.teamId === "string" ? { teamId: input.teamId } : {}),
+          ...(typeof input.limit === "number" && input.limit >= 0 ? { limit: Math.floor(input.limit) } : {}),
+        });
+      },
 
       rawFile: async (raw): Promise<Record<string, unknown>> => {
         // Without a load error the regular export applies; another process may be writing its files.
@@ -13182,5 +13247,6 @@ Regeln für dich:
     const registration = await ctx.rpc.register(Agents, guardedHandlers as any);
 
     emitChanged = (data = {}) => registration.events.emit("changed", data);
+    await recordRuns();
   }),
 });

@@ -860,4 +860,8 @@ export const MESSAGES_DE: Record<string, string> = {
     "die Sicherung weicht vom Original ab",
   "This file cannot be exported right now.":
     "Diese Datei kann gerade nicht exportiert werden.",
+  "the run list is missing":
+    "die Liste der Läufe fehlt",
+  "an entry is not a valid run":
+    "ein Eintrag ist kein gültiger Lauf",
 };

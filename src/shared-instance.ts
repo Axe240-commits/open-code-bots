@@ -8,6 +8,8 @@ type Cleanup = () => void | Promise<void>;
 type Instance = {
   ctx: Context;
   live: boolean;
+  /** Aborted when this location closes. */
+  gone: AbortController;
   /** Hooks that protect files and commands; bots stay unavailable here until all of them are active. */
   guards: Set<string>;
   emit?: (name: string, data: unknown) => Promise<void>;
@@ -21,6 +23,8 @@ type Hub = {
   failed?: boolean;
   instances: Set<Instance>;
   attachments: Array<(instance: Instance) => Promise<unknown>>;
+  /** Aborted when the last location has closed and the core ends. */
+  closed: AbortController;
 };
 
 // The host may evaluate this module more than once, so the registry lives on globalThis.
@@ -114,6 +118,15 @@ function createFacade(hub: Hub, first: Instance): Context {
     skill: shared("skill"),
     tool: shared("tool"),
     permission: shared("permission"),
+    event: {
+      // Every location receives the events of all of them, so one stream is enough. It ends with the location
+      // that carries it; the caller then subscribes again through another one.
+      subscribe: (options: { signal?: AbortSignal } = {}) => {
+        const instance = live()[0] ?? first;
+        const signals = [instance.gone.signal, ...(options.signal ? [options.signal] : [])];
+        return (instance.ctx as any).event.subscribe({ ...options, signal: AbortSignal.any(signals) });
+      },
+    },
     rpc: {
       register: async (definition: unknown, handlers: Record<string, (...args: unknown[]) => unknown>) => {
         await register(async (instance) => {
@@ -147,18 +160,20 @@ function createFacade(hub: Hub, first: Instance): Context {
  * and journal files. Exactly one core per data directory therefore owns the state and its locks;
  * every location only attaches its registrations to that core.
  */
-export function sharedSetup(dataKey: () => string, core: (ctx: Context) => Promise<unknown>) {
+export function sharedSetup(dataKey: () => string, core: (ctx: Context, closed: AbortSignal) => Promise<unknown>) {
   return async (ctx: Context): Promise<Cleanup> => {
     const key = dataKey();
-    const instance: Instance = { ctx, live: true, guards: new Set() };
+    const instance: Instance = { ctx, live: true, gone: new AbortController(), guards: new Set() };
     const existing = registry.get(key);
     if (existing?.failed) {
       throw new Error(say("The bots could not be started. Please restart OpenCode completely."));
     }
-    const hub: Hub = existing ?? { instances: new Set(), attachments: [] };
+    const hub: Hub = existing ?? { instances: new Set(), attachments: [], closed: new AbortController() };
     const leave = () => {
       instance.live = false;
       hub.instances.delete(instance);
+      instance.gone.abort();
+      if (hub.instances.size === 0) hub.closed.abort();
       if (hub.instances.size === 0 && !hub.failed && registry.get(key) === hub) registry.delete(key);
     };
     hub.instances.add(instance);
@@ -169,7 +184,7 @@ export function sharedSetup(dataKey: () => string, core: (ctx: Context) => Promi
         for (const attach of hub.attachments.slice()) await attach(instance);
       } else {
         registry.set(key, hub);
-        await caller.run(instance, () => core(createFacade(hub, instance)));
+        await caller.run(instance, () => core(createFacade(hub, instance), hub.closed.signal));
       }
     } catch (error) {
       if (existing) {
@@ -182,7 +197,11 @@ export function sharedSetup(dataKey: () => string, core: (ctx: Context) => Promi
       if (joined.length > 1) hub.failed = true;
       else registry.delete(key);
       hub.instances.clear();
-      for (const item of joined) item.live = false;
+      for (const item of joined) {
+        item.live = false;
+        item.gone.abort();
+      }
+      hub.closed.abort();
       await Promise.allSettled(joined.map(async (item) => item.ctx.agent.reload()));
       throw error;
     }
