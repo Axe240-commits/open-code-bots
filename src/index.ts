@@ -4716,7 +4716,7 @@ export default Plugin.define({
     }
     async function readForConflictCheck(file: string): Promise<string | null> {
       try {
-        return await readRegularFile(file);
+        return await readRegularFile(file, file === runsFile() ? MAX_RUNS_FILE : Infinity);
       } catch (error) {
         if (errorCode(error) === "ENOENT") return null;
         throw error;
@@ -7204,7 +7204,6 @@ export default Plugin.define({
       name: getRecord(entry.memberId)?.name ?? "",
     });
     let runsReleased = false;
-    let runsWriting: Promise<unknown> = Promise.resolve();
     const runHistory = createRunHistory({
       read: async () => {
         await assertNoSymlinkEscape(dataDir(), runsFile());
@@ -7214,13 +7213,9 @@ export default Plugin.define({
         // The next core may already be using the file.
         if (runsReleased) throw new Error(say("The bots are not active in this folder. Please restart OpenCode completely."));
         if (Buffer.byteLength(content) > MAX_RUNS_FILE) throw new Error(say("not a regular file or larger than 20 MB"));
-        const writing = (async () => {
-          await ensureDirs();
-          await assertNoSymlinkEscape(dataDir(), runsFile());
-          await writeOwnedFile(runsFile(), content);
-        })();
-        runsWriting = writing.catch(() => undefined);
-        await writing;
+        await ensureDirs();
+        await assertNoSymlinkEscape(dataDir(), runsFile());
+        await writeOwnedFile(runsFile(), content);
       },
       session: async (sessionID) => {
         const checked = await readSessionInfoForOwnership(sessionID);
@@ -7241,10 +7236,11 @@ export default Plugin.define({
         const record = records.find((item) => item.sessionID === sessionID || item.previousSessions.includes(sessionID));
         return record ? { kind: "agent", agentId: record.id, teamId: null, name: record.name } : null;
       },
-      owns: (owner, sessionID, session) =>
-        owner.kind === "team"
-          ? isTeamOwnSession(owner.teamId ?? "", sessionID, session)
-          : owner.kind === "agent" && isAgentOwnSession(owner.agentId ?? "", sessionID, session),
+      owns: (owner, sessionID, session) => {
+        const [agentId, teamId] = [owner.agentId ?? "", owner.teamId ?? ""];
+        if (owner.kind === "member") return isDelegationOwnSession({ sessionID, teamId, memberId: agentId }, session);
+        return owner.kind === "team" ? isTeamOwnSession(teamId, sessionID, session) : isAgentOwnSession(agentId, sessionID, session);
+      },
       isConflict: (error) => hasErrorCode(error, "changed-outside"),
       sessions: () =>
         [...records.flatMap((item) => [item.sessionID, ...item.previousSessions]), ...teams.map((item) => item.sessionID), ...teamDelegations.keys()].filter(
@@ -13293,13 +13289,8 @@ Regeln für dich:
     return async () => {
       // Events that have already arrived still get into the queue.
       await new Promise((resolve) => setImmediate(resolve));
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      // A host that is shutting down may not answer any more.
-      await Promise.race([runHistory.settled(), new Promise((resolve) => (timer = setTimeout(resolve, 3_000)))]);
-      clearTimeout(timer);
-      // From here on no write begins; one that is under way must end before the next core uses the file.
+      await runHistory.close(3_000);
       runsReleased = true;
-      await runsWriting;
     };
   }),
 });

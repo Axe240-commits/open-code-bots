@@ -462,6 +462,10 @@ describe("review 48", () => {
     ["bot", { agentId: 5 }],
     ["trigger", { trigger: "zufall" }],
     ["end", { ended: 1 }],
+    ["ID", { id: "" }],
+    ["start", { started: -1 }],
+    ["usage while running", { usage: usage(1) }],
+    ["totals after the end", { outcome: "succeeded", ended: T + 1, base: usage(1) }],
   ])("W196 leaves a file alone whose run has invalid %s", async (_name, change) => {
     const run = { id: "r", sessionID: "s", kind: "agent", agentId: "a", teamId: null, name: "A", trigger: "chat", started: T, ended: null, outcome: "running", usage: null };
     const good = await unit({ runs: [run] });
@@ -522,6 +526,22 @@ describe("review 48", () => {
   });
 });
 
+/** Holds back the replacement of runs.json. */
+function holdRename() {
+  const rename = fs.rename.bind(fs);
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  let waiting = 0;
+  const spy = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    if (String(to).endsWith("runs.json")) {
+      waiting++;
+      await gate;
+    }
+    return rename(from, to);
+  });
+  return { waiting: () => waiting, open: () => { spy.mockRestore(); open(); } };
+}
+
 describe("review 49", () => {
   it.each(["event", "sync"])("K166 takes nothing over from a session that has changed hands (%s)", async (way) => {
     const h = await unit();
@@ -536,22 +556,6 @@ describe("review 49", () => {
     expect(run).toMatchObject({ outcome: "unknown", ended: null, usage: null });
     expect(run).not.toHaveProperty("error");
   });
-
-  /** Holds back the replacement of runs.json. */
-  function holdRename() {
-    const rename = fs.rename.bind(fs);
-    let open!: () => void;
-    const gate = new Promise<void>((resolve) => (open = resolve));
-    let waiting = 0;
-    const spy = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
-      if (String(to).endsWith("runs.json")) {
-        waiting++;
-        await gate;
-      }
-      return rename(from, to);
-    });
-    return { waiting: () => waiting, open: () => { spy.mockRestore(); open(); } };
-  }
 
   it("K170/H109 lets a new core start only after the last write of the old one", async () => {
     await start();
@@ -688,6 +692,92 @@ describe("review 49", () => {
     await vi.waitFor(async () => expect((await list()).error).toContain("20 MB"));
     end("ses-lead");
     await until((runs) => expect(runs).toMatchObject([{ outcome: "succeeded" }]));
+  });
+});
+
+describe("review 50", () => {
+  it("K166 does not let a late end reopen a run that has changed hands", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 101);
+    h.disown();
+    h.set({ ...total(350), outcome: "failed", time: { busy: T + 100, idle: T + 200 } });
+    void h.history.sync();
+    void h.event("failed", T + 201, { error: { type: "fremd" } });
+    const [run] = await h.runs();
+    expect(run).toMatchObject({ outcome: "unknown", ended: null, usage: null });
+    expect(run).not.toHaveProperty("error");
+  });
+
+  it("K166 checks a stored subtask against its session", async () => {
+    const run = { id: "r", sessionID: "ses-fremd", kind: "member", agentId: HELPER, teamId: TEAM, name: "Helfer", trigger: "delegation", started: T, ended: null, outcome: "running", usage: null, base: usage(0) };
+    await start({
+      files: { "agents.json": JSON.stringify({ version: 1, agents: [{ id: HELPER, name: "Helfer", directory: "/tmp" }] }), "runs.json": JSON.stringify({ version: 1, runs: [run] }) },
+      agents: undefined,
+      teams: undefined,
+      sessions: [chat("ses-fremd", "build", { ...total(900), outcome: "failed", time: { busy: T, idle: T + 5 } })],
+    });
+    await until((runs) => expect(runs).toMatchObject([{ id: "r", outcome: "unknown", ended: null, usage: null }]));
+  });
+
+  it("K172 still writes what waits behind a slow write when closing", async () => {
+    await start();
+    const held = holdRename();
+    begin("ses-lead");
+    await vi.waitFor(() => expect(held.waiting()).toBe(1));
+    end("ses-lead");
+    const leaving = harness!.leave();
+    await new Promise((resolve) => setTimeout(resolve, 3300));
+    held.open();
+    await leaving;
+    expect((await stored()).runs).toMatchObject([{ outcome: "succeeded" }]);
+  }, 10_000);
+
+  it("K172 closes although the host does not answer, and records the end nevertheless", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 101);
+    void h.event("usage", T + 150, total(150));
+    h.hold();
+    void h.event("succeeded", T + 201);
+    await h.history.close(20);
+    expect(JSON.parse(h.written.at(-1)!).runs).toMatchObject([{ outcome: "succeeded", usage: usage(50) }]);
+  });
+
+  it("W206 keeps the usage of a subtask that sync has found deleted", async () => {
+    const h = await unit({ kind: "member" });
+    await h.history.load();
+    h.set({ ...total(0), time: { busy: T + 1 } });
+    await h.event("started", T + 2);
+    const open = h.hold();
+    h.set(undefined);
+    void h.history.sync();
+    h.history.observe("s", MEMBER, { ...total(700), outcome: "failed", time: { busy: T + 1, idle: T + 40 } });
+    open();
+    expect(await h.runs()).toMatchObject([{ started: T + 1, ended: T + 40, outcome: "failed", usage: usage(700) }]);
+  });
+
+  it("W199 knows after a new connection that a run is still active", async () => {
+    const h = await unit({ runs: [{ id: "r", sessionID: "s", kind: "agent", agentId: "a", teamId: null, name: "A", trigger: "chat", started: T, ended: null, outcome: "running", usage: null, base: usage(0) }] });
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T, idle: T - 10 } });
+    await h.history.sync();
+    // Joins the active run.
+    h.history.expect("s");
+    h.set({ ...total(110), outcome: "succeeded", time: { busy: T, idle: T + 200 } });
+    void h.event("succeeded", T + 201);
+    h.set({ ...total(110), time: { busy: T + 300, idle: T + 200 } });
+    void h.event("started", T + 301);
+    expect((await h.runs()).map((run) => run.trigger)).toEqual(["chat", "chat"]);
+  });
+
+  it("W207 does not add a subtask from before the history began", async () => {
+    const h = await unit({ kind: "member" });
+    h.history.observe("s", MEMBER, { ...total(700), outcome: "succeeded", time: { busy: T - 500, idle: T - 400 } });
+    await h.history.load();
+    expect(await h.runs()).toEqual([]);
   });
 });
 

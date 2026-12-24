@@ -32,7 +32,7 @@ Sicherungen werden nicht automatisch gelöscht.
 
 - Ein Lauf enthält Bot oder Team mit damaligem Namen, Session, Auslöser, Beginn, Ende, Ergebnis, Art des Fehlers und Verbrauch, aber keine Aufträge, Antworten oder Fehlermeldungen (diese können Teile der Anfrage enthalten).
 - Aufgenommen werden nur Läufe, deren Session sich als Chat des Bots oder Teams bestätigen lässt. Gehört sie später jemand anderem, wird ein noch offener Lauf ohne Verbrauch als `unknown` abgeschlossen.
-- Ist der Event-Strom unterbrochen, wird je Session höchstens der letzte Lauf nachgetragen, ohne Verbrauch. Frühere Läufe in dieser Lücke fehlen. Für harte Limits reicht die Historie allein deshalb nicht.
+- Ist der Event-Strom unterbrochen, wird je Session höchstens der letzte Lauf nachgetragen, ohne Verbrauch. Ausnahme: Bei Teilaufgaben ist der Verbrauch bekannt, weil jede eine eigene Session hat, die vor dem Löschen abgelesen wird. Frühere Läufe in dieser Lücke fehlen. Für harte Limits reicht die Historie allein deshalb nicht.
 - Teilaufgaben von Teammitgliedern sind eigene Läufe (`kind: "member"`). Der Verbrauch eines Teamlaufs enthält sie nicht.
 - `usage: null` heißt „nicht bekannt“, etwa wenn der Beginn verpasst wurde. `cost: 0` heißt nicht „kostenlos“: OpenCode meldet bei vielen Modellen keinen Preis.
 - `ended: null` bei einem beendeten Lauf heißt, dass das Ende nicht beobachtet wurde, etwa nach einem Absturz.
