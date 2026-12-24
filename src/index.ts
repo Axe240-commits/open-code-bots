@@ -11876,8 +11876,9 @@ Regeln für dich:
 
       save: (raw) =>
         withLock(async () => {
-          const input = raw as { id?: string | null; input?: unknown; memoryBase?: unknown; routineBase?: unknown };
-          const view = await saveBot(input?.input, input?.id ?? undefined, input?.memoryBase, input?.routineBase);
+          const input = raw as { id?: string | null; input?: unknown; memoryBase?: unknown; routineBase?: unknown; routines?: unknown };
+          const added = !input?.id && Array.isArray(input?.routines) ? input.routines : undefined;
+          const view = await saveBot(input?.input, input?.id ?? undefined, input?.memoryBase, input?.routineBase, added);
           return view as unknown as Record<string, unknown>;
         }),
 

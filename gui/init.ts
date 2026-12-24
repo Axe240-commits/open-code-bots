@@ -9,9 +9,15 @@ import {
   PRESET_NAMES,
   clone,
   defaultRoutine,
+  describeTrigger,
   errorMessage,
   formatDateTime,
+  ownRoutineName,
+  routineInput,
+  routineStatus,
   routineSummary,
+  routineTimes,
+  routineTitle,
   triggerPresetId,
 } from "../src/gui/helpers.js";
 import { formatNumber, localeId, t, useI18n } from "../src/gui/i18n.js";
@@ -35,6 +41,8 @@ import type {
   OpenRequest,
   PermissionDecision,
   PresetId,
+  RoutineEntry,
+  RoutineInput,
   RunInfo,
   TeamInput,
   TeamView,
@@ -45,7 +53,24 @@ type Screen =
   | { mode: "list" }
   | { mode: "templates" }
   | { mode: "edit"; isNew: boolean }
-  | { mode: "team-edit"; isNew: boolean };
+  | { mode: "team-edit"; isNew: boolean }
+  | { mode: "routines"; agentId: string }
+  | { mode: "routine" };
+
+/** The routine in the editor. Unlike a bot it is saved on its own, unless its bot is still being created. */
+type RoutineDraft = {
+  /** `null`: it belongs to the bot that is being created, at `index` of its routines. */
+  agentId: string | null;
+  index: number;
+  id: string | null;
+  /** The routine as it was when the editor was opened, so that no other window is overwritten. */
+  base: RoutineInput | null;
+  value: RoutineInput;
+  /** Schedule chosen in the list, if any. */
+  preset: string | null;
+  saving: boolean;
+  back: Screen;
+};
 
 type Tab = "agents" | "teams" | "control";
 
@@ -98,7 +123,8 @@ function agentToInput(agent: AgentView): AgentInput {
     skills: [...agent.skills],
     customSkills: clone(agent.customSkills),
     memory: agent.memory,
-    routine: agent.routine
+    // Only as long as it has not been taken over to the list.
+    routine: agent.routine && agent.routines.length === 0
       ? {
           enabled: agent.routine.enabled,
           trigger: clone(agent.routine.trigger),
@@ -157,6 +183,7 @@ export default plugin.defineWindow((ctx) => {
     dayCost: ctx.CreateEditor(""),
     dayRuns: ctx.CreateEditor(""),
   };
+  const routineNameEd = ctx.CreateEditor("");
   /** Limits of the bot or team in the editor; they are saved on their own. */
   let limitsShown: { target: { agentId: string } | { teamId: string }; view: LimitsView | null; error: string | null; saving: boolean } | null = null;
 
@@ -192,9 +219,9 @@ export default plugin.defineWindow((ctx) => {
     draft: null as AgentInput | null,
     editingId: null as string | null,
     memoryBase: "",
-    /** The routine as it was when the editor was opened, so that no other window is overwritten. */
-    routineBase: null as { id: string; routine: AgentInput["routine"] } | null,
-    triggerMode: null as string | null,
+    /** Routines of the bot that is being created. */
+    newRoutines: [] as RoutineInput[],
+    routineDraft: null as RoutineDraft | null,
     teamDraft: null as TeamInput | null,
     editingTeamId: null as string | null,
     boardBase: "",
@@ -451,16 +478,13 @@ export default plugin.defineWindow((ctx) => {
     agentRunPromptEd.SetText(input.runPrompt);
     agentDirectoryEd.SetText(input.directory ?? "");
     agentMemoryEd.SetText(input.memory);
-    routinePromptEd.SetText(input.routine?.prompt ?? "");
-    const trigger = input.routine?.trigger;
-    routineCronEd.SetText(trigger?.type === "cron" ? trigger.cron : "0 9 * * *");
-    routineEveryEd.SetText(trigger?.type === "every" ? trigger.every : "1 hour");
   }
 
   function routinePresetId(): string {
-    if (state.triggerMode) return state.triggerMode;
-    const trigger = state.draft?.routine?.trigger;
-    if (!trigger) return triggerPresetId(undefined);
+    const draft = state.routineDraft;
+    if (!draft) return triggerPresetId(undefined);
+    if (draft.preset) return draft.preset;
+    const trigger = draft.value.trigger;
     if (trigger.type === "every") {
       const match = CRON_PRESETS.find(
         (preset) => preset.id !== "custom-cron" && preset.trigger.type === "every" && preset.trigger.every === trigger.every,
@@ -470,25 +494,22 @@ export default plugin.defineWindow((ctx) => {
     return triggerPresetId(trigger);
   }
 
+  function readRoutineDraft(draft: RoutineDraft): RoutineInput {
+    const { enabled, trigger } = draft.value;
+    const zone = trigger.tz ? { tz: trigger.tz } : {};
+    const preset = routinePresetId();
+    let next: Trigger = trigger;
+    if (preset === "custom-cron") next = { type: "cron", cron: routineCronEd.Text().trim() || (trigger.type === "cron" ? trigger.cron : "0 9 * * *"), ...zone };
+    else if (preset === "custom-every") next = { type: "every", every: routineEveryEd.Text().trim() || (trigger.type === "every" ? trigger.every : "1 hour"), ...zone };
+    // An empty field keeps the name that the server has given.
+    const given = draft.base?.name;
+    const name = routineNameEd.Text().trim() || (given && !ownRoutineName(given) ? given : "");
+    return { enabled, trigger: next, prompt: routinePromptEd.Text(), ...(name ? { name } : {}) };
+  }
+
   function readAgentDraft(): AgentInput | null {
     const base = state.draft;
     if (!base) return null;
-    let routine: AgentInput["routine"] = null;
-    if (base.routine) {
-      const next = { ...base.routine, prompt: routinePromptEd.Text() };
-      const preset = routinePresetId();
-      const tz = base.routine.trigger.tz;
-      if (preset === "custom-cron") {
-        const cron =
-          routineCronEd.Text().trim() || (base.routine.trigger.type === "cron" ? base.routine.trigger.cron : "0 9 * * *");
-        next.trigger = tz ? { type: "cron", cron, tz } : { type: "cron", cron };
-      } else if (preset === "custom-every") {
-        const every =
-          routineEveryEd.Text().trim() || (base.routine.trigger.type === "every" ? base.routine.trigger.every : "1 hour");
-        next.trigger = tz ? { type: "every", every, tz } : { type: "every", every };
-      }
-      routine = next;
-    }
     return {
       ...base,
       name: agentNameEd.Text(),
@@ -498,7 +519,6 @@ export default plugin.defineWindow((ctx) => {
       runPrompt: agentRunPromptEd.Text(),
       directory: agentDirectoryEd.Text().trim() || null,
       memory: agentMemoryEd.Text(),
-      routine,
     };
   }
 
@@ -569,9 +589,9 @@ export default plugin.defineWindow((ctx) => {
     bumpEditorGeneration();
     state.draft = input;
     state.memoryBase = "";
-    state.routineBase = null;
+    state.newRoutines = input.routine ? [input.routine] : [];
+    input.routine = null;
     state.editingId = null;
-    state.triggerMode = null;
     state.error = null;
     fillAgentEditors(input);
     state.view = { mode: "edit", isNew: true };
@@ -583,9 +603,7 @@ export default plugin.defineWindow((ctx) => {
     const input = agentToInput(agent);
     state.draft = input;
     state.memoryBase = agent.memory;
-    state.routineBase = agent.routines?.[0] ? { id: agent.routines[0].id, routine: clone(input.routine) } : null;
     state.editingId = agent.id;
-    state.triggerMode = null;
     state.error = null;
     fillAgentEditors(input);
     state.view = { mode: "edit", isNew: false };
@@ -625,60 +643,124 @@ export default plugin.defineWindow((ctx) => {
     updateDraft({ skills });
   }
 
-  function setRoutineEnabled(enabled: boolean) {
-    const current = state.draft;
-    if (!current) return;
-    if (!current.routine) {
-      if (!enabled) return;
-      const routine = defaultRoutine({ runPrompt: agentRunPromptEd.Text() });
-      routinePromptEd.SetText(routine.prompt);
-      if (routine.trigger.type === "cron") routineCronEd.SetText(routine.trigger.cron);
-      else routineEveryEd.SetText(routine.trigger.every);
-      updateDraft({ routine });
-      return;
-    }
-    updateDraft({ routine: { ...current.routine, enabled } });
+  /** Opens the editor for one routine: of a saved bot, or with `agent` = `null` of the bot that is being created. */
+  function openRoutine(agent: AgentView | null, routine: RoutineInput | null, index = -1) {
+    const runPrompt = state.view.mode === "edit" ? agentRunPromptEd.Text() : (agent?.runPrompt ?? "");
+    const value = routine ? routineInput(routine) : defaultRoutine({ runPrompt });
+    state.routineDraft = {
+      agentId: agent?.id ?? null,
+      index,
+      id: routine && "id" in routine ? String(routine.id) : null,
+      base: routine ? clone(value) : null,
+      value,
+      preset: null,
+      saving: false,
+      back: state.view,
+    };
+    routineNameEd.SetText(ownRoutineName(value.name));
+    routinePromptEd.SetText(value.prompt);
+    routineCronEd.SetText(value.trigger.type === "cron" ? value.trigger.cron : "0 9 * * *");
+    routineEveryEd.SetText(value.trigger.type === "every" ? value.trigger.every : "1 hour");
+    state.error = null;
+    state.view = { mode: "routine" };
+    notify();
   }
 
-  function addRoutine() {
-    if (!state.draft) return;
-    const routine = defaultRoutine({ runPrompt: agentRunPromptEd.Text() });
-    state.triggerMode = null;
-    routinePromptEd.SetText(routine.prompt);
-    if (routine.trigger.type === "cron") routineCronEd.SetText(routine.trigger.cron);
-    else routineEveryEd.SetText(routine.trigger.every);
-    updateDraft({ routine });
+  function closeRoutine() {
+    const back = state.routineDraft?.back ?? { mode: "list" };
+    state.routineDraft = null;
+    state.error = null;
+    state.view = back;
+    notify();
   }
 
-  function removeRoutine() {
-    state.triggerMode = null;
-    updateDraft({ routine: null });
+  function updateRoutine(patch: Partial<RoutineInput>) {
+    if (!state.routineDraft) return;
+    Object.assign(state.routineDraft.value, patch);
+    notify();
   }
 
   function setRoutineTriggerPreset(presetId: string) {
-    const current = state.draft;
-    if (!current?.routine) return;
-    const tz = current.routine.trigger.tz;
-    state.triggerMode = presetId;
-    if (presetId === "custom-cron") {
-      const cron =
-        routineCronEd.Text().trim() || (current.routine.trigger.type === "cron" ? current.routine.trigger.cron : "0 9 * * *");
-      routineCronEd.SetText(cron);
-      updateDraft({ routine: { ...current.routine, trigger: tz ? { type: "cron", cron, tz } : { type: "cron", cron } } });
-      return;
-    }
-    if (presetId === "custom-every") {
-      const every =
-        routineEveryEd.Text().trim() || (current.routine.trigger.type === "every" ? current.routine.trigger.every : "1 hour");
-      routineEveryEd.SetText(every);
-      updateDraft({ routine: { ...current.routine, trigger: tz ? { type: "every", every, tz } : { type: "every", every } } });
+    const draft = state.routineDraft;
+    if (!draft) return;
+    draft.preset = presetId;
+    if (presetId === "custom-cron" || presetId === "custom-every") {
+      const { trigger } = readRoutineDraft(draft);
+      if (trigger.type === "cron") routineCronEd.SetText(trigger.cron);
+      else routineEveryEd.SetText(trigger.every);
+      updateRoutine({ trigger });
       return;
     }
     const preset = CRON_PRESETS.find((item) => item.id === presetId);
     if (!preset) return;
-    const trigger = clone(preset.trigger) as Trigger;
-    if (tz && !trigger.tz) trigger.tz = tz;
-    updateDraft({ routine: { ...current.routine, trigger } });
+    const tz = draft.value.trigger.tz;
+    updateRoutine({ trigger: { ...clone(preset.trigger), ...(tz ? { tz } : {}) } });
+  }
+
+  /** Runs a change of the open routine and goes back, unless the user has left it in the meantime. */
+  async function finishRoutine(draft: RoutineDraft, work: () => Promise<void>) {
+    draft.saving = true;
+    state.error = null;
+    notify();
+    let failure: unknown = null;
+    try {
+      await work();
+    } catch (err) {
+      failure = err;
+    }
+    await refresh(false);
+    draft.saving = false;
+    const isOpen = state.routineDraft === draft && state.view.mode === "routine";
+    // Whoever has left must still learn that nothing was saved.
+    if (failure && !isOpen) toast(t("The routine was not changed"), errorMessage(failure), "error");
+    else if (failure) state.error = errorMessage(failure);
+    else if (isOpen) closeRoutine();
+    notify();
+  }
+
+  function saveRoutineDraft() {
+    const draft = state.routineDraft;
+    if (!draft || draft.saving) return;
+    const value = readRoutineDraft(draft);
+    const { agentId } = draft;
+    if (agentId === null) {
+      state.newRoutines = draft.index < 0 ? [...state.newRoutines, value] : state.newRoutines.map((item, i) => (i === draft.index ? value : item));
+      closeRoutine();
+      return;
+    }
+    void finishRoutine(draft, () => storeRoutine(agentId, draft.id, value, draft.base));
+  }
+
+  /** `base` is the routine as it was shown, so that no other window is overwritten. */
+  async function storeRoutine(agentId: string, routineId: string | null, routine: RoutineInput, base: RoutineInput | null) {
+    const saved = await rpcCall<{ id: string; agent: AgentView }>("saveRoutine", { agentId, routine, ...(routineId ? { routineId, base } : {}) });
+    const entry = saved.agent.routines.find((item) => item.id === saved.id);
+    // It is stored, but OpenCode has not accepted it.
+    if (entry?.status === "error") toast(t("The routine was saved, but it does not run"), entry.error ?? undefined, "error");
+    else toast(t("Routine saved"), routineTitle(routine), "success");
+  }
+
+  async function removeRoutine() {
+    const draft = state.routineDraft;
+    if (!draft || draft.saving) return;
+    const { agentId, id, base } = draft;
+    if (agentId === null) {
+      state.newRoutines = state.newRoutines.filter((_, i) => i !== draft.index);
+      closeRoutine();
+      return;
+    }
+    if (!id || !base) return;
+    const confirmed = await Dialog.ConfirmAsync({
+      title: t("Remove routine “{{name}}”?", { name: routineTitle(base) }),
+      body: t("It will not run any more. The chat is kept."),
+      confirmLabel: t("Remove"),
+      destructive: true,
+    });
+    if (!confirmed || state.routineDraft !== draft || draft.saving) return;
+    await finishRoutine(draft, async () => {
+      await rpcCall("removeRoutine", { agentId, routineId: id, base });
+      toast(t("Routine removed"), routineTitle(base), "success");
+    });
   }
 
   async function pickAgentDirectory() {
@@ -853,8 +935,9 @@ export default plugin.defineWindow((ctx) => {
       try {
         const saved = (await rpcCall<AgentView>("save", {
           id: editingId ?? undefined,
-          input: current,
-          ...(editingId ? { memoryBase: state.memoryBase, routineBase: state.routineBase } : {}),
+          // Routines are saved on their own; only one that is not taken over yet still belongs to the bot.
+          input: { ...current, routine: current.routine ?? undefined },
+          ...(editingId ? { memoryBase: state.memoryBase } : { routines: state.newRoutines }),
         })) as AgentView;
         await refresh(false);
         if (state.editorGeneration !== generation || state.editingId !== editingId || state.view.mode !== "edit") {
@@ -866,7 +949,8 @@ export default plugin.defineWindow((ctx) => {
         state.editingId = null;
         state.view = { mode: "list" };
         notify();
-        toastSaved(t("Agent saved"), saved);
+        const failed = editingId ? undefined : saved.routines?.find((item) => item.status === "error");
+        toastSaved(t("Agent saved"), failed ? { ...saved, routineError: failed.error ?? undefined } : saved);
       } catch (err) {
         await refresh(false);
         if (state.editorGeneration !== generation || state.editingId !== editingId || state.view.mode !== "edit") {
@@ -1191,7 +1275,7 @@ export default plugin.defineWindow((ctx) => {
       const affected = state.teams.filter((team) => team.memberIDs.includes(agent.id));
       const dissolved = affected.filter((team) => team.memberIDs.filter((id) => id !== agent.id).length === 0);
       const survivingLeadTeams = affected.filter((team) => team.leadID === agent.id && !dissolved.some((item) => item.id === team.id));
-      let description = t("The agent will be removed, including its chat history, memory and routine.");
+      let description = t("The agent will be removed, including its chat history, memory and routines.");
       if (affected.length > 0) {
         description += " " + t("Affected teams: {{names}}.", { names: affected.map((team) => team.name).join(", ") });
         if (survivingLeadTeams.length > 0) {
@@ -1217,11 +1301,11 @@ export default plugin.defineWindow((ctx) => {
     });
   }
 
-  async function toggleRoutinePaused(agent: AgentView) {
-    const automationID = agent.routine?.automationId;
+  /** Pauses, resumes or starts the automation of a routine, which only the interface can do. */
+  async function controlRoutine(agent: AgentView, routine: RoutineEntry, action: "pause" | "resume" | "run") {
+    const automationID = routine.automationId;
     if (!automationID) return;
     await withBusy(agent.id, async () => {
-      const action = agent.routine?.status === "paused" ? "resume" : "pause";
       // This request goes past the plugin server, which is asked first: it refuses while the bots are blocked.
       let latest: AgentView;
       try {
@@ -1233,7 +1317,8 @@ export default plugin.defineWindow((ctx) => {
         throw err;
       }
       if (state.blocked) return;
-      if (latest.routine?.automationId !== automationID || latest.routine.status !== agent.routine?.status) {
+      const now = latest.routines.find((item) => item.id === routine.id);
+      if (now?.automationId !== automationID || now.status !== routine.status) {
         await refresh(false);
         throw new Error(t("The routine has changed in the meantime. Please check it and try again."));
       }
@@ -1245,10 +1330,24 @@ export default plugin.defineWindow((ctx) => {
       );
       if (!res.ok) {
         const body = res.json as any;
-        const message = body?.message || body?.error || res.error || res.text || (action === "pause" ? t("The automation could not be paused.") : t("The automation could not be resumed."));
+        const failed = { pause: t("The automation could not be paused."), resume: t("The automation could not be resumed."), run: t("The routine could not be started.") };
+        const message = body?.message || body?.error || res.error || res.text || failed[action];
         throw new Error(typeof message === "string" ? message : JSON.stringify(message));
       }
+      if (action === "run") toast(t("Routine started"), routineTitle(routine), "success");
       await refresh(false);
+    });
+  }
+
+  /** Switches a routine on, or sets it up once more after an error. */
+  async function setUpRoutine(agent: AgentView, routine: RoutineEntry) {
+    await withBusy(agent.id, async () => {
+      const base = routineInput(routine);
+      try {
+        await storeRoutine(agent.id, routine.id, { ...base, enabled: true }, base);
+      } finally {
+        await refresh(false);
+      }
     });
   }
 
@@ -1326,13 +1425,15 @@ export default plugin.defineWindow((ctx) => {
       { id: "details", title: "Details", icon: "info" },
       { id: "run", title: t("Run now"), icon: "bolt" },
     );
-    if (agent.routine?.automationId && agent.routine.status !== "missing") {
+    const only = agent.routines.length === 1 ? agent.routines[0]! : null;
+    if (only?.automationId && (only.status === "active" || only.status === "paused")) {
       items.push({
         id: "toggle-routine",
-        title: agent.routine.status === "paused" ? t("Resume routine") : t("Pause routine"),
-        icon: agent.routine.status === "paused" ? "refresh" : "stop",
+        title: only.status === "paused" ? t("Resume routine") : t("Pause routine"),
+        icon: only.status === "paused" ? "refresh" : "stop",
       });
     }
+    if (!isUnsettled(agent)) items.push({ id: "routines", title: t("Routines"), icon: "clock" });
     items.push(
       { id: "duplicate", title: t("Duplicate"), icon: "copy" },
       { id: "export", title: t("Export"), icon: "download" },
@@ -1346,7 +1447,12 @@ export default plugin.defineWindow((ctx) => {
     else if (picked === "old-chats") await openOldChats(agent);
     else if (picked === "details") editAgent(agent);
     else if (picked === "run") await runNow(agent);
-    else if (picked === "toggle-routine") await toggleRoutinePaused(agent);
+    else if (picked === "toggle-routine" && only) await controlRoutine(agent, only, only.status === "paused" ? "resume" : "pause");
+    else if (picked === "routines") {
+      state.error = null;
+      state.view = { mode: "routines", agentId: agent.id };
+      notify();
+    }
     else if (picked === "duplicate") await duplicateAgent(agent);
     else if (picked === "export") await exportAgent(agent);
     else if (picked === "delete") await removeAgent(agent);
@@ -2222,17 +2328,6 @@ export default plugin.defineWindow((ctx) => {
       { value: "", label: t("The model's default variant") },
       ...(selectedModel?.variants ?? []).map((variant) => ({ value: variant, label: variant })),
     ];
-    const routineSelectValue = routinePresetId();
-    const routineTriggerOptions = [
-      ...CRON_PRESETS.filter((preset) => preset.id !== "custom-cron").map((preset) => ({
-        value: preset.id,
-        label: t(preset.label),
-      })),
-      { value: "custom-every", label: t("Custom interval") },
-      { value: "custom-cron", label: t("Custom cron expression") },
-    ];
-    const originalRoutine = state.agents.find((item) => item.id === state.editingId)?.routine;
-
     const customPermissionsNode =
       draft.preset === "custom"
         ? ui.col(
@@ -2249,22 +2344,6 @@ export default plugin.defineWindow((ctx) => {
             ),
           )
         : null;
-
-    let routineStatus: UiNode | null = null;
-    if (originalRoutine) {
-      const text =
-        originalRoutine.status === "paused"
-          ? t("The routine is paused.")
-          : originalRoutine.status === "missing"
-            ? t("The routine's automation was not found – saving creates it again.")
-            : originalRoutine.status === "unknown"
-              ? t("The routine's status is unavailable right now – please refresh before saving.")
-              : [
-                  t("Routine active"),
-                  ...(originalRoutine.nextDueAt ? [t("Next run: {{date}}", { date: formatDateTime(originalRoutine.nextDueAt) ?? "" })] : []),
-                ].join(" · ");
-      routineStatus = ui.text(text, { size: 11, color: "text-weaker", wrap: true });
-    }
 
     const skillsNode =
       state.meta.skills.length > 0
@@ -2305,52 +2384,7 @@ export default plugin.defineWindow((ctx) => {
           )
         : null;
 
-    const routineNode = draft.routine
-      ? ui.col({ w: "full", gap: 8 }, [
-          ui.row({ w: "full", gap: 8, align: "center" }, [
-            ui.text(t("Run automatically on a schedule"), { size: 13, grow: 1 }),
-            ui.switch({ checked: draft.routine.enabled === true, onChange: (ev: UiEvent) => setRoutineEnabled(!!ev.checked) }),
-          ]),
-          ui.text(t("The agent runs its task on its own and tells you when it is done or needs your approval."), {
-            size: 11,
-            color: "text-weaker",
-            wrap: true,
-          }),
-          labeled(
-            t("Schedule"),
-            ui.select({
-              value: routineSelectValue,
-              options: routineTriggerOptions,
-              onChange: (ev: UiEvent) => setRoutineTriggerPreset(ev.value ?? "daily-9"),
-            }),
-          ),
-          routineSelectValue === "custom-every"
-            ? ui.col({ w: "full", gap: 4 }, [
-                ui.field({ editor: routineEveryEd, placeholder: t("e.g. 2 hours or 30 minutes"), size: "small", w: "full" }),
-                ui.text(t("Interval as number + unit (e.g. “2 hours”, “30 minutes”)."), {
-                  size: 11,
-                  color: "text-weaker",
-                  wrap: true,
-                }),
-              ])
-            : null,
-          routineSelectValue === "custom-cron"
-            ? ui.col({ w: "full", gap: 4 }, [
-                ui.field({ editor: routineCronEd, placeholder: t("Cron expression, e.g. 30 8 * * 1-5"), size: "small", w: "full" }),
-                ui.text(t("Format: minute hour day month weekday (e.g. “0 9 * * 1-5” = weekdays at 09:00)."), { size: 11, color: "text-weaker", wrap: true }),
-              ])
-            : null,
-          labeled(t("Task for every run"), ui.field({ editor: routinePromptEd, multiline: true, w: "full" })),
-          routineStatus,
-          ui.button({ text: t("Remove routine"), size: "small", variant: "ghost-muted", icon: "trash", onPress: () => removeRoutine() }),
-        ])
-      : ui.col({ w: "full", gap: 6 }, [
-          ui.row({ w: "full", gap: 8, align: "center" }, [
-            ui.text(t("Run automatically on a schedule"), { size: 13, grow: 1 }),
-            ui.switch({ checked: false, onChange: (ev: UiEvent) => setRoutineEnabled(!!ev.checked) }),
-          ]),
-          ui.button({ text: t("Add routine"), size: "small", variant: "neutral", icon: "clock", onPress: () => addRoutine() }),
-        ]);
+    const original = state.agents.find((item) => item.id === state.editingId);
 
     return ui.col({ w: "full", h: "full" }, [
       header(isNew ? t("New agent") : t("Edit agent"), undefined, [], backToList),
@@ -2434,7 +2468,7 @@ export default plugin.defineWindow((ctx) => {
         section("Memory", [
           ui.field({ editor: agentMemoryEd, multiline: true, mono: true, w: "full" }),
         ], t("This agent's permanent memory (memory/<agent-id>.md). It is loaded automatically on every run. The agent can read and extend it with the agent_sidebar_memory tool.")),
-        section("Routine", [routineNode]),
+        section(t("Routines"), original ? routineList(original) : newRoutineList(), original ? `${routineHint()} ${t("Changes to routines are saved at once.")}` : routineHint()),
         limitsSection(!state.editingId),
       ]),
       ui.divider(),
@@ -2455,6 +2489,127 @@ export default plugin.defineWindow((ctx) => {
               },
             })
           : null,
+      ]),
+    ]);
+  }
+
+  // ---------- routines ----------
+
+  /** Its routine has not been taken over yet, for example because of an open repair case. */
+  function isUnsettled(agent: AgentView): boolean {
+    return !!agent.routine && agent.routines.length === 0;
+  }
+
+  function routineCard(key: string, title: string, badge: UiNode, details: string, error: string | null, actions: UiNode[]): UiNode {
+    return ui.frame({ key, w: "full", fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 8, pad: 8, gap: 6 }, [
+      ui.row({ w: "full", gap: 6, align: "center" }, [ui.text(title, { size: 12, weight: "semibold", truncate: true, grow: 1 }), badge]),
+      ...(details ? [ui.text(details, { size: 11, color: "text-weaker", wrap: true })] : []),
+      ...(error ? [ui.text(error, { size: 11, color: "status-danger-strong", wrap: true })] : []),
+      ui.row({ w: "full", gap: 6, align: "center", wrap: true }, actions),
+    ]);
+  }
+
+  function addRoutineButton(agent: AgentView | null, disabled: boolean): UiNode {
+    return ui.row({ w: "full" }, [
+      ui.button({ text: t("Add routine"), icon: "plus", size: "small", variant: "neutral", disabled, onPress: () => openRoutine(agent, null) }),
+    ]);
+  }
+
+  function routineList(agent: AgentView): UiNode[] {
+    if (isUnsettled(agent)) return [infoNote(t("The routine of this agent cannot be changed at the moment. Please settle the open repair case first."))];
+    const disabled = state.saving || state.busyId === agent.id;
+    const cards = agent.routines.map((routine) => {
+      const button = (text: string, icon: "refresh" | "stop" | "bolt" | "pencil-line", onPress: () => void) =>
+        ui.button({ text, icon, size: "small", variant: "ghost-muted", disabled, onPress });
+      const actions: UiNode[] = [];
+      if (routine.automationId && routine.status === "active") {
+        actions.push(button(t("Start now"), "bolt", () => void controlRoutine(agent, routine, "run")));
+        actions.push(button(t("Pause"), "stop", () => void controlRoutine(agent, routine, "pause")));
+      } else if (routine.automationId && routine.status === "paused") {
+        actions.push(button(t("Resume"), "refresh", () => void controlRoutine(agent, routine, "resume")));
+      } else if (routine.status === "off") actions.push(button(t("Switch on"), "bolt", () => void setUpRoutine(agent, routine)));
+      else if (routine.enabled && (routine.status === "missing" || routine.status === "error")) {
+        actions.push(button(t("Set up again"), "refresh", () => void setUpRoutine(agent, routine)));
+      }
+      actions.push(button(t("Edit"), "pencil-line", () => openRoutine(agent, routine)));
+      const problem = routine.status === "missing" ? t("Its automation was deleted in OpenCode.") : routine.error;
+      return routineCard(`routine-${routine.id}`, routineTitle(routine), statusBadge(routineStatus(routine)), routineTimes(routine), problem, actions);
+    });
+    return [...cards, addRoutineButton(agent, disabled)];
+  }
+
+  /** Routines of a bot that is being created; they are saved together with it. */
+  function newRoutineList(): UiNode[] {
+    const cards = state.newRoutines.map((routine, index) =>
+      routineCard(
+        `new-routine-${index}`,
+        routineTitle(routine),
+        statusBadge({ kind: "idle", label: routine.enabled ? t("Active") : t("Off") }),
+        ownRoutineName(routine.name) ? describeTrigger(routine.trigger) : "",
+        null,
+        [ui.button({ text: t("Edit"), icon: "pencil-line", size: "small", variant: "ghost-muted", disabled: state.saving, onPress: () => openRoutine(null, routine, index) })],
+      ),
+    );
+    return [...cards, addRoutineButton(null, state.saving)];
+  }
+
+  const routineHint = () => t("The agent runs its task on its own and tells you when it is done or needs your approval.");
+
+  function renderRoutines(agentId: string): UiNode {
+    const agent = state.agents.find((item) => item.id === agentId);
+    if (!agent) return renderListBody();
+    return ui.col({ w: "full", h: "full" }, [
+      header(t("Routines – {{name}}", { name: agent.name }), undefined, [], backToList),
+      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
+        errorBanner(),
+        ui.text(routineHint(), { size: 11, color: "text-weaker", wrap: true }),
+        ...routineList(agent),
+      ]),
+    ]);
+  }
+
+  function renderRoutineEditor(): UiNode {
+    const draft = state.routineDraft;
+    if (!draft) return renderListBody();
+    const preset = routinePresetId();
+    const presets = [
+      ...CRON_PRESETS.filter((item) => item.id !== "custom-cron").map((item) => ({ value: item.id, label: t(item.label) })),
+      { value: "custom-every", label: t("Custom interval") },
+      { value: "custom-cron", label: t("Custom cron expression") },
+    ];
+    return ui.col({ w: "full", h: "full" }, [
+      header(draft.base ? t("Edit routine") : t("New routine"), undefined, [], closeRoutine),
+      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
+        errorBanner(),
+        section("Routine", [
+          ui.row({ w: "full", gap: 8, align: "center" }, [
+            ui.text(t("Run automatically on a schedule"), { size: 13, grow: 1 }),
+            ui.switch({ checked: draft.value.enabled, onChange: (ev: UiEvent) => updateRoutine({ enabled: !!ev.checked }) }),
+          ]),
+          labeled("Name", ui.field({ editor: routineNameEd, placeholder: t("Optional, e.g. Weekly report"), w: "full" })),
+          labeled(t("Schedule"), ui.select({ value: preset, options: presets, onChange: (ev: UiEvent) => setRoutineTriggerPreset(ev.value ?? "daily-9") })),
+          preset === "custom-every"
+            ? ui.col({ w: "full", gap: 4 }, [
+                ui.field({ editor: routineEveryEd, placeholder: t("e.g. 2 hours or 30 minutes"), size: "small", w: "full" }),
+                ui.text(t("Interval as number + unit (e.g. “2 hours”, “30 minutes”)."), { size: 11, color: "text-weaker", wrap: true }),
+              ])
+            : null,
+          preset === "custom-cron"
+            ? ui.col({ w: "full", gap: 4 }, [
+                ui.field({ editor: routineCronEd, placeholder: t("Cron expression, e.g. 30 8 * * 1-5"), size: "small", w: "full" }),
+                ui.text(t("Format: minute hour day month weekday (e.g. “0 9 * * 1-5” = weekdays at 09:00)."), { size: 11, color: "text-weaker", wrap: true }),
+              ])
+            : null,
+          labeled(t("Task for every run"), ui.field({ editor: routinePromptEd, multiline: true, w: "full" })),
+          draft.agentId === null ? ui.text(t("The routine is saved together with the agent."), { size: 11, color: "text-weaker", wrap: true }) : null,
+        ]),
+      ]),
+      ui.divider(),
+      ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
+        ui.button({ text: draft.agentId === null ? t("Apply") : t("Save"), variant: "contrast", loading: draft.saving, disabled: draft.saving, onPress: () => saveRoutineDraft() }),
+        ui.button({ text: t("Cancel"), variant: "neutral", disabled: draft.saving, onPress: () => closeRoutine() }),
+        ui.spacer(),
+        draft.base ? ui.button({ text: t("Remove"), variant: "danger", size: "small", icon: "trash", disabled: draft.saving, onPress: () => void removeRoutine() }) : null,
       ]),
     ]);
   }
@@ -2619,6 +2774,8 @@ export default plugin.defineWindow((ctx) => {
       if (state.view.mode === "templates") return renderTemplates();
       if (state.view.mode === "edit") return renderAgentEditor();
       if (state.view.mode === "team-edit") return renderTeamEditor();
+      if (state.view.mode === "routines") return renderRoutines(state.view.agentId);
+      if (state.view.mode === "routine") return renderRoutineEditor();
       return renderListBody();
     })!;
   }

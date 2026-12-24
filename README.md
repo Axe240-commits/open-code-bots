@@ -67,7 +67,9 @@ In every preset except Custom, reading `.env` files, keys and credentials asks f
 
 ### Routines
 
-Give an agent a schedule (cron or interval) and a task. Routines use OpenCode's automations and only run while OpenCode is running. A paused routine must be resumed before you can change its schedule or start a new chat for that agent.
+Give an agent up to 20 routines, each with its own schedule (cron or interval) and task. **Routines** in the `More` menu shows the state, last run and next run of each one; there you can start, pause, change or remove it. Changes are saved at once.
+
+Routines use OpenCode's automations and only run while OpenCode is running. If you change a paused routine or start a new chat for its agent, it is switched off, so that it does not start again unnoticed. Copied and imported agents start with their routines switched off.
 
 ### Teams
 

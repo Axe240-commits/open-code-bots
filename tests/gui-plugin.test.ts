@@ -4,7 +4,7 @@ import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { AVATARS } from "../src/avatars.js";
-import type { AgentView, RunInfo, TeamView } from "../src/types.js";
+import type { AgentView, RoutineEntry, RunInfo, TeamView } from "../src/types.js";
 
 vi.mock("@opencode/plugin", () => ({
   default: {
@@ -78,6 +78,10 @@ function agent(id: string, name: string): AgentView {
     sessionDirectory: null,
     previousSessions: [],
   };
+}
+
+function entry(extra: Partial<RoutineEntry> = {}): RoutineEntry {
+  return { id: "routine-1", name: "Agent-Routine: Alpha", enabled: true, trigger: { type: "cron", cron: "0 9 * * *" }, prompt: "Los", automationId: "aut-1", status: "active", error: null, ...extra };
 }
 
 function team(id: string, name: string, leadID: string): TeamView {
@@ -1199,7 +1203,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     const gui = await loadGui();
     let failure: "none" | "connection" | "blocked" = "none";
     const paused = agent("agent-alpha", "Alpha");
-    paused.routine = { enabled: true, trigger: { type: "cron", cron: "0 9 * * *" }, prompt: "Los", automationId: "aut-1", status: "active" };
+    paused.routines = [entry()];
     const host = setupFakeHost({
       agents: [paused],
       list: async () => {
@@ -1295,7 +1299,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
       if (held) await new Promise<void>((resolve) => held!.push(resolve));
     };
     const alpha = agent("agent-alpha", "Alpha");
-    alpha.routine = { enabled: true, trigger: { type: "cron", cron: "0 9 * * *" }, prompt: "Los", automationId: "aut-1", status: "active" };
+    alpha.routines = [entry()];
     const host = setupFakeHost({
       agents: [alpha],
       list: async () => {
@@ -1346,15 +1350,14 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
   it("does not pause a routine that has changed since the menu was opened", async () => {
     const gui = await loadGui();
     const alpha = agent("agent-alpha", "Alpha");
-    const routine = { enabled: true, trigger: { type: "cron" as const, cron: "0 9 * * *" }, prompt: "Los", automationId: "aut-1", status: "active" };
-    alpha.routine = routine;
-    let latest: any = null;
-    const host = setupFakeHost({ agents: [alpha], rpc: { get: () => ({ ...alpha, routine: latest }) } });
+    alpha.routines = [entry()];
+    let latest: any[] = [];
+    const host = setupFakeHost({ agents: [alpha], rpc: { get: () => ({ ...alpha, routines: latest }) } });
     installTaskStub();
     gui.setup(host.ctx);
     await flushPromises();
     host.setMenuHandler(async () => "toggle-routine");
-    for (latest of [null, { ...routine, automationId: "aut-2" }, { ...routine, status: "paused" }]) {
+    for (latest of [[], [entry({ automationId: "aut-2" })], [entry({ status: "paused" })], [entry({ id: "routine-2" })]]) {
       findButton(host, "Mehr").onPress();
       await flushPromises();
       expect(host.requestCalls.filter((call: any) => call.method === "POST")).toEqual([]);
@@ -2079,5 +2082,188 @@ describe("limits of the desktop app", () => {
       };
       visit(parse(file));
     }
+  });
+});
+
+describe("several routines", () => {
+  async function open(routines: RoutineEntry[], options: FakeHostOptions = {}) {
+    const alpha = agent("agent-alpha", "Alpha");
+    alpha.routines = routines;
+    const host = setupFakeHost({ ...options, agents: [alpha], rpc: { get: () => alpha, ...options.rpc } });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const nodes = () => collect(host.panels[0].render(host.view, host.props));
+    return {
+      host,
+      alpha,
+      shown: () => nodes().filter((node) => node.type === "text").map((node) => node.args[0]),
+      has: (label: string) => nodes().some((node) => node.type === "button" && node.args[0].text === label),
+      type: (value: string, to: string) => host.editors.filter((item) => item.Text() === value).at(-1)!.SetText(to),
+      press: async (label: string) => {
+        await findButton(host, label).onPress();
+        await flushPromises();
+      },
+      menu: async (picked: string) => {
+        host.setMenuHandler(async () => picked);
+        findButton(host, "Mehr").onPress();
+        await flushPromises();
+      },
+      posts: () => host.requestCalls.filter((call) => call.method === "POST").map((call) => call.path.split("/").slice(-2).join(" ")),
+      sent: (method: string) => host.rpcCalls.filter((call) => call.method === method).map(({ input }) => { const { locale, ...rest } = input; void locale; return rest; }),
+    };
+  }
+  const answer = (routine: RoutineEntry) => ({ id: routine.id, agent: { ...agent("agent-alpha", "Alpha"), routines: [routine] } });
+
+  it("shows every routine with its state, error and dates", async () => {
+    const w = await open([
+      entry({ name: "Bericht", nextDueAt: "2026-12-25T08:00:00.000Z", lastRunAt: "2026-12-24T08:00:00.000Z", lastOutcome: "failed" }),
+      entry({ id: "routine-2", status: "error", error: "Cron ungültig", automationId: null }),
+      entry({ id: "routine-3", status: "missing", automationId: null }),
+    ]);
+    expect(w.shown().some((text) => text.includes("3 Routinen · Routine mit Fehler"))).toBe(true);
+    await w.menu("routines");
+    const shown = w.shown();
+    expect(shown).toEqual(expect.arrayContaining(["Bericht", "Jeden Tag um 09:00", "Cron ungültig", "Ihre Automation wurde in OpenCode gelöscht."]));
+    expect(shown.find((text) => text.includes("Nächster Lauf"))).toMatch(/^Jeden Tag um 09:00 · .*Letzter Lauf: .*\(fehlgeschlagen\)$/);
+  });
+
+  it("starts, pauses and resumes exactly the chosen routine", async () => {
+    const w = await open([entry({ status: "off", enabled: false, automationId: null }), entry({ id: "routine-2", automationId: "aut-2" })]);
+    await w.menu("routines");
+    await w.press("Jetzt starten");
+    await w.press("Pausieren");
+    w.alpha.routines[1]!.status = "paused";
+    await w.press("Zurück");
+    await w.menu("routines");
+    expect(w.has("Jetzt starten")).toBe(false);
+    await w.press("Fortsetzen");
+    expect(w.posts()).toEqual(["aut-2 run", "aut-2 pause", "aut-2 resume"]);
+    expect(w.host.toasts.map((item) => item.title)).toEqual(["Routine gestartet"]);
+  });
+
+  it("changes one routine from the editor of its bot and keeps the input there", async () => {
+    const second = entry({ id: "routine-2", name: "Bericht", prompt: "Berichte", trigger: { type: "every", every: "2 hours", tz: "Europe/Berlin" } });
+    const w = await open([entry(), second], { rpc: { saveRoutine: () => answer(second) } });
+    findButton(w.host, "Details").onPress();
+    w.host.editors[0]!.SetText("Neuer Name");
+    const edit = collect(w.host.panels[0].render(w.host.view, w.host.props)).filter((node) => node.type === "button" && node.args[0].text === "Bearbeiten");
+    expect(edit).toHaveLength(2);
+    edit[1].args[0].onPress();
+    w.type("Berichte", "Berichte kurz");
+    await w.press("Speichern");
+    const base = { name: "Bericht", enabled: true, prompt: "Berichte", trigger: second.trigger };
+    expect(w.sent("saveRoutine")).toEqual([{ agentId: "agent-alpha", routineId: "routine-2", base, routine: { ...base, prompt: "Berichte kurz" } }]);
+    // Back in the editor of the bot; saving it leaves the routines alone.
+    expect(w.host.editors[0]!.Text()).toBe("Neuer Name");
+    await w.press("Speichern");
+    const [saved] = w.sent("save");
+    expect(saved).toMatchObject({ id: "agent-alpha", input: { name: "Neuer Name" } });
+    expect([JSON.parse(JSON.stringify(saved.input)).routine, saved.routineBase, saved.routines]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("adds a routine without a base and keeps a given name out of sight", async () => {
+    const w = await open([entry()], { rpc: { saveRoutine: () => answer(entry({ id: "routine-2" })) } });
+    await w.menu("routines");
+    await w.press("Routine hinzufügen");
+    await w.press("Speichern");
+    const [added] = w.sent("saveRoutine");
+    expect(Object.keys(added)).toEqual(["agentId", "routine"]);
+    expect(added.routine.name).toBeUndefined();
+    await w.press("Bearbeiten");
+    expect(w.host.editors.some((item) => item.Text().startsWith("Agent-Routine"))).toBe(false);
+    await w.press("Speichern");
+    expect(w.sent("saveRoutine")[1].routine).toEqual(w.sent("saveRoutine")[1].base);
+  });
+
+  it("keeps the input when saving fails, and tells when a stored routine does not run", async () => {
+    let fail = true;
+    const w = await open([entry()], {
+      rpc: {
+        saveRoutine: () => {
+          if (fail) throw new Error("inzwischen geändert");
+          return answer(entry({ status: "error", error: "Cron ungültig" }));
+        },
+      },
+    });
+    await w.menu("routines");
+    await w.press("Bearbeiten");
+    w.type("Los", "Anders");
+    await w.press("Speichern");
+    expect(w.shown()).toEqual(expect.arrayContaining(["Routine bearbeiten", "inzwischen geändert"]));
+    expect(w.host.editors.some((item) => item.Text() === "Anders")).toBe(true);
+    fail = false;
+    await w.press("Speichern");
+    expect(w.shown()).toContain("Routinen – Alpha");
+    expect(w.host.toasts.at(-1)).toMatchObject({ variant: "error", description: "Cron ungültig" });
+  });
+
+  it("does not disturb what was opened while a routine was being saved", async () => {
+    let finish: (reason: unknown) => void = () => {};
+    const w = await open([entry()], { rpc: { saveRoutine: () => new Promise((_, reject) => (finish = reject)) } });
+    await w.menu("routines");
+    await w.press("Bearbeiten");
+    findButton(w.host, "Speichern").onPress();
+    findButton(w.host, "Zurück").onPress();
+    await w.press("Bearbeiten");
+    finish(new Error("Kein Platz"));
+    await flushPromises();
+    expect(w.shown()).toContain("Routine bearbeiten");
+    expect(w.shown()).not.toContain("Kein Platz");
+    expect(w.host.toasts).toMatchObject([{ title: "Die Routine wurde nicht geändert", description: "Kein Platz" }]);
+  });
+
+  it("removes a routine only after a confirmation", async () => {
+    let confirmed = false;
+    const w = await open([entry()], { confirm: async () => confirmed });
+    await w.menu("routines");
+    await w.press("Bearbeiten");
+    await w.press("Entfernen");
+    expect(w.sent("removeRoutine")).toEqual([]);
+    confirmed = true;
+    await w.press("Entfernen");
+    const { name, enabled, trigger, prompt } = entry();
+    expect(w.sent("removeRoutine")).toEqual([{ agentId: "agent-alpha", routineId: "routine-1", base: { name, enabled, trigger, prompt } }]);
+    expect(w.shown()).toContain("Routinen – Alpha");
+  });
+
+  it("switches a routine on and sets one up again after an error", async () => {
+    const w = await open([entry({ status: "off", enabled: false, automationId: null })], { rpc: { saveRoutine: () => answer(entry()) } });
+    await w.menu("routines");
+    await w.press("Einschalten");
+    w.alpha.routines = [entry({ status: "missing", automationId: null })];
+    await w.press("Zurück");
+    findButton(w.host, "Aktualisieren").onPress();
+    await flushPromises();
+    await w.menu("routines");
+    await w.press("Neu einrichten");
+    expect(w.sent("saveRoutine").map((item) => [item.routineId, item.base.enabled, item.routine.enabled])).toEqual([["routine-1", false, true], ["routine-1", true, true]]);
+  });
+
+  it("saves the routines of a new bot together with it", async () => {
+    const w = await open([]);
+    await w.press("Neuer Agent");
+    const template = collect(w.host.panels[0].render(w.host.view, w.host.props)).find((node) => node.args?.[0]?.onPress && JSON.stringify(node).includes("Routine vorbereitet") && !JSON.stringify(node.args[0]).includes("Zurück"));
+    template.args[0].onPress();
+    await w.press("Routine hinzufügen");
+    w.type("", "Zweite");
+    await w.press("Übernehmen");
+    await w.press("Speichern");
+    const [saved] = w.sent("save");
+    expect(saved.routines).toHaveLength(2);
+    expect(saved.routines[1].name).toBe("Zweite");
+    expect(saved.input.routine).toBeUndefined();
+    expect(w.sent("saveRoutine")).toEqual([]);
+  });
+
+  it("leaves a routine alone that has not been taken over yet", async () => {
+    const w = await open([]);
+    w.alpha.routine = { enabled: true, trigger: { type: "cron", cron: "0 9 * * *" }, prompt: "Los", automationId: "aut-1", status: "active" };
+    findButton(w.host, "Aktualisieren").onPress();
+    await flushPromises();
+    findButton(w.host, "Details").onPress();
+    expect(w.has("Routine hinzufügen")).toBe(false);
+    await w.press("Speichern");
+    expect(w.sent("save")[0].input.routine).toMatchObject({ enabled: true, prompt: "Los" });
   });
 });

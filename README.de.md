@@ -96,12 +96,13 @@ Presets:
 
 ### Routinen
 
-- Pro Agent optional: Zeitplan (Cron-Ausdruck oder Intervall) + Auftrag
+- Bis zu 20 Routinen pro Agent, jede mit eigenem Zeitplan (Cron-Ausdruck oder Intervall) und Auftrag
+- **Routinen** im `⋯`-Menü zeigt für jede Routine Status, letzten Lauf, nächsten Lauf und Fehler; dort lässt sie sich sofort starten, pausieren, ändern oder entfernen. Änderungen werden sofort gespeichert
 - Nutzt OpenCodes eingebaute Automations; läuft, solange OpenCode läuft
-- Vorbereitete Vorlagen sind standardmäßig deaktiviert und werden mit einem Schalter aktiviert
-- Routine in der Agenten-Liste pausieren/fortsetzen über das `⋯`-Menü (clientseitige Automation-Schnittstelle der GUI)
-- „Nächster Lauf“ wird aus der Automation angezeigt
-- **Grenze der installierten Server-SDK (`@opencode/plugin@2.6.7`):** Der Server-Adapter stellt nur `automation.create`, `automation.list` und `automation.delete` bereit – kein `pause`, `resume` oder `get`. Der Server kann deshalb den Pausenzustand einer bestehenden Automation nur über `list` ermitteln (dreiwertig: aktiv, pausiert, unbestimmt). Ist eine bestehende Routine pausiert oder ihr Zustand nicht bestimmbar, blockiert das Speichern von Routineänderungen und „Neuer Chat“ mit einer verständlichen Meldung, statt die Pause versehentlich aufzuheben oder zu verlieren. Unverwandte Felder eines Agenten mit unveränderter pausierter Routine lassen sich weiterhin speichern; aktive Routinen funktionieren normal.
+- Vorbereitete Routinen aus Vorlagen, Kopien und Importen sind zunächst ausgeschaltet
+- Änderst du eine pausierte Routine oder startest du für ihren Agenten einen neuen Chat, wird sie ausgeschaltet, damit sie nicht unbemerkt wieder anläuft
+- Wurde die Automation einer Routine in OpenCode gelöscht, zeigt die Routine das an und wird erst auf Wunsch neu eingerichtet
+- **Grenze der Server-SDK (`@opencode/plugin@2.6.7`):** Der Server-Teil kann Automationen nur anlegen, auflisten und löschen. Pausieren, Fortsetzen und Sofortstart laufen deshalb über die Oberfläche
 
 ### Teams (Gruppen)
 

@@ -226,6 +226,16 @@ describe("several routines of a bot", () => {
     expect((await view()).routines).toMatchObject([{ status: "active", error: null }]);
   });
 
+  it("creates a new bot with several routines", async () => {
+    await start();
+    const routine = (prompt: string) => ({ enabled: true, trigger, prompt });
+    const made = (await h!.rpc("save", { input: { name: "Neu" }, routines: [routine("A"), routine("B")] })) as AgentView;
+    expect(made.routines.map((item) => [item.prompt, item.status, item.name])).toEqual([["A", "active", "Agent-Routine: Neu"], ["B", "active", "Agent-Routine: Neu"]]);
+    // For a saved bot they are changed one by one.
+    await h!.rpc("save", { id: made.id, input: { name: "Neu" }, routines: [] });
+    expect(((await h!.rpc("get", { id: made.id })) as AgentView).routines).toHaveLength(2);
+  });
+
   it("asks only once about a chat that is gone (W245)", async () => {
     await start();
     await add("A");
