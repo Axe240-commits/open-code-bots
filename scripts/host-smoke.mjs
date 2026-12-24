@@ -584,6 +584,15 @@ try {
 
   await step("Routine, Fehler und Abbruch werden erkannt", async () => {
     const [automation] = await automations();
+    // Wie die Oberfläche: erst bestätigen lassen, dann bedienen.
+    const [routine] = (await view(runner.id)).routines;
+    const confirm = (expected) => rpc("confirmRoutine", { agentId: runner.id, routineId: routine.id, automationId: automation.id, status: expected });
+    await confirm("active");
+    assert.equal((await request("POST", `/api/experimental/automation/${automation.id}/pause`, {})).status, 200);
+    await assert.rejects(confirm("active"));
+    await confirm("paused");
+    assert.equal((await request("POST", `/api/experimental/automation/${automation.id}/resume`, {})).status, 200);
+    await confirm("active");
     const { status } = await request("POST", `/api/experimental/automation/${automation.id}/run`, {});
     assert.equal(status, 200);
     assert.equal((await waitForRun(runner.id, 3, "succeeded")).trigger, "routine");

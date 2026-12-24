@@ -487,11 +487,14 @@ export function createRoutines(options: RoutineOptions) {
       enqueue(() =>
         watched(async () => {
           assertUsable();
-          current(owner, id);
           const { own } = await survey(id);
-          const item = current(owner, id).known.at(-1)?.id === automationID ? own.find((other) => other.id === automationID) : undefined;
-          if (item) states.set(id, stateFrom(item));
-          if (!item || stateFrom(item).status !== status) throw new Error(say("The routine has changed in the meantime. Please check it and try again."));
+          const routine = current(owner, id);
+          const item = routine.known.at(-1)?.id === automationID ? own.find((other) => other.id === automationID) : undefined;
+          // An error stays until a comparison has settled it; the automation may be left over from before a change.
+          const isSettled = routine.enabled && !routine.pending && isConfirmed(states.get(id) ?? stateOf("waiting"));
+          if (item && isSettled) states.set(id, stateFrom(item));
+          // Taken literally: a state that is not known here is no reason to go on.
+          if (!item || !isSettled || (status !== "active" && status !== "paused") || item.status !== status) throw new Error(say("The routine has changed in the meantime. Please check it and try again."));
         }),
       ),
     /** Throws if the routine is gone or no longer as the user has seen it. */

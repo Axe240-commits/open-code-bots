@@ -745,6 +745,30 @@ describe("findings of review 96", () => {
   });
 });
 
+describe("findings of review 97", () => {
+  it("does not confirm an automation that is left over after switching off or changing its routine (K193)", async () => {
+    for (const change of [{ enabled: false }, { prompt: "Neu" }]) {
+      const w = world();
+      const r = await w.start();
+      const id = await r.put(BOT, daily);
+      w.fail.delete = () => true;
+      await r.put(BOT, { ...daily, ...change }, id);
+      expect(w.items.map((item) => item.id)).toEqual(["auto-1"]);
+      await expect(r.confirm(BOT, id, "auto-1", "active")).rejects.toThrow();
+      expect(r.list()[0]).toMatchObject({ status: "error", automationId: null, error: expect.any(String) });
+    }
+  });
+
+  it.each([undefined, "unbekannt"])("does not confirm the state %s of the host (W247)", async (status) => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    w.items[0]!.status = status;
+    await expect(r.confirm(BOT, id, "auto-1", "active")).rejects.toThrow();
+    await expect(r.confirm(BOT, id, "auto-1", String(status))).rejects.toThrow();
+  });
+});
+
 describe("taking over the single routine", () => {
   it("keeps the running automation untouched", async () => {
     const w = world();
