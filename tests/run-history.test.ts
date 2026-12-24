@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -27,7 +28,7 @@ async function start(options: HarnessOptions = {}) {
       { id: HELPER, name: "Helfer", directory: "/tmp" },
     ],
     teams: [{ id: TEAM, name: "Eins", memberIDs: [LEAD, HELPER], leadID: LEAD, sessionID: "ses-team", sessionDirectory: "/tmp" }],
-    sessions: [chat("ses-lead", LEAD), chat("ses-alt", LEAD), chat("ses-team", LEAD), chat("ses-fremd", "build")],
+    sessions: [chat("ses-lead", LEAD), chat("ses-alt", LEAD), chat("ses-team", LEAD, { metadata: { agentSidebarTeamId: TEAM } }), chat("ses-fremd", "build")],
     ...options,
   });
   await vi.waitFor(() => expect(harness!.streams.size).toBe(1));
@@ -78,10 +79,11 @@ describe("recording runs", () => {
     host("ses-lead", total(0));
     begin("ses-lead");
     await until((runs) => expect(runs).toHaveLength(1));
-    end("ses-lead", "failed", { error: { type: "provider", message: `kaputt ${"x".repeat(600)}`, response: { body: "intern" } } });
+    end("ses-lead", "failed", { error: { type: "provider", status: 429, message: `kaputt ${"x".repeat(600)}`, response: { body: "intern" } } });
     await until((runs) => expect(runs[0]).toMatchObject({ outcome: "failed", usage: usage(0) }));
-    expect((await list()).runs[0].error).toHaveLength(500);
-    expect(JSON.stringify(await stored())).not.toContain("intern");
+    expect((await list()).runs[0].error).toBe("provider (429)");
+    // W198: neither the answer nor the message, which may quote the request, is kept.
+    expect(JSON.stringify(await stored())).not.toMatch(/intern|kaputt/);
     begin("ses-lead", Date.now() + 5000);
     end("ses-lead", "interrupted", { reason: "user" }, Date.now() + 6000);
     await until((runs) => expect(runs[0]).toMatchObject({ outcome: "interrupted", reason: "user" }));
@@ -198,6 +200,8 @@ describe("catching up", () => {
       sessions: () => ["s"],
       changed: () => undefined,
       processStarted,
+      owns: () => true,
+      isConflict: () => false,
       now: () => T + 9000,
     });
     await history.load();
@@ -263,6 +267,250 @@ describe("catching up", () => {
     closed.abort();
     await done;
     expect(subscriptions).toBe(3);
+  });
+});
+
+describe("review 48", () => {
+  const T = 1_000_000;
+  /** A history whose host answers can be held back. */
+  async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns?: boolean; routine?: boolean } = {}) {
+    let session: Record<string, unknown> | undefined = { ...total(100), time: { busy: T - 20, idle: T - 10 } };
+    let gate: Promise<void> | null = null;
+    let conflict = false;
+    const written: string[] = [];
+    const history = createRunHistory({
+      read: async () => ({ version: 1, since: T - 1, runs: options.runs ?? [] }),
+      write: async (content) => {
+        if (conflict) throw new Error("fremd");
+        written.push(content);
+      },
+      session: async () => {
+        const seen = session;
+        await gate;
+        return seen;
+      },
+      startedByRoutine: async () => options.routine ?? false,
+      owner: () => ({ kind: options.kind ?? "agent", agentId: "a", teamId: options.kind ? "t" : null, name: "A" }),
+      owns: () => options.owns ?? true,
+      isConflict: () => true,
+      sessions: () => ["s"],
+      changed: () => undefined,
+      processStarted: 0,
+      now: () => T,
+    });
+    return {
+      history,
+      written,
+      set: (value: typeof session) => (session = value),
+      conflict: (value: boolean) => (conflict = value),
+      hold: () => {
+        let open!: () => void;
+        gate = new Promise((resolve) => (open = () => { gate = null; resolve(); }));
+        return open;
+      },
+      event: (type: string, created: number, data = {}) =>
+        history.handle({ type: type === "usage" ? "session.usage.updated" : `session.execution.${type}`, created, data: { sessionID: "s", ...data } }),
+      runs: async () => {
+        await history.settled();
+        return history.list().runs;
+      },
+    };
+  }
+
+  it("K166 does not record the run of a session that is not confirmed as its own", async () => {
+    const h = await unit({ owns: false });
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 1, idle: T - 10 } });
+    void h.event("started", T + 2);
+    h.set({ ...total(200), outcome: "succeeded", time: { busy: T + 1, idle: T + 9 } });
+    void h.event("succeeded", T + 10);
+    void h.history.sync();
+    expect(await h.runs()).toEqual([]);
+  });
+
+  it("K166 checks the stored chats of a bot against their session", async () => {
+    await start({ sessions: [chat("ses-lead", LEAD), chat("ses-alt", HELPER), chat("ses-team", LEAD), chat("ses-fremd", "build")] });
+    for (const id of ["ses-alt", "ses-team", "ses-lead"]) {
+      begin(id);
+      end(id);
+    }
+    await until((runs) => expect(runs.map((run) => run.sessionID)).toEqual(["ses-lead"]));
+  });
+
+  it("K167 records a run once when sync has already seen its end", async () => {
+    const h = await unit();
+    await h.history.load();
+    const open = h.hold();
+    h.set({ ...total(150), outcome: "succeeded", time: { busy: T + 100, idle: T + 200 } });
+    void h.history.sync();
+    void h.event("started", T + 103);
+    void h.event("succeeded", T + 202);
+    open();
+    expect(await h.runs()).toMatchObject([{ started: T + 100, ended: T + 200, outcome: "succeeded" }]);
+  });
+
+  it.each([false, true])("K168 keeps the usage of two quick runs apart (session read late: %s)", async (late) => {
+    const h = await unit();
+    await h.history.load();
+    const after = { ...total(230), outcome: "succeeded", time: { busy: T + 300, idle: T + 400 } };
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 101);
+    h.set(late ? after : { ...total(150), outcome: "succeeded", time: { busy: T + 100, idle: T + 200 } });
+    void h.event("usage", T + 199, total(150));
+    void h.event("succeeded", T + 201);
+    h.set(late ? after : { ...total(150), outcome: "succeeded", time: { busy: T + 300, idle: T + 200 } });
+    void h.event("started", T + 301);
+    h.set(after);
+    void h.event("succeeded", T + 401);
+    expect(await h.runs()).toMatchObject([
+      { started: T + 300, usage: late ? null : usage(80) },
+      { started: T + 100, usage: usage(50) },
+    ]);
+  });
+
+  it("K168 does not use totals that already contain a part of the run", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(140), time: { busy: T + 100, idle: T - 10 } });
+    const open = h.hold();
+    void h.event("started", T + 101);
+    void h.event("usage", T + 110, total(140));
+    open();
+    await h.history.settled();
+    h.set({ ...total(150), outcome: "succeeded", time: { busy: T + 100, idle: T + 200 } });
+    void h.event("succeeded", T + 201);
+    expect(await h.runs()).toMatchObject([{ outcome: "succeeded", usage: null }]);
+  });
+
+  it("K169 knows the usage of a delegation whose session is gone before its start is recorded", async () => {
+    const h = await unit({ kind: "member" });
+    await h.history.load();
+    h.set(undefined);
+    void h.event("started", T + 1);
+    h.history.observe("s", total(700));
+    void h.event("succeeded", T + 50);
+    expect(await h.runs()).toMatchObject([{ kind: "member", outcome: "succeeded", usage: usage(700) }]);
+  });
+
+  it("K169 keeps the usage read by the cleanup before the history is loaded", async () => {
+    const run = { id: "r", sessionID: "s", kind: "member", agentId: "a", teamId: "t", name: "A", trigger: "delegation", started: T, ended: null, outcome: "running", usage: null, base: usage(0) };
+    const h = await unit({ kind: "member", runs: [run] });
+    h.history.observe("s", total(700));
+    h.set(undefined);
+    await h.history.load();
+    await h.history.sync();
+    expect(await h.runs()).toMatchObject([{ id: "r", outcome: "unknown", usage: usage(700) }]);
+  });
+
+  it("W192 keeps two runs apart that start within a second", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    void h.event("started", T + 101);
+    h.set({ ...total(150), time: { busy: T + 500, idle: T + 400 } });
+    void h.event("started", T + 501);
+    expect(await h.runs()).toMatchObject([
+      { started: T + 500, outcome: "running" },
+      { started: T + 100, outcome: "unknown", usage: usage(50) },
+    ]);
+  });
+
+  it("W193 does not close a later run with an earlier end", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(150), outcome: "failed", time: { busy: T + 300, idle: T + 200 } });
+    await h.history.sync();
+    void h.event("failed", T + 201);
+    expect(await h.runs()).toMatchObject([{ started: T + 300, outcome: "running" }]);
+  });
+
+  it("W194 catches up on earlier chats", async () => {
+    await start();
+    const at = Date.now() + 10;
+    host("ses-alt", { ...total(5), outcome: "succeeded", time: { busy: at, idle: at + 5 } });
+    for (const stream of harness!.streams) stream.end();
+    await vi.waitFor(async () => expect((await list()).runs).toMatchObject([{ sessionID: "ses-alt", started: at }]), { timeout: 4000 });
+  });
+
+  it("W195/H107 hands the stream over to the next location and finishes writing at the end", async () => {
+    await start();
+    const second = await harness!.joinLocation("/tmp/zwei");
+    expect(harness!.streams.size).toBe(1);
+    await harness!.leave();
+    await vi.waitFor(() => expect(harness!.streams.size).toBe(1), { timeout: 4000 });
+    begin("ses-lead");
+    end("ses-lead");
+    // Closed at once: what has arrived is still written.
+    await new Promise((resolve) => setImmediate(resolve));
+    await second.leave();
+    expect((await stored()).runs).toMatchObject([{ sessionID: "ses-lead", outcome: "succeeded" }]);
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(harness!.streams.size).toBe(0);
+  });
+
+  it.each([
+    ["totals", { base: "defekt" }],
+    ["usage", { usage: { cost: 1 } }],
+    ["bot", { agentId: 5 }],
+    ["trigger", { trigger: "zufall" }],
+    ["end", { ended: 1 }],
+  ])("W196 leaves a file alone whose run has invalid %s", async (_name, change) => {
+    const run = { id: "r", sessionID: "s", kind: "agent", agentId: "a", teamId: null, name: "A", trigger: "chat", started: T, ended: null, outcome: "running", usage: null };
+    const good = await unit({ runs: [run] });
+    await good.history.load();
+    expect(good.history.list().error).toBeNull();
+    const h = await unit({ runs: [{ ...run, ...change }] });
+    await h.history.load();
+    void h.event("started", T + 101);
+    expect((await h.runs()).length).toBe(1);
+    expect(h.written).toEqual([]);
+    expect(h.history.list().error).toContain("gültiger Lauf");
+  });
+
+  it("W197 starts the bots although runs.json is a pipe", async () => {
+    harness = await createHarness({
+      agents: [{ id: LEAD, name: "Lead", directory: "/tmp" }],
+      beforeSetup: async (dataDir: string) => void execFileSync("mkfifo", [path.join(dataDir, "runs.json")]),
+    });
+    expect((await harness.rpc("list")).agents).toHaveLength(1);
+    expect((await list()).error).toContain("20 MB");
+  });
+
+  it("W199 forgets a prompt that was not sent and recognises a routine anyway", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.history.expect("s");
+    h.history.unexpect("s");
+    h.set({ ...total(1), time: { busy: T + 100 } });
+    void h.event("started", T + 101);
+    expect(await h.runs()).toMatchObject([{ trigger: "chat" }]);
+    const other = await unit({ routine: true });
+    await other.history.load();
+    other.set({ ...total(1), time: { busy: T + 100 } });
+    other.history.expect("s");
+    void other.event("started", T + 101);
+    expect(await other.runs()).toMatchObject([{ trigger: "routine" }]);
+  });
+
+  it("W199 forgets the prompt when the host rejects it", async () => {
+    await start();
+    harness!.setPromptHandler(() => { throw new Error("abgelehnt"); });
+    await expect(harness!.rpc("run", { id: LEAD })).rejects.toThrow("abgelehnt");
+    begin("ses-lead");
+    await until((runs) => expect(runs).toMatchObject([{ trigger: "chat" }]));
+  });
+
+  it("W200 does not write again after a conflict, even when it is gone", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.conflict(true);
+    void h.event("started", T + 101);
+    await h.history.settled();
+    h.conflict(false);
+    void h.event("succeeded", T + 201);
+    expect(await h.runs()).toMatchObject([{ outcome: "succeeded" }]);
+    expect(h.written).toEqual([]);
+    expect(h.history.list().error).toBe("fremd");
   });
 });
 

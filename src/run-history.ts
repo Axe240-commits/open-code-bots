@@ -6,8 +6,8 @@ export const MAX_RUNS_PER_OWNER = 100;
 export const MAX_RUNS = 500;
 /** A prompt sent by the plugin starts its run right away, unless it joins one that is still active. */
 const EXPECTED_WITHIN = 10_000;
-/** Host time and event time of the same start differ by a few milliseconds. */
-const SAME_START = 1_000;
+/** Only for a start whose host time is not known any more: how much later its event may be. */
+const EVENT_DELAY = 100;
 
 type StoredRun = RunInfo & {
   /** Session totals at the start, only while the run is open. */
@@ -33,6 +33,10 @@ type Options = {
   /** Whether the latest prompt of the session came from an automation. */
   startedByRoutine: (sessionID: string, owner: RunOwner) => Promise<boolean>;
   owner: (sessionID: string) => RunOwner | null;
+  /** Whether the session itself confirms this owner; a stored ID alone is no proof. */
+  owns: (owner: RunOwner, sessionID: string, session: unknown) => boolean;
+  /** Errors after which the file stays untouched until the next start. */
+  isConflict: (error: unknown) => boolean;
   /** Sessions whose runs are recorded. */
   sessions: () => string[];
   changed: () => void;
@@ -68,21 +72,29 @@ export function usageBetween(base: RunUsage | null | undefined, total: RunUsage 
 
 const NO_USAGE: RunUsage = { cost: 0, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
 
-/** Totals at the start of a run, from a session that was read shortly afterwards. */
-function baseOf(session: Session | null | undefined): RunUsage | null {
-  if (!session) return null;
-  const busy = number(session.time?.busy);
-  const idle = number(session.time?.idle);
+/**
+ * Totals at the start of the run that began at `started`. Null when the session was read too late to tell:
+ * another run has begun, or this one is over and its usage already included.
+ */
+function baseOf(session: Session | null | undefined, started: number): RunUsage | null {
+  const busy = number(session?.time?.busy);
+  const idle = number(session?.time?.idle);
+  if (!session || busy !== started || (idle !== null && idle >= busy)) return null;
   // Nothing has ever finished here, so everything belongs to this run.
   if (idle === null && !session.fork) return usageOf(session) && NO_USAGE;
-  // Read too late: the run is over and its usage already included.
-  if (busy !== null && idle !== null && idle >= busy) return null;
   return usageOf(session);
+}
+
+/** The message may quote the request, so only the kind of error is kept; the chat shows the rest. */
+function errorKind(error: any): string | undefined {
+  if (typeof error?.type !== "string") return undefined;
+  const kind = error.type.replace(/[^\w.-]/g, "").slice(0, 80);
+  return typeof error.status === "number" ? `${kind} (${error.status})` : kind;
 }
 
 const ownerKey = (run: RunOwner) => (run.kind === "team" ? `team:${run.teamId}` : `agent:${run.agentId}`);
 
-/** Keeps the newest runs; open ones always stay. `runs` is sorted from old to new. */
+/** Keeps the newest runs; open ones always stay, even beyond the limits. `runs` is sorted from old to new. */
 export function limitRuns<T extends RunInfo>(runs: T[], perOwner = MAX_RUNS_PER_OWNER, total = MAX_RUNS): T[] {
   const counts = new Map<string, number>();
   let kept = 0;
@@ -101,24 +113,46 @@ export function limitRuns<T extends RunInfo>(runs: T[], perOwner = MAX_RUNS_PER_
 }
 
 const OUTCOMES = ["running", "succeeded", "failed", "interrupted", "unknown"];
+const TRIGGERS = ["manual", "chat", "routine", "delegation", null];
+const USAGE_KEYS = Object.keys(NO_USAGE) as Array<keyof RunUsage>;
+const isUsage = (value: unknown) => isObject(value) && USAGE_KEYS.every((key) => (number(value[key]) ?? -1) >= 0);
+const isOptionalText = (value: unknown) => value === undefined || typeof value === "string";
+
+function isRun(run: unknown): run is StoredRun {
+  if (!isObject(run)) return false;
+  const needsAgent = run.kind === "agent" || run.kind === "member";
+  const needsTeam = run.kind === "team" || run.kind === "member";
+  return (
+    typeof run.id === "string" &&
+    typeof run.sessionID === "string" &&
+    (needsAgent || needsTeam) &&
+    (typeof run.agentId === "string" || (run.agentId === null && !needsAgent)) &&
+    (needsTeam ? typeof run.teamId === "string" : run.teamId === null) &&
+    typeof run.name === "string" &&
+    TRIGGERS.includes(run.trigger) &&
+    number(run.started) !== null &&
+    (run.ended === null || (run.outcome !== "running" && (number(run.ended) ?? -1) >= run.started)) &&
+    OUTCOMES.includes(run.outcome) &&
+    isOptionalText(run.reason) &&
+    isOptionalText(run.error) &&
+    (run.usage === null || isUsage(run.usage)) &&
+    (run.base === undefined || run.base === null || isUsage(run.base))
+  );
+}
+
 function parseRuns(raw: unknown): { file: Record<string, unknown>; runs: StoredRun[]; since: number | null } {
   if (!isObject(raw) || !Array.isArray(raw.runs)) throw new Error(say("the run list is missing"));
   const ids = new Set<string>();
+  const open = new Set<string>();
   for (const run of raw.runs) {
-    if (
-      !isObject(run) ||
-      typeof run.id !== "string" ||
-      ids.has(run.id) ||
-      typeof run.sessionID !== "string" ||
-      !["agent", "team", "member"].includes(run.kind) ||
-      number(run.started) === null ||
-      !OUTCOMES.includes(run.outcome)
-    ) {
+    if (!isRun(run) || ids.has(run.id) || (run.outcome === "running" && open.has(run.sessionID))) {
       throw new Error(say("an entry is not a valid run"));
     }
     ids.add(run.id);
+    if (run.outcome === "running") open.add(run.sessionID);
   }
-  return { file: raw, runs: raw.runs as StoredRun[], since: number(raw.since) };
+  if (raw.since !== undefined && number(raw.since) === null) throw new Error(say("an entry is not a valid run"));
+  return { file: raw, runs: raw.runs, since: number(raw.since) };
 }
 
 /**
@@ -138,6 +172,9 @@ export function createRunHistory(options: Options) {
   const expected = new Map<string, number>();
   /** Latest totals of sessions with an open run; the only source once a session is deleted. */
   const totals = new Map<string, RunUsage>();
+  /** Sessions being read for the totals at a start; usage reported meanwhile makes them useless. */
+  const readingBase = new Map<string, { late: boolean }>();
+  let loaded = false;
 
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     const next = queue.then(work, work);
@@ -153,7 +190,8 @@ export function createRunHistory(options: Options) {
         await options.write(JSON.stringify({ ...file, version: 1, since, runs }, null, 2));
         writeError = null;
       } catch (error) {
-        writeError = errorText(error);
+        if (options.isConflict(error)) broken = errorText(error);
+        else writeError = errorText(error);
       }
     }
     options.changed();
@@ -164,77 +202,105 @@ export function createRunHistory(options: Options) {
 
   function finish(run: StoredRun, result: Pick<RunInfo, "outcome" | "ended"> & { reason?: string; error?: string }, total: RunUsage | null): void {
     const { base, ...rest } = run;
-    const done: StoredRun = { ...rest, ...result, usage: usageBetween(base, total ?? totals.get(run.sessionID) ?? null) };
+    // A run that `sync` has already closed keeps the usage it got there.
+    const usage = run.outcome === "running" ? usageBetween(base, total) : run.usage;
+    const done: StoredRun = { ...rest, ...result, usage };
     runs = runs.map((item) => (item.id === run.id ? done : item));
-    totals.delete(run.sessionID);
+    if (run.outcome === "running") totals.delete(run.sessionID);
   }
 
-  function takeExpected(sessionID: string, at: number): RunTrigger | null {
+  function takeExpected(sessionID: string, at: number): boolean {
     const time = expected.get(sessionID);
     expected.delete(sessionID);
-    return time !== undefined && Math.abs(at - time) <= EXPECTED_WITHIN ? "manual" : null;
+    return time !== undefined && Math.abs(at - time) <= EXPECTED_WITHIN;
   }
 
-  async function findTrigger(sessionID: string, owner: RunOwner, at: number): Promise<RunTrigger | null> {
+  /** `current`: this is still the latest run, so the last prompt in the chat belongs to it. */
+  async function findTrigger(sessionID: string, owner: RunOwner, at: number, current: boolean): Promise<RunTrigger | null> {
     if (owner.kind === "member") return "delegation";
     const manual = takeExpected(sessionID, at);
-    if (manual) return manual;
     try {
-      return (await options.startedByRoutine(sessionID, owner)) ? "routine" : "chat";
+      if (current && (await options.startedByRoutine(sessionID, owner))) return "routine";
+      return manual ? "manual" : current ? "chat" : null;
     } catch {
-      return null;
+      return manual ? "manual" : null;
     }
   }
 
-  async function add(sessionID: string, owner: RunOwner, started: number, base: RunUsage | null): Promise<StoredRun> {
+  async function add(sessionID: string, owner: RunOwner, started: number, base: RunUsage | null, current = true): Promise<StoredRun> {
+    // Every delegation gets a session of its own, so its first run has used everything in there.
+    const fresh = owner.kind === "member" && !runs.some((run) => run.sessionID === sessionID);
     const run: StoredRun = {
       id: randomUUID(),
       sessionID,
       ...owner,
-      trigger: await findTrigger(sessionID, owner, started),
+      trigger: await findTrigger(sessionID, owner, started, current),
       started,
       ended: null,
       outcome: "running",
       usage: null,
-      base,
+      base: fresh ? NO_USAGE : base,
     };
     runs.push(run);
     return run;
   }
 
-  async function onStarted(sessionID: string, owner: RunOwner, created: number): Promise<void> {
-    const session = await readSession(sessionID);
+  /** Delegations are created and remembered by this process; their session may be deleted already. */
+  const confirmed = (owner: RunOwner, sessionID: string, session: Session | null | undefined) =>
+    owner.kind === "member" || (!!session && options.owns(owner, sessionID, session));
+
+  async function onStarted(sessionID: string, owner: RunOwner, created: number, session: Session | null | undefined, late: boolean): Promise<void> {
+    if (!confirmed(owner, sessionID, session)) return;
+    // `busy` is the start of the latest run. It is set before the event, so a later one belongs to another run.
     const busy = number(session?.time?.busy);
-    const started = busy !== null && Math.abs(busy - created) <= SAME_START ? busy : created;
+    const current = busy !== null && busy <= created;
+    const started = current ? busy : created;
+    const earliest = current ? busy : created - EVENT_DELAY;
+    // `sync` was faster, possibly even with the end.
+    if (runs.some((run) => run.sessionID === sessionID && run.started >= earliest && run.started <= created)) return;
     const open = openRun(sessionID);
-    // `sync` was faster.
-    if (open && Math.abs(open.started - started) <= SAME_START) return;
+    // A later run is already recorded as open; this one ended unnoticed before it.
+    const superseded = !!open && open.started > created;
+    const base = late ? null : baseOf(session, started);
     // The end of the previous run was missed; nothing has been used since.
-    if (open) finish(open, { outcome: "unknown", ended: null }, usageOf(session));
-    await add(sessionID, owner, started, baseOf(session));
+    if (open && !superseded) finish(open, { outcome: "unknown", ended: null }, base);
+    const run = await add(sessionID, owner, started, base, current);
+    if (superseded) finishKeepingTotals(run);
     await save();
   }
 
-  async function onEnded(sessionID: string, owner: RunOwner | null, event: RunEvent, created: number): Promise<void> {
-    const session = await readSession(sessionID);
-    let run = openRun(sessionID);
-    if (!run) {
-      const busy = number(session?.time?.busy);
-      // Already recorded by `sync`, or the start was missed: then the usage stays unknown.
-      if (!owner || busy === null || runs.some((item) => item.sessionID === sessionID && Math.abs(item.started - busy) <= SAME_START)) return;
+  /** Closes a run although a later one of the same session is still open. */
+  function finishKeepingTotals(run: StoredRun): void {
+    const { base: _base, ...rest } = run;
+    runs = runs.map((item) => (item.id === run.id ? { ...rest, outcome: "unknown" } : item));
+  }
+
+  async function onEnded(sessionID: string, owner: RunOwner | null, event: RunEvent, created: number, session: Session | null | undefined): Promise<void> {
+    const busy = number(session?.time?.busy);
+    const current = busy !== null && busy <= created;
+    // Only a run that began before this end can be meant.
+    let run = runs.reduce<StoredRun | undefined>(
+      (latest, item) => (item.sessionID === sessionID && item.started <= created && (!latest || item.started >= latest.started) ? item : latest),
+      undefined,
+    );
+    if (current && owner && (!run || run.started < busy) && busy > since && confirmed(owner, sessionID, session)) {
+      // The start was missed, so the usage stays unknown.
+      if (run?.outcome === "running") finish(run, { outcome: "unknown", ended: null }, null);
       run = await add(sessionID, owner, busy, null);
     }
-    const outcome = event.type.slice("session.execution.".length) as "succeeded" | "failed" | "interrupted";
-    const message = event.data.error?.message;
+    // Already recorded by `sync`; only an end it could not see is still worth adding.
+    if (!run || (run.outcome !== "running" && !(run.outcome === "unknown" && run.ended === null))) return;
+    const error = errorKind(event.data.error);
     finish(
       run,
       {
-        outcome,
-        ended: Math.max(created, run.started),
-        ...(typeof event.data.reason === "string" ? { reason: event.data.reason } : {}),
-        ...(typeof message === "string" ? { error: message.slice(0, 500) } : {}),
+        outcome: event.type.slice("session.execution.".length) as "succeeded" | "failed" | "interrupted",
+        ended: created,
+        ...(typeof event.data.reason === "string" ? { reason: event.data.reason.slice(0, 80) } : {}),
+        ...(error ? { error } : {}),
       },
-      usageOf(session),
+      // With another run in the session's totals, only the usage events up to here still belong to this one.
+      (current ? usageOf(session) : null) ?? totals.get(sessionID) ?? null,
     );
     await save();
   }
@@ -246,7 +312,7 @@ export function createRunHistory(options: Options) {
     if (session === null) return false;
     if (session === undefined) {
       if (!open) return false;
-      finish(open, { outcome: "unknown", ended: null }, null);
+      finish(open, { outcome: "unknown", ended: null }, totals.get(sessionID) ?? null);
       return true;
     }
     const busy = number(session.time?.busy);
@@ -258,10 +324,15 @@ export function createRunHistory(options: Options) {
     const settle = (run: StoredRun) => {
       const outcome = ["succeeded", "failed", "interrupted"].includes(session.outcome as string) ? (session.outcome as RunInfo["outcome"]) : "unknown";
       if (dead) finish(run, { outcome: "interrupted", ended: null, reason: "shutdown" }, usageOf(session));
-      else if (!active) finish(run, { outcome, ended: idle }, usageOf(session));
+      else if (!active) finish(run, { outcome, ended: Math.max(idle, run.started) }, usageOf(session));
     };
-    if (open && Math.abs(open.started - busy) <= SAME_START) {
-      if (active && !dead) return false;
+    if (open && open.started >= busy) {
+      if (active && !dead) {
+        // Usage events may have been missed as well.
+        const total = usageOf(session);
+        if (total) totals.set(sessionID, total);
+        return false;
+      }
       settle(open);
       return true;
     }
@@ -273,7 +344,7 @@ export function createRunHistory(options: Options) {
     }
     const owner = options.owner(sessionID);
     const latest = runs.reduce((max, run) => (run.sessionID === sessionID ? Math.max(max, run.started) : max), since);
-    if (owner && busy > latest + SAME_START) {
+    if (owner && busy > latest && confirmed(owner, sessionID, session)) {
       settle(await add(sessionID, owner, busy, null));
       changed = true;
     }
@@ -288,7 +359,7 @@ export function createRunHistory(options: Options) {
         since = now();
         broken = null;
         writeError = null;
-        totals.clear();
+        loaded = true;
         try {
           const raw = await options.read();
           if (raw === null) return;
@@ -301,11 +372,20 @@ export function createRunHistory(options: Options) {
         }
       }),
     /** The plugin is about to send a prompt for a run the user has started. */
-    expect: (sessionID: string) => void expected.set(sessionID, now()),
+    expect(sessionID: string): void {
+      // The prompt joins a run that is still active and starts none of its own.
+      if (openRun(sessionID)) return;
+      expected.set(sessionID, now());
+    },
+    /** The prompt could not be sent. */
+    unexpect: (sessionID: string) => void expected.delete(sessionID),
     /** Remembers the totals of a session that is about to be deleted. */
     observe(sessionID: string, session: unknown): void {
       const total = usageOf(session as Session);
-      if (total) totals.set(sessionID, total);
+      if (!total) return;
+      // The cleanup at startup deletes sessions before the history is loaded; `sync` needs their totals.
+      if (!loaded) totals.set(sessionID, total);
+      else void enqueue(async () => void (openRun(sessionID) && totals.set(sessionID, total)));
     },
     handle(event: RunEvent): Promise<void> {
       const sessionID = event.data?.sessionID;
@@ -313,13 +393,27 @@ export function createRunHistory(options: Options) {
       // Asked right away: a delegation may be over before its turn in the queue.
       const owner = options.owner(sessionID);
       const created = number(event.created) ?? now();
-      return enqueue(async () => {
-        if (event.type === "session.usage.updated") {
+      if (event.type === "session.usage.updated") {
+        const reading = readingBase.get(sessionID);
+        if (reading) reading.late = true;
+        return enqueue(async () => {
           const total = usageOf(event.data as Session);
           if (total && openRun(sessionID)) totals.set(sessionID, total);
-        } else if (event.type === "session.execution.started") {
-          if (owner) await onStarted(sessionID, owner, created);
-        } else if (owner || openRun(sessionID)) await onEnded(sessionID, owner, event, created);
+        });
+      }
+      // Read right away as well: when its turn comes, the session may show a later run or be deleted.
+      const starts = event.type === "session.execution.started";
+      const reading = { late: false };
+      if (starts && owner) readingBase.set(sessionID, reading);
+      const session = (owner || !starts ? readSession(sessionID) : Promise.resolve(null)).then((value) => {
+        if (readingBase.get(sessionID) === reading) readingBase.delete(sessionID);
+        return { value, late: reading.late };
+      });
+      return enqueue(async () => {
+        if (!owner && !openRun(sessionID)) return;
+        const { value, late } = await session;
+        if (!starts) await onEnded(sessionID, owner, event, created, value);
+        else if (owner) await onStarted(sessionID, owner, created, value, late);
       });
     },
     /** Catches up on what happened while no events arrived. */
@@ -328,13 +422,16 @@ export function createRunHistory(options: Options) {
         const sessions = new Set([...runs.filter((run) => run.outcome === "running").map((run) => run.sessionID), ...options.sessions()]);
         let changed = false;
         for (const sessionID of sessions) changed = (await syncSession(sessionID)) || changed;
+        for (const sessionID of totals.keys()) if (!openRun(sessionID)) totals.delete(sessionID);
         if (changed) await save();
       }),
+    /** Resolves when everything received so far has been recorded. */
+    settled: () => enqueue(async () => undefined),
     list(filter: { agentId?: string; teamId?: string; limit?: number } = {}): { runs: RunInfo[]; error: string | null } {
       const found = runs
         .filter((run) => (!filter.agentId || run.agentId === filter.agentId) && (!filter.teamId || run.teamId === filter.teamId))
         .reverse()
-        .slice(0, filter.limit ?? MAX_RUNS)
+        .slice(0, filter.limit ?? Infinity)
         .map(({ base: _base, ...run }) => run);
       return { runs: found, error: broken ?? writeError };
     },

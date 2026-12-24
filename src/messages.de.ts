@@ -864,4 +864,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "die Liste der Läufe fehlt",
   "an entry is not a valid run":
     "ein Eintrag ist kein gültiger Lauf",
+  "not a regular file or larger than 20 MB":
+    "keine normale Datei oder größer als 20 MB",
 };

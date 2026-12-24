@@ -31,6 +31,8 @@ export type HarnessOptions = {
   files?: Record<string, string>;
   automations?: Array<Record<string, any>>;
   sessions?: Array<Record<string, any>>;
+  /** Runs right before the plugin starts. */
+  beforeSetup?: (dataDir: string) => Promise<void>;
   /** Test-only: force createHarness to fail after the environment switch. */
   failSetup?: Error;
   /** Test-only: fail while building the harness root ("workdir" | "seed"). */
@@ -564,6 +566,7 @@ export async function createHarness(options: HarnessOptions = {}) {
   let cleanupPlugin: any;
   try {
     if (options.failSetup) throw options.failSetup;
+    await options.beforeSetup?.(dataDir);
     cleanupPlugin = await (plugin as any).setup(ctx);
   } catch (error) {
     restoreConfigHome();

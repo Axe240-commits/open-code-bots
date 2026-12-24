@@ -25,6 +25,10 @@ type Hub = {
   attachments: Array<(instance: Instance) => Promise<unknown>>;
   /** Aborted when the last location has closed and the core ends. */
   closed: AbortController;
+  /** Lets the core finish its last writes. */
+  dispose?: Cleanup;
+  /** Set while it does; the next core waits for it. */
+  closing?: Promise<void>;
 };
 
 // The host may evaluate this module more than once, so the registry lives on globalThis.
@@ -160,21 +164,32 @@ function createFacade(hub: Hub, first: Instance): Context {
  * and journal files. Exactly one core per data directory therefore owns the state and its locks;
  * every location only attaches its registrations to that core.
  */
-export function sharedSetup(dataKey: () => string, core: (ctx: Context, closed: AbortSignal) => Promise<unknown>) {
+export function sharedSetup(dataKey: () => string, core: (ctx: Context, closed: AbortSignal) => Promise<Cleanup | void>) {
   return async (ctx: Context): Promise<Cleanup> => {
     const key = dataKey();
     const instance: Instance = { ctx, live: true, gone: new AbortController(), guards: new Set() };
+    while (registry.get(key)?.closing) await registry.get(key)?.closing;
     const existing = registry.get(key);
     if (existing?.failed) {
       throw new Error(say("The bots could not be started. Please restart OpenCode completely."));
     }
     const hub: Hub = existing ?? { instances: new Set(), attachments: [], closed: new AbortController() };
-    const leave = () => {
+    const leave = async () => {
       instance.live = false;
       hub.instances.delete(instance);
       instance.gone.abort();
-      if (hub.instances.size === 0) hub.closed.abort();
-      if (hub.instances.size === 0 && !hub.failed && registry.get(key) === hub) registry.delete(key);
+      if (hub.instances.size > 0) return;
+      hub.closed.abort();
+      if (hub.failed || registry.get(key) !== hub) return;
+      hub.closing ??= (async () => {
+        try {
+          await hub.dispose?.();
+        } catch {
+          // Nothing more can be done for a core that ends.
+        }
+        registry.delete(key);
+      })();
+      await hub.closing;
     };
     hub.instances.add(instance);
     try {
@@ -184,11 +199,11 @@ export function sharedSetup(dataKey: () => string, core: (ctx: Context, closed: 
         for (const attach of hub.attachments.slice()) await attach(instance);
       } else {
         registry.set(key, hub);
-        await caller.run(instance, () => core(createFacade(hub, instance), hub.closed.signal));
+        hub.dispose = (await caller.run(instance, () => core(createFacade(hub, instance), hub.closed.signal))) ?? undefined;
       }
     } catch (error) {
       if (existing) {
-        leave();
+        await leave();
         throw error;
       }
       // W182/K165: locations that joined meanwhile lose their bots. Their running actions may still

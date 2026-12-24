@@ -371,7 +371,9 @@ try {
     assert.equal(status, 200);
     assert.equal((await waitForRun(runner.id, 3, "succeeded")).trigger, "routine");
     await rpc("run", { id: runner.id, prompt: "FEHLER" });
-    assert.match((await waitForRun(runner.id, 4, "failed")).error, /Ersatz-Modell defekt/);
+    const { error } = await waitForRun(runner.id, 4, "failed");
+    assert.ok(error && !error.includes("Ersatz-Modell"), String(error));
+    console.log(`  Fehlerart: ${error}`);
     await rpc("run", { id: runner.id, prompt: "LANGSAM" });
     await waitForRun(runner.id, 5, "running");
     await rpc("stop", { id: runner.id });

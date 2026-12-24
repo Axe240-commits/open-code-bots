@@ -183,6 +183,7 @@ export type RunInfo = RunOwner & {
   outcome: "running" | "succeeded" | "failed" | "interrupted" | "unknown";
   /** Why it was interrupted: user, shutdown, superseded or inactivity. */
   reason?: string;
+  /** Kind of error, without its message. */
   error?: string;
   /** Null when it is not available; for a team without the subtasks of its members, which are runs of their own. */
   usage: RunUsage | null;

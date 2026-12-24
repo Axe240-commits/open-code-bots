@@ -28,13 +28,15 @@ Sicherungen werden nicht automatisch gelöscht.
 
 ## Laufhistorie `runs.json`
 
-`{ "version": 1, "since": …, "runs": [...] }`, von alt nach neu, höchstens 100 Läufe je Bot und Team und 500 insgesamt. `since` ist der Beginn der Aufzeichnung; frühere Läufe werden nicht nachgetragen. Umsetzung: `src/run-history.ts`.
+`{ "version": 1, "since": …, "runs": [...] }`, von alt nach neu, begrenzt auf die neuesten 100 je Bot, 100 je Team und 500 insgesamt. Laufende Einträge bleiben auch darüber hinaus erhalten; Teilaufgaben zählen beim ausführenden Bot, nicht beim Team. `since` ist der Beginn der Aufzeichnung; frühere Läufe werden nicht nachgetragen. Umsetzung: `src/run-history.ts`.
 
-- Ein Lauf enthält Bot oder Team mit damaligem Namen, Session, Auslöser, Beginn, Ende, Ergebnis, gekürzte Fehlermeldung und Verbrauch, aber keine Aufträge oder Antworten.
+- Ein Lauf enthält Bot oder Team mit damaligem Namen, Session, Auslöser, Beginn, Ende, Ergebnis, Art des Fehlers und Verbrauch, aber keine Aufträge, Antworten oder Fehlermeldungen (diese können Teile der Anfrage enthalten).
+- Aufgenommen werden nur Läufe, deren Session sich als Chat des Bots oder Teams bestätigen lässt.
+- Ist der Event-Strom unterbrochen, wird je Session höchstens der letzte Lauf nachgetragen, ohne Verbrauch. Frühere Läufe in dieser Lücke fehlen. Für harte Limits reicht die Historie allein deshalb nicht.
 - Teilaufgaben von Teammitgliedern sind eigene Läufe (`kind: "member"`). Der Verbrauch eines Teamlaufs enthält sie nicht.
 - `usage: null` heißt „nicht bekannt“, etwa wenn der Beginn verpasst wurde. `cost: 0` heißt nicht „kostenlos“: OpenCode meldet bei vielen Modellen keinen Preis.
 - `ended: null` bei einem beendeten Lauf heißt, dass das Ende nicht beobachtet wurde, etwa nach einem Absturz.
-- Ist die Datei beschädigt, zu neu oder von außen geändert, arbeiten die Bots weiter. Die Datei bleibt, wie sie ist; neue Läufe stehen bis zum nächsten Start nur im Arbeitsspeicher. Zum Neuanfang OpenCode beenden und die Datei verschieben.
+- Ist die Datei beschädigt, zu neu oder von außen geändert, arbeiten die Bots weiter. Die Datei bleibt, wie sie ist; neue Läufe stehen bis zum nächsten Start nur im Arbeitsspeicher. Zum Neuanfang OpenCode beenden und die Datei verschieben; wird sie im Betrieb gelöscht, legt der nächste Lauf sie mit dem bekannten Stand neu an.
 
 ## Beschädigte Datei reparieren
 

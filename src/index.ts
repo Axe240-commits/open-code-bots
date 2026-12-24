@@ -5438,10 +5438,10 @@ export default Plugin.define({
       await assertNoOpenDeletionForAgent(agentId);
     }
 
-    async function readJsonFile(file: string, label: string, track = false): Promise<unknown | undefined> {
+    async function readJsonFile(file: string, label: string, track = false, read = () => fs.readFile(file, "utf8")): Promise<unknown | undefined> {
       let text: string;
       try {
-        text = await fs.readFile(file, "utf8");
+        text = await read();
       } catch (error) {
         if (errorCode(error) === "ENOENT") {
           if (track) knownContents.set(file, null);
@@ -7184,13 +7184,26 @@ export default Plugin.define({
     }
 
     const runsFile = (): string => path.join(dataDir(), "runs.json");
+    let runsReleased = false;
     const runHistory = createRunHistory({
       read: async () => {
         await assertNoSymlinkEscape(dataDir(), runsFile());
-        return (await readJsonFile(runsFile(), "runs.json", true)) ?? null;
+        const read = async () => {
+          // O_NONBLOCK: a pipe in place of the file must not hold up the start of the bots.
+          const handle = await fs.open(runsFile(), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+          try {
+            const stat = await handle.stat();
+            if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error(say("not a regular file or larger than 20 MB"));
+            return await handle.readFile("utf8");
+          } finally {
+            await handle.close();
+          }
+        };
+        return (await readJsonFile(runsFile(), "runs.json", true, read)) ?? null;
       },
       write: async (content) => {
-        if (closed.aborted) return;
+        // The next core may already be using the file.
+        if (runsReleased) throw new Error(say("The bots are not active in this folder. Please restart OpenCode completely."));
         await ensureDirs();
         await assertNoSymlinkEscape(dataDir(), runsFile());
         await writeOwnedFile(runsFile(), content);
@@ -7216,10 +7229,29 @@ export default Plugin.define({
         const record = records.find((item) => item.sessionID === sessionID || item.previousSessions.includes(sessionID));
         return record ? { kind: "agent", agentId: record.id, teamId: null, name: record.name } : null;
       },
-      sessions: () => [...records, ...teams].map((item) => item.sessionID).filter((id): id is string => !!id),
+      owns: (owner, sessionID, session) =>
+        owner.kind === "team"
+          ? isTeamOwnSession(owner.teamId ?? "", sessionID, session)
+          : owner.kind === "agent" && isAgentOwnSession(owner.agentId ?? "", sessionID, session),
+      isConflict: (error) => hasErrorCode(error, "changed-outside"),
+      sessions: () =>
+        [...records.flatMap((item) => [item.sessionID, ...item.previousSessions]), ...teams.map((item) => item.sessionID), ...teamDelegations.keys()].filter(
+          (id): id is string => !!id,
+        ),
       changed: () => void pushChanged({ source: "runs" }),
       processStarted: Date.now() - process.uptime() * 1000,
     });
+    /** Sends the prompt of a run that the user has started with a button. */
+    async function sendExpectedPrompt(sessionID: string, text: string): Promise<void> {
+      runHistory.expect(sessionID);
+      try {
+        await ctx.session.prompt({ sessionID, text, delivery: "queue" } as any);
+      } catch (error) {
+        runHistory.unexpect(sessionID);
+        throw error;
+      }
+    }
+
     let recordingRuns = false;
     /** Only once this process manages the data and has loaded it. */
     async function recordRuns(): Promise<void> {
@@ -8083,8 +8115,7 @@ Regeln:
           } as any)
           .catch(() => undefined);
       }
-      runHistory.expect(sessionID);
-      await ctx.session.prompt({ sessionID, text, delivery: "queue" } as any);
+      await sendExpectedPrompt(sessionID, text);
       return { sessionID, directory: team.sessionDirectory || team.directory || lead?.directory || ctx.location.directory };
     }
 
@@ -12461,8 +12492,7 @@ Regeln für dich:
             record.runPrompt ||
             record.routine?.prompt ||
             "Führe deine Aufgabe aus und berichte das Ergebnis.";
-          runHistory.expect(sessionID);
-          await ctx.session.prompt({ sessionID, text, delivery: "queue" } as any);
+          await sendExpectedPrompt(sessionID, text);
           await persist();
           return { sessionID, directory: record.sessionDirectory || record.directory || ctx.location.directory };
         }),
@@ -13248,5 +13278,12 @@ Regeln für dich:
 
     emitChanged = (data = {}) => registration.events.emit("changed", data);
     await recordRuns();
+    return async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // A host that is shutting down may not answer any more.
+      await Promise.race([runHistory.settled(), new Promise((resolve) => (timer = setTimeout(resolve, 3_000)))]);
+      clearTimeout(timer);
+      runsReleased = true;
+    };
   }),
 });
