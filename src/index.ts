@@ -8,7 +8,7 @@ import { Agents, RPC_FAILURE } from "./rpc.js";
 import { currentVersion, DATA_FILES, type DataFileName, dataVersion, isDataFile, isVersionedFile, migrateData, unknownFields } from "./data-format.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { createLimits, limitKey } from "./limits.js";
-import { createRunHistory, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
+import { createRunHistory, createStreamState, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
 import { createOpenRequests, type Listing } from "./open-requests.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
@@ -211,6 +211,8 @@ const TEAM_MEMBER_PERMISSIONS: Rule[] = [
 ];
 
 const MAX_DELEGATIONS_PER_CHAT = 8;
+/** How long the control center waits for the chat of a running run, in milliseconds. */
+const SESSION_ANSWER = 2_000;
 
 function customSkillGlobalId(agentID: string, skillID: string): string {
   return `${CUSTOM_SKILL_PREFIX}${agentID}-${slugify(skillID) || "skill"}`;
@@ -7376,6 +7378,21 @@ export default Plugin.define({
       }
     }
 
+    const stream = createStreamState({ changed: () => void pushChanged({ source: "runs" }) });
+    /** Chats of running runs that the host does not know or give an answer for. */
+    async function unreachableChats(runs: Array<{ sessionID: string; outcome: string }>): Promise<string[]> {
+      const running = [...new Set(runs.filter((run) => run.outcome === "running").map((run) => run.sessionID))];
+      const answers = await Promise.all(
+        running.map((sessionID) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), SESSION_ANSWER)));
+          const answer = readSessionInfoForOwnership(sessionID).then((checked) => checked.exists, () => false);
+          return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+        }),
+      );
+      return running.filter((_sessionID, index) => !answers[index]);
+    }
+
     let recordingRuns = false;
     /** Only once this process manages the data and has loaded it. */
     async function recordRuns(): Promise<void> {
@@ -7402,6 +7419,8 @@ export default Plugin.define({
         },
         (signal) => ctx.event.subscribe({ types: [...RUN_EVENTS], signal }) as AsyncIterable<RunEvent>,
         closed,
+        undefined,
+        stream.report,
       );
     }
 
@@ -12687,11 +12706,12 @@ Regeln für dich:
 
       listRuns: async (raw): Promise<Record<string, unknown>> => {
         const input = raw as { agentId?: unknown; teamId?: unknown; limit?: unknown };
-        return runHistory.list({
+        const result = runHistory.list({
           ...(typeof input.agentId === "string" ? { agentId: input.agentId } : {}),
           ...(typeof input.teamId === "string" ? { teamId: input.teamId } : {}),
           ...(typeof input.limit === "number" && input.limit >= 0 ? { limit: Math.floor(input.limit) } : {}),
         });
+        return { ...result, interrupted: stream.interrupted(), unreachable: await unreachableChats(result.runs) };
       },
 
       getLimits: async (raw): Promise<Record<string, unknown>> => limits.get(limitTarget(raw)),

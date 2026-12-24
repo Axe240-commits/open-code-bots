@@ -659,15 +659,42 @@ export function createRunHistory(options: Options) {
   };
 }
 
-/** Feeds the history from the event stream and connects again whenever it ends, until `closed` aborts. */
+/** A new connection counts as working after its first event or this long without a failure. */
+const STEADY_AFTER = 2_000;
+/** Shorter interruptions are caught up on and not worth mentioning. */
+const NOTICEABLE_AFTER = 10_000;
+
+/** Whether the event stream has been down for so long that the user should know. */
+export function createStreamState(options: { changed: () => void; now?: () => number }) {
+  const now = options.now ?? (() => Date.now());
+  let downSince: number | null = null;
+  const interrupted = () => downSince !== null && now() - downSince >= NOTICEABLE_AFTER;
+  return {
+    interrupted,
+    report(works: boolean): void {
+      const before = interrupted();
+      downSince = works ? null : (downSince ?? now());
+      if (before && works) options.changed();
+    },
+  };
+}
+
+/**
+ * Feeds the history from the event stream and connects again whenever it ends, until `closed` aborts. `report` learns
+ * whether the stream works.
+ */
 export async function followRuns(
   history: Pick<ReturnType<typeof createRunHistory>, "handle" | "sync">,
   subscribe: (signal: AbortSignal) => AsyncIterable<RunEvent>,
   closed: AbortSignal,
   retryDelay = 1_000,
+  report: (works: boolean) => void = () => undefined,
+  steadyAfter = STEADY_AFTER,
 ): Promise<void> {
   let delay = retryDelay;
   while (!closed.aborted) {
+    const steady = setTimeout(() => report(true), steadyAfter);
+    steady.unref?.();
     try {
       const events = subscribe(closed)[Symbol.asyncIterator]();
       // Asking for the first event opens the stream; what happened before is caught up on afterwards.
@@ -678,6 +705,8 @@ export async function followRuns(
         // When closed, the stream ends by itself; what has already arrived is still recorded.
         if (done) break;
         delay = retryDelay;
+        clearTimeout(steady);
+        report(true);
         // Not awaited: a slow consumer would make the host drop the stream.
         void history.handle(value).catch(() => undefined);
         next = events.next();
@@ -685,7 +714,9 @@ export async function followRuns(
     } catch {
       // Connected again below.
     }
+    clearTimeout(steady);
     if (closed.aborted) return;
+    report(false);
     await new Promise<void>((resolve) => {
       const finish = () => {
         clearTimeout(timer);

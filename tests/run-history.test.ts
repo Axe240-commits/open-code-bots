@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRunHistory, followRuns, limitRuns, usageBetween, usageOf } from "../src/run-history.js";
+import { createRunHistory, createStreamState, followRuns, limitRuns, usageBetween, usageOf } from "../src/run-history.js";
 import { sharedSetup } from "../src/shared-instance.js";
 import type { RunInfo, RunUsage } from "../src/types.js";
 import { createHarness, type Harness, type HarnessOptions } from "./harness.js";
@@ -273,6 +273,62 @@ describe("catching up", () => {
     closed.abort();
     await done;
     expect(subscriptions).toBe(3);
+  });
+});
+
+describe("state of the connection", () => {
+  it("reports a stream that fails, and one that works without any event", async () => {
+    const closed = new AbortController();
+    const reports: boolean[] = [];
+    let subscriptions = 0;
+    const done = followRuns(
+      { handle: async () => undefined, sync: async () => undefined },
+      async function* (signal) {
+        if (++subscriptions < 3) throw new Error("offline");
+        await new Promise((resolve) => signal.addEventListener("abort", resolve));
+        if (!signal.aborted) yield { type: "nie", data: {} };
+      },
+      closed.signal,
+      1,
+      (works) => void reports.push(works),
+      20,
+    );
+    await vi.waitFor(() => expect(reports).toEqual([false, false, true]));
+    closed.abort();
+    await done;
+    // Closing is no failure.
+    expect(reports).toEqual([false, false, true]);
+  });
+
+  it("mentions only longer interruptions, and tells when they are over", () => {
+    let time = 0;
+    let changes = 0;
+    const state = createStreamState({ now: () => time, changed: () => changes++ });
+    state.report(false);
+    time = 9_999;
+    // A failed attempt does not begin the interruption anew.
+    state.report(false);
+    expect(state.interrupted()).toBe(false);
+    time = 10_000;
+    expect(state.interrupted()).toBe(true);
+    state.report(true);
+    expect([state.interrupted(), changes]).toEqual([false, 1]);
+    time = 20_000;
+    state.report(false);
+    time = 21_000;
+    state.report(true);
+    expect(changes).toBe(1);
+  });
+
+  it("names the chats of running runs that cannot be reached", async () => {
+    await start();
+    begin("ses-lead");
+    begin("ses-team");
+    await until((runs) => expect(runs).toHaveLength(2));
+    const answer = async () => (await harness!.rpc("listRuns", {})) as { interrupted: boolean; unreachable: string[] };
+    expect(await answer()).toMatchObject({ interrupted: false, unreachable: [] });
+    harness!.sessions.delete("ses-lead");
+    expect((await answer()).unreachable).toEqual(["ses-lead"]);
   });
 });
 

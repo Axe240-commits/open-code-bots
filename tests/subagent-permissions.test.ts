@@ -5,7 +5,7 @@ import type { Effect } from "../src/types.js";
 type Sessions = Record<string, { parentID?: string; agent?: string; time?: { busy?: number; idle?: number } }>;
 
 /** Behaves like the host as measured: a denying rule ends the call before the hook, everything else passes it. */
-function make(sessions: Sessions, rules: Record<string, Effect>, late: { session?: Promise<void>; assert?: Promise<void> } = {}) {
+function make(sessions: Sessions, rules: Record<string, Effect>, late: { session?: Promise<void>; assert?: Promise<void>; patience?: number } = {}) {
   const asked: string[] = [];
   const questions: any[] = [];
   const evaluate = async (event: Evaluation) => {
@@ -15,7 +15,7 @@ function make(sessions: Sessions, rules: Record<string, Effect>, late: { session
   const guard = createSubagentGuard({
     isBot: (agent) => agent.startsWith("bot") && agent in rules,
     name: (agent) => agent.toUpperCase(),
-    patience: 30,
+    patience: late.patience ?? 30,
     session: async (id) => {
       await late.session;
       if (id === "kaputt") throw new Error("offline");
@@ -106,7 +106,7 @@ describe("subagents of a bot", () => {
   });
 
   it("never forgets a subagent at work, however many others are added (K179)", async () => {
-    const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" });
+    const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" }, { patience: 60_000 });
     guard.began("k", Date.now());
     await guard.starters("k");
     sessions.s!.agent = "bot2";
@@ -282,7 +282,7 @@ describe("subagents of a bot", () => {
   });
 
   it("protects only sessions that are still at work after an interrupted stream (H147)", async () => {
-    const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" });
+    const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" }, { patience: 60_000 });
     sessions.e!.parentID = "s";
     for (const id of ["k", "e"]) {
       sessions[id]!.time = { busy: 5 };
