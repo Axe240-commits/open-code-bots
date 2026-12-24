@@ -19,6 +19,8 @@ type Entry = {
   began: number;
   /** Totals of the session up to which everything is counted; null while they are not known. */
   total: RunUsage | null;
+  /** End of its latest run; null when there was none. */
+  ended?: number | null;
   /** A subtask of a team; it stays known until its session is deleted, so that nothing counts twice. */
   member?: boolean;
   /**
@@ -98,7 +100,8 @@ export function createLimits(options: Options) {
   let unreadable: string | null = null;
   let problem: string | null = null;
   let queue: Promise<unknown> = Promise.resolve();
-  const parents = new Map<string, string | null>();
+  /** Chats that belong to no bot or team, so that the host is not asked about them again and again. */
+  const strangers = new Set<string>();
   /** Interrupted because of a limit: which run, until its end arrives. */
   const stopped = new Map<string, { kind: LimitKind; began: number }>();
   const stopping = new WeakSet<Entry>();
@@ -178,9 +181,9 @@ export function createLimits(options: Options) {
 
   /**
    * Whose limits a session counts for, confirmed by the host; null for all other chats. `session` is what the host
-   * has just answered for it. `fresh` asks for every parent again.
+   * has just answered for it. Every parent is asked again: a remembered one is no proof.
    */
-  async function placeOf(sessionID: string, session: Session | null | undefined, fresh = false): Promise<Place | "unknown" | null> {
+  async function placeOf(sessionID: string, session: Session | null | undefined): Promise<Place | "unknown" | null> {
     let id = sessionID;
     let info = session;
     for (let depth = 0; depth <= MAX_DEPTH; depth++) {
@@ -190,18 +193,16 @@ export function createLimits(options: Options) {
         if (info === null) return "unknown";
         return info && options.owns(owner, id, info) ? placeFor(owner, id) : null;
       }
-      let parent = fresh ? undefined : parents.get(id);
-      if (parent === undefined) {
-        if (info === null) return "unknown";
-        if (!info) return null;
-        parent = typeof info.parentID === "string" ? info.parentID : null;
-        if (parents.size > 5_000) parents.clear();
-        parents.set(id, parent);
+      if (info === null) return "unknown";
+      if (!info) return null;
+      const parent = typeof info.parentID === "string" ? info.parentID : null;
+      if (!parent) {
+        if (strangers.size > 5_000) strangers.clear();
+        strangers.add(sessionID);
       }
       if (!parent) return null;
       id = parent;
-      // Only needed to confirm an owner or to find the next parent.
-      info = fresh || options.owner(id) || parents.get(id) === undefined ? await readSession(id) : null;
+      info = await readSession(id);
     }
     return null;
   }
@@ -297,6 +298,7 @@ export function createLimits(options: Options) {
     // The end of an earlier run; a later one is known already.
     if (at !== undefined && at < entry.began) return;
     entry.active = false;
+    entry.ended = at ?? number(session?.time?.idle);
     // The totals of a chat are the base of its next run.
     if (sessionID !== entry.root && !entry.member) forget(sessionID);
     else if (!isWorking(entry.root)) runs.delete(entry.root);
@@ -316,10 +318,11 @@ export function createLimits(options: Options) {
     const chat = sessions.get(root);
     if (chat?.surplus && began >= chat.began && limit.dayRuns !== undefined) return "dayRuns";
     const run = runs.get(root);
-    // What belongs to this run shows with its next event.
-    if (!run || chat?.base) return null;
-    if (limit.runTokens !== undefined && run.tokens >= limit.runTokens) return "runTokens";
-    if (limit.runCost !== undefined && run.cost >= limit.runCost) return "runCost";
+    if (!run) return null;
+    // How much of this belongs to the run before shows only with the next event; the rest is certain.
+    const open = chat?.base ? usageBetween(chat.base, chat.total) : null;
+    if (limit.runTokens !== undefined && run.tokens - (open ? tokensOf(open) : 0) >= limit.runTokens) return "runTokens";
+    if (limit.runCost !== undefined && Number((run.cost - (open?.cost ?? 0)).toFixed(10)) >= limit.runCost) return "runCost";
     return null;
   }
 
@@ -329,7 +332,7 @@ export function createLimits(options: Options) {
    */
   async function stop(sessionID: string, entry: Entry, kind: LimitKind): Promise<void> {
     const unanswered = () => new Error(say("The host does not answer."));
-    const place = await placeOf(sessionID, await readSession(sessionID), true);
+    const place = await placeOf(sessionID, await readSession(sessionID));
     if (place === "unknown") throw unanswered();
     if (place?.key !== entry.key) {
       await enqueue(async () => {
@@ -424,11 +427,15 @@ export function createLimits(options: Options) {
         count(sessionID, usageOf(session));
         if (!running) end(sessionID, session);
       } else if (entry && !member) {
-        // Whatever was used without a run that was seen belongs to no day for certain.
-        entry.total = usageOf(session) ?? entry.total;
+        const idle = number(session.time?.idle);
+        const missed = entry.ended === undefined || (idle === null || entry.ended === null ? idle !== entry.ended : !isSameRun(idle, entry.ended));
+        // What was used by runs nobody has seen belongs to no day for certain. Without any, all of it is from the run
+        // that goes on now, and `begin` counts it.
+        if (!running || missed) entry.total = usageOf(session) ?? entry.total;
+        if (!running) entry.ended = idle;
       } else if (!entry && !running && sessionID === place.root) {
         // The exact base of the next run: once that has started, the session may already show a part of it.
-        sessions.set(sessionID, { ...place, active: false, began: 0, total: usageOf(session) });
+        sessions.set(sessionID, { ...place, active: false, began: 0, ended: number(session.time?.idle), total: usageOf(session) });
       }
       if (running && !sessions.get(sessionID)?.active) begin(sessionID, place, busy, session, member);
       if (base && sessions.get(sessionID)?.active) sessions.get(sessionID)!.base = base;
@@ -496,7 +503,7 @@ export function createLimits(options: Options) {
       // Asked right away: a subtask may be over and deleted before its turn in the queue.
       const owner = options.owner(sessionID);
       if (owner && !limits.has(limitKey(owner)) && !sessions.has(sessionID)) return Promise.resolve();
-      if (!owner && !sessions.has(sessionID) && parents.get(sessionID) === null) return Promise.resolve();
+      if (!owner && !sessions.has(sessionID) && strangers.has(sessionID)) return Promise.resolve();
       const usage = event.type === "session.usage.updated";
       const created = number(event.created) ?? now();
       const read = readSession(sessionID);
@@ -591,7 +598,7 @@ export function createLimits(options: Options) {
         if (Object.keys(next).length > 0) limits.set(key, next);
         // Without a limit nothing is counted, so an old count would be wrong later.
         used = new Map([...used].filter(([other]) => limits.has(other)));
-        for (const [sessionID, entry] of sessions) if (!limits.has(entry.key)) counted.delete(sessionID);
+        const dropped = [...sessions].filter(([, entry]) => !limits.has(entry.key)).map(([sessionID]) => sessionID);
         sessions = new Map([...sessions].filter(([, entry]) => limits.has(entry.key)));
         runs = new Map([...runs].filter(([root]) => isWorking(root)));
         try {
@@ -600,6 +607,7 @@ export function createLimits(options: Options) {
           [limits, used, sessions, runs] = before;
           throw error;
         }
+        for (const sessionID of dropped) counted.delete(sessionID);
         // A run may be going on already.
         await sync();
       });

@@ -348,16 +348,80 @@ describe("the watchdog", () => {
     await limits.close();
   });
 
-  it("asks for the parents of a subagent again before it stops anything (K177)", async () => {
-    const sessions: Record<string, any> = { s: { ...total(0), time: { busy: 5 } }, k: { ...total(0), parentID: "s", time: { busy: 6 } } };
+  it("charges nothing for a subagent that belongs to another chat by now (K177)", async () => {
+    const sessions: Record<string, any> = { s: { ...total(0), time: { busy: 5 } }, k: { ...total(0), parentID: "s", time: { busy: 6 } }, fremd: { ...total(0), time: { busy: 4 } } };
     const { limits, interrupted, wait } = make(sessions, { children: async (id: string) => (id === "s" ? [{ id: "k", time: { busy: 6 } }] : []) });
     await limits.load();
     await limits.set(A, { runTokens: 10 });
     sessions.k = { ...sessions.k, parentID: "fremd" };
-    sessions.s = { ...sessions.s, time: { busy: 5, idle: 7 } };
+    // The bot itself is still at work and would be stopped as well.
     await limits.handle({ type: "session.usage.updated", data: { sessionID: "k", ...total(10) } });
     await wait();
     expect(interrupted).toEqual([]);
+    expect((await limits.get(A)).used).toMatchObject({ tokens: 0 });
+    await limits.close();
+  });
+
+  it("counts what the next run has used while the connection was gone (W228)", async () => {
+    const sessions: Record<string, any> = { s: { ...total(0), time: {} } };
+    const { limits, interrupted, state, send } = make(sessions);
+    state.now = 1_000;
+    await limits.load();
+    await limits.set(A, { runTokens: 150 });
+    sessions.s = { ...total(0), time: { busy: 100 } };
+    await send("execution.started", 100);
+    sessions.s = { ...total(100), time: { busy: 100, idle: 200 } };
+    await send("execution.succeeded", 200);
+    sessions.s = { ...total(250), time: { busy: 300, idle: 200 } };
+    await limits.sync();
+    expect((await limits.get(A)).used).toMatchObject({ tokens: 250, runs: 2 });
+    await vi.waitFor(() => expect(interrupted.length).toBeGreaterThan(0));
+    await limits.close();
+  });
+
+  it("does not blame the next run for runs that nobody has seen", async () => {
+    const sessions: Record<string, any> = { s: { ...total(100), time: { busy: 100, idle: 200 } } };
+    const { limits, interrupted, state, wait } = make(sessions);
+    state.now = 1_000;
+    await limits.load();
+    await limits.set(A, { runTokens: 150 });
+    sessions.s = { ...total(900), time: { busy: 700, idle: 600 } };
+    await limits.sync();
+    await wait();
+    expect(interrupted).toEqual([]);
+    await limits.close();
+  });
+
+  it("stops a subagent at the limit while the share of the chat itself is still open (W233)", async () => {
+    const sessions: Record<string, any> = { s: { ...total(0), time: { busy: 100, idle: 50 } }, k: { ...total(0), parentID: "s", time: { busy: 310 } } };
+    const { limits, interrupted, state, wait } = make(sessions);
+    state.now = 1_000;
+    await limits.load();
+    await limits.set(A, { runTokens: 90 });
+    sessions.s = { ...total(95), time: { busy: 300, idle: 200 } };
+    await limits.sync();
+    const use = (input: number) => limits.handle({ type: "session.usage.updated", data: { sessionID: "k", ...total(input) } });
+    await use(89);
+    await wait();
+    expect(interrupted).toEqual([]);
+    await use(90);
+    await vi.waitFor(() => expect([...new Set(interrupted)].sort()).toEqual(["k", "s"]));
+    await limits.close();
+  });
+
+  it("counts no run twice when removing a limit could not be saved (H145)", async () => {
+    let fails = false;
+    const { limits, send, state } = make({ s: { ...total(0), time: { busy: 5, idle: 6 } } }, { write: async () => { if (fails) throw new Error("voll"); } });
+    await limits.load();
+    await limits.set(A, { dayRuns: 5 });
+    const at = state.now;
+    await send("execution.started", at);
+    await send("execution.succeeded", at + 10);
+    const before = (await limits.get(A)).used;
+    fails = true;
+    await expect(limits.set(A, {})).rejects.toThrow("voll");
+    await send("execution.started", at);
+    expect((await limits.get(A)).used).toEqual(before);
     await limits.close();
   });
 
