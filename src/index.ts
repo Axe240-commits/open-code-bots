@@ -7,7 +7,7 @@ import { buildAgentPermissions, DEFAULT_CUSTOM_PERMISSIONS, isSafeSkillID, prese
 import { Agents, RPC_FAILURE } from "./rpc.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { sharedSetup } from "./shared-instance.js";
-import { codedError, hasErrorCode, keepTranslatable, say } from "./server-i18n.js";
+import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
 import type {
   AgentInput,
@@ -4595,13 +4595,14 @@ export default Plugin.define({
     }
 
     const fileQueues = new Map<string, Promise<void>>();
+    /** The complete message why the bots are blocked. */
     let loadError: (() => string) | null = null;
     let unresolvedJournals: RoutineJournal[] = [];
     let emitChanged: (data?: Record<string, unknown>) => Promise<void> = async () => {};
     let queue: Promise<unknown> = Promise.resolve();
 
     function assertLoaded() {
-      if (loadError) throw new Error(say("The agent data could not be loaded: {{loadError}}", { loadError: loadError() }));
+      if (loadError) throw new Error(loadError());
     }
 
     function withLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -9371,7 +9372,7 @@ Regeln:
             );
           }
           if (keepNewAutomation && createdAutomationID && record.routine) {
-            // W70: the new automation is live and could not be removed. Do NOT persist this agent
+            // W70: the new automation may still be live because its removal is not confirmed. Do NOT persist this agent
             // yet: memory and skill files have not been committed. Keep the journal open so
             // startup recovery can adopt the live automation safely.
             record.routine.automationId = createdAutomationID;
@@ -9528,7 +9529,7 @@ Regeln:
           } catch (cleanupError) {
             deleteNewFailed = true;
             notes.push(
-              say("The new automation {{createdAutomationID}} could not be removed: {{error}}", { createdAutomationID, error: errorMessage(cleanupError) }),
+              say("The removal of the new automation {{createdAutomationID}} could not be confirmed: {{error}}", { createdAutomationID, error: errorMessage(cleanupError) }),
             );
           }
         }
@@ -9874,18 +9875,17 @@ Regeln:
 
     // Load persistent agents and teams, then register everything in OpenCode.
     let ownedElsewhere = false;
+    const blocked = (reason: string) => say("The agent data could not be loaded: {{reason}}", { reason });
     const loadState = async (): Promise<void> => {
     // K164: every action stays blocked until the state is loaded completely.
-    loadError = () => say("The data is still loading.");
+    loadError = () => blocked(say("The data is still loading."));
     let failure: (() => string) | null = null;
     let foreign = false;
     try {
       // K159/K160: a second process would act on an outdated copy, even on chats and automations.
       foreign = !(await claimDataDirectory(dataDir()));
       if (foreign) {
-        throw new Error(
-          say("Another OpenCode process is already managing the bots. Please continue there, or quit it and try again."),
-        );
+        throw new Error(say("Another OpenCode process is already managing the bots. Please continue there, or quit it and try again."));
       }
       await loadSessionOwners();
       await loadSessionRepairs();
@@ -9912,8 +9912,11 @@ Regeln:
     } catch (error) {
       // Fail closed: keep the process running so errors are visible, but block all mutations
       // instead of overwriting unreadable/corrupt data with an empty or partial list.
-      // Kept translatable: later calls may come in another language than the startup used.
-      failure = keepTranslatable(errorMessage(error));
+      // Details of a load error stay in the language of the startup, so that the message is never mixed.
+      const message = blocked(errorMessage(error));
+      failure = foreign
+        ? () => blocked(say("Another OpenCode process is already managing the bots. Please continue there, or quit it and try again."))
+        : () => message;
       records = [];
       teams = [];
       memories.clear();
@@ -9921,7 +9924,8 @@ Regeln:
     loadError = failure;
     ownedElsewhere = foreign;
     };
-    await loadState();
+    // One language for the whole startup, even if another window calls meanwhile.
+    await withCallLocale(undefined, loadState);
     /** Takes over once the other process has ended, e.g. after an update of the background service. */
     const retryOwnership = (): Promise<void> =>
       withLock(async () => {
@@ -10062,7 +10066,7 @@ Regeln:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError: loadError() }) };
+          if (loadError) return { content: loadError() };
           const input = (rawInput ?? {}) as { action?: string; text?: string };
           const agentID = String(context?.agent ?? "");
           const record = getRecord(agentID);
@@ -10119,7 +10123,7 @@ Regeln:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError: loadError() }) };
+          if (loadError) return { content: loadError() };
           const input = (rawInput ?? {}) as { member?: string; task?: string };
           const sessionID = String(context?.sessionID ?? "");
           const agentID = String(context?.agent ?? "");
@@ -10403,7 +10407,7 @@ Regeln für dich:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError: loadError() }) };
+          if (loadError) return { content: loadError() };
           const input = (rawInput ?? {}) as { action?: string; text?: string };
           const resolved = resolveTeamContext(
             String(context?.sessionID ?? ""),
@@ -10465,7 +10469,7 @@ Regeln für dich:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError: loadError() }) };
+          if (loadError) return { content: loadError() };
           const input = (rawInput ?? {}) as { to?: string; message?: string };
           const resolved = resolveTeamContext(
             String(context?.sessionID ?? ""),
@@ -10965,7 +10969,7 @@ Regeln für dich:
                   createdAutomationID = null;
                   setRoutine({ ...cloneRoutine(record.routine)!, automationId: null });
                 } catch (cleanupError) {
-                  // K43: the new automation stays active. Keep its journal snapshot (never a
+                  // K43: the new automation may still be active. Keep its journal snapshot (never a
                   // duplicate) and restore the old runtime view instead of persisting an
                   // incomplete configuration.
                   updateTx(createdAutomationID);
@@ -10979,7 +10983,7 @@ Regeln für dich:
                   setRoutine(routineBefore);
                   applySessionSnapshot(record, before);
                   notes.push(
-                    say("The new automation {{createdAutomationID}} could not be removed and stays open as repair case {{tx_txId}}: {{error}}{{journalNote}}", { createdAutomationID, tx_txId: tx.txId, error: errorMessage(cleanupError), journalNote }),
+                    say("The removal of the new automation {{createdAutomationID}} could not be confirmed; repair case {{tx_txId}} stays open: {{error}}{{journalNote}}", { createdAutomationID, tx_txId: tx.txId, error: errorMessage(cleanupError), journalNote }),
                   );
                   await pushChanged({ id: record.id, source: "chat" }).catch(() => undefined);
                   throw new Error(
@@ -11019,7 +11023,7 @@ Regeln für dich:
                 setRoutine(routineBefore);
                 applySessionSnapshot(record, before);
                 notes.push(
-                  say("The new automation {{createdAutomationID}} could not be removed and stays open as repair case {{tx_txId}}: {{error}}{{journalNote}}", { createdAutomationID, tx_txId: tx.txId, error: errorMessage(cleanupError), journalNote }),
+                  say("The removal of the new automation {{createdAutomationID}} could not be confirmed; repair case {{tx_txId}} stays open: {{error}}{{journalNote}}", { createdAutomationID, tx_txId: tx.txId, error: errorMessage(cleanupError), journalNote }),
                 );
               }
             }

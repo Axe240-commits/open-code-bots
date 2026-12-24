@@ -29,6 +29,22 @@ function walk(visit: (node: ts.Node, source: ts.SourceFile) => void) {
   }
 }
 
+/** Names given to `say`, also through a shared `const args = {...}` or a spread of it. */
+function argumentNames(node: ts.Expression): string[] {
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.flatMap((item) => (ts.isSpreadAssignment(item) ? argumentNames(item.expression) : [`{{${item.name!.getText()}}}`]));
+  }
+  for (let scope: ts.Node | undefined = node.parent; scope; scope = scope.parent) {
+    if (!ts.isBlock(scope)) continue;
+    for (const statement of scope.statements) {
+      if (!ts.isVariableStatement(statement)) continue;
+      const found = statement.declarationList.declarations.find((item) => item.name.getText() === node.getText());
+      if (found?.initializer) return argumentNames(found.initializer);
+    }
+  }
+  throw new Error(`cannot resolve the arguments ${node.getText()}`);
+}
+
 let harness: Harness | null = null;
 afterEach(async () => {
   await harness?.cleanup();
@@ -44,9 +60,7 @@ describe("server messages", () => {
       expect(key && ts.isStringLiteral(key), node.getText()).toBe(true);
       const text = (key as ts.StringLiteral).text;
       used.add(text);
-      // Shared or spread arguments are covered by the tests of those messages.
-      if (args && (!ts.isObjectLiteralExpression(args) || args.properties.some(ts.isSpreadAssignment))) return;
-      const given = args ? (args as ts.ObjectLiteralExpression).properties.map((item) => `{{${item.name!.getText()}}}`) : [];
+      const given = args ? argumentNames(args) : [];
       expect(given.sort(), text).toEqual(placeholders(text));
     });
     expect([...used].filter((key) => !(key in MESSAGES_DE))).toEqual([]);
@@ -149,16 +163,16 @@ describe("server messages", () => {
     expect(await slow).toBe("Team nicht gefunden.");
   });
 
-  it("shows a startup error in the language of the later call (W190)", async () => {
+  it("never mixes languages in a startup error and keeps IDs unchanged (W190/W191)", async () => {
     setServerLocale("de");
-    const h = await createHarness({ files: { "agents.json": "{}" } });
+    const h = await createHarness({ files: { "agents.json": JSON.stringify({ agents: [{ id: "none" }, { id: "none" }] }) } });
     harness = h;
-    await expect(h.rpc("list", { locale: "en" })).rejects.toThrow(
-      "The agent data could not be loaded: agents.json has an invalid format (the agent list is missing).",
-    );
-    await expect(h.rpc("list", { locale: "de" })).rejects.toThrow(
-      "Agent-Daten konnten nicht geladen werden: agents.json hat ein ungültiges Format (Agenten-Liste fehlt).",
-    );
+    withCallLocale("en", () => say("none"));
+    for (const locale of ["en", "de"]) {
+      await expect(h.rpc("list", { locale })).rejects.toThrow(
+        /^Agent-Daten konnten nicht geladen werden: agents\.json: doppelte Agent-ID „none“\.$/,
+      );
+    }
   });
 
   it.each([
@@ -272,5 +286,32 @@ describe("server messages", () => {
         expect(message.match(/skill-files|Skill-Dateien konnten nicht zurückgesetzt|skill files could not be reset/g)).toHaveLength(1);
       },
     );
+  });
+
+  it.each([
+    ["en", /The routine journal could not be written: Journal kaputt/g, /cleanup failed|unconfirmed/],
+    ["de", /Routine-Journal konnte nicht geschrieben werden: Journal kaputt/g, /Bereinigung fehlgeschlagen|unbestätigt/],
+  ])("reports only the journal error when the automation was removed again (%s)", async (locale, expected, wrong) => {
+    const h = await createHarness();
+    harness = h;
+    const input = { name: "Alpha", task: "Test", preset: "balanced" };
+    const agent = (await h.rpc("save", { input })) as unknown as AgentView;
+    const routine = { enabled: true, trigger: { type: "cron", cron: "0 9 * * *" }, prompt: "Los" };
+    let writes = 0;
+    let message = "";
+    await withRename(
+      (_from, to) => {
+        if (to.includes("/routine-journals/") && ++writes === 4) throw new Error("Journal kaputt");
+      },
+      async () => {
+        message = await h.rpc("save", { id: agent.id, input: { ...input, routine }, locale }).then(
+          () => "",
+          (error: Error) => error.message,
+        );
+      },
+    );
+    expect(h.automations.size).toBe(0);
+    expect(message.match(expected)).toHaveLength(1);
+    expect(message).not.toMatch(wrong);
   });
 });

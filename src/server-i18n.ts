@@ -30,22 +30,7 @@ export function withCallLocale<T>(locale: unknown, run: () => T): T {
 export function say(key: string, args: Record<string, unknown> = {}): string {
   const locale = (state.call.getStore() ?? state.latest).toLowerCase();
   const text = /^de([-_]|$)/.test(locale) ? (MESSAGES_DE[key] ?? key) : key;
-  const message = text.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(args[name] ?? ""));
-  recent.delete(message);
-  recent.set(message, { key, args });
-  if (recent.size > 200) recent.delete(recent.keys().next().value!);
-  return message;
-}
-
-/** The parts of the latest messages, so that a message about to be stored can stay translatable. */
-const recent = new Map<string, { key: string; args: Record<string, unknown> }>();
-
-/** For a message that is stored and shown later: returns it in the language of the moment it is read. */
-export function keepTranslatable(message: string): () => string {
-  const parts = recent.get(message);
-  if (!parts) return () => message;
-  const args = Object.entries(parts.args).map(([name, value]) => [name, typeof value === "string" ? keepTranslatable(value) : () => value] as const);
-  return () => say(parts.key, Object.fromEntries(args.map(([name, read]) => [name, read()])));
+  return text.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(args[name] ?? ""));
 }
 
 /** Errors the code reacts to carry a code, because their text depends on the language. */

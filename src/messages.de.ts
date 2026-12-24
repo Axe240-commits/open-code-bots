@@ -284,8 +284,8 @@ export const MESSAGES_DE: Record<string, string> = {
     "Agent konnte nicht vollständig gelöscht werden: {{list}}{{extra}}{{extra2}}{{extra3}}",
   "The agent data cannot be saved ({{error}})":
     "Agentendaten nicht speicherbar ({{error}})",
-  "The agent data could not be loaded: {{loadError}}":
-    "Agent-Daten konnten nicht geladen werden: {{loadError}}",
+  "The agent data could not be loaded: {{reason}}":
+    "Agent-Daten konnten nicht geladen werden: {{reason}}",
   "The agent data could not be saved after creating a new session; the new session was removed: {{error}}":
     "Agentendaten konnten nach neuer Session nicht gespeichert werden; die neue Session wurde entfernt: {{error}}",
   "The agent data could not be saved and the new session {{createdSessionID}} could not be removed; repair case {{extra}}: {{error}}; {{compensation_error}}":
@@ -442,10 +442,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "Nachricht an {{to}} wurde im Team-Protokoll gespeichert. Alle Teammitglieder und der Lead können sie über agent_sidebar_team_board (action read) sehen.",
   "The message was not saved because the team membership has ended in the meantime.":
     "Die Nachricht wurde nicht gespeichert, weil die Teamzugehörigkeit inzwischen entfallen ist.",
-  "The new automation {{createdAutomationID}} could not be removed and stays open as repair case {{tx_txId}}: {{error}}{{journalNote}}":
-    "Neue Automation {{createdAutomationID}} konnte nicht entfernt werden und bleibt als Reparaturfall {{tx_txId}} offen: {{error}}{{journalNote}}",
-  "The new automation {{createdAutomationID}} could not be removed: {{error}}":
-    "Neue Automation {{createdAutomationID}} konnte nicht entfernt werden: {{error}}",
   "The new chat could not be cleaned up":
     "Neuer Chat konnte nicht aufgeräumt werden",
   "The new session {{sessionToClean}} could not be removed{{extra}}: {{extra2}}":
@@ -500,6 +496,10 @@ export const MESSAGES_DE: Record<string, string> = {
     "Bisherige Routine wurde wiederhergestellt (Automation {{restoredID}}).",
   "The previous routine was switched off because its automation was removed.":
     "Bisherige Routine wurde deaktiviert, weil ihre Automation entfernt wurde.",
+  "The removal of the new automation {{createdAutomationID}} could not be confirmed: {{error}}":
+    "Die Entfernung der neuen Automation {{createdAutomationID}} konnte nicht bestätigt werden: {{error}}",
+  "The removal of the new automation {{createdAutomationID}} could not be confirmed; repair case {{tx_txId}} stays open: {{error}}{{journalNote}}":
+    "Die Entfernung der neuen Automation {{createdAutomationID}} konnte nicht bestätigt werden; der Reparaturfall {{tx_txId}} bleibt offen: {{error}}{{journalNote}}",
   "The restored state could not be saved: {{error}}":
     "Wiederhergestellter Stand konnte nicht gespeichert werden: {{error}}",
   "The result of creating the automation is unconfirmed (the original automation is visible again afterwards); the journal stays as an open repair case.":

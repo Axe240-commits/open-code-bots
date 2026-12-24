@@ -48,7 +48,7 @@ git config core.hooksPath scripts/githooks
 
 ## Sprache
 
-Die Oberfläche folgt automatisch der Spracheinstellung von OpenCode: Deutsch bei deutscher Oberfläche, sonst Englisch. Weitere Sprachen brauchen nur eine Datei `locales/<id>.json`; die Vorlagen gibt es auf Deutsch (`src/templates.ts`) und Englisch (`src/templates.en.ts`). Auch die Meldungen des Server-Teils folgen dieser Einstellung (`src/server-i18n.ts`, deutsche Texte in `src/messages.de.ts`). Die internen Anweisungen und Werkzeugbeschreibungen für Agenten, die Standardaufträge und die Automationsnamen sind noch deutsch; die Agenten antworten in der Sprache des Nutzers.
+Die Oberfläche folgt automatisch der Spracheinstellung von OpenCode: Deutsch bei deutscher Oberfläche, sonst Englisch. Weitere Sprachen brauchen nur eine Datei `locales/<id>.json`; die Vorlagen gibt es auf Deutsch (`src/templates.ts`) und Englisch (`src/templates.en.ts`). Auch die Meldungen des Server-Teils folgen dieser Einstellung (`src/server-i18n.ts`, deutsche Texte in `src/messages.de.ts`). Fehler beim Laden der Daten während des Starts erscheinen in der Sprache des Betriebssystems. Die internen Anweisungen und Werkzeugbeschreibungen für Agenten, die Standardaufträge und die Automationsnamen sind noch deutsch; die Agenten antworten in der Sprache des Nutzers.
 
 ## Öffnen
 
