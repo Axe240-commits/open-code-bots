@@ -18,6 +18,10 @@ function world(content: unknown = null) {
     chat: "ses-1" as string | null,
     hidden: false,
     failAfterCreate: false,
+    /** Created only once this is done. */
+    beforeCreate: null as (() => Promise<void>) | null,
+    /** Automations the host leaves out of every list. */
+    unlisted: [] as string[],
     beforeDelete: null as (() => Promise<void>) | null,
     stored: () => JSON.parse(w.disk!) as Record<string, any>,
     async start() {
@@ -32,10 +36,11 @@ function world(content: unknown = null) {
           list: async (directory) => {
             if (w.fail.hang) return new Promise(() => {});
             if (w.fail.list || (w.hidden && directory)) throw new Error("offline");
-            return w.hidden ? [] : structuredClone(w.items);
+            return w.hidden ? [] : structuredClone(w.items.filter((item) => !w.unlisted.includes(item.id)));
           },
           create: async (input) => {
             if (w.fail.create === "before") throw new Error("refused");
+            await w.beforeCreate?.();
             const id = `auto-${++next}`;
             w.items.push({ ...structuredClone(input), id, status: "active" });
             w.log.push(`create ${id}`);
@@ -430,6 +435,74 @@ describe("findings of review 88", () => {
     // The deletion of the team was not carried out.
     await r.settleLeaving((owner) => owner.teamId !== null);
     expect([r.list().map((item) => item.teamId), w.items.length, w.stored().leaving]).toEqual([["team-a"], 1, []]);
+  });
+});
+
+describe("findings of review 89", () => {
+  it("leaves its own automation alone once it writes to another chat, and does not offer it (K181)", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    w.items[0]!.action.to.session = "ses-fremd";
+    await r.refresh();
+    expect(r.isUnfinished()).toBe(true);
+    await r.reconcile();
+    expect(r.list()[0]).toMatchObject({ status: "error", automationId: null });
+    await r.remove(BOT, id);
+    expect([w.items.map((item) => item.id), w.stored().removed]).toEqual([["auto-1"], []]);
+  });
+
+  it.each(["save", "remove", "new instance"])("waits for an automation that is created late (K185), %s", async (what) => {
+    const w = world();
+    let r = await w.start();
+    let release = () => {};
+    w.beforeCreate = () => new Promise<void>((resolve) => (release = resolve));
+    const id = await r.put(BOT, daily);
+    expect([w.items, r.list()[0]!.status]).toEqual([[], "error"]);
+    w.beforeCreate = null;
+    if (what === "remove") await r.remove(BOT, id);
+    else {
+      if (what === "new instance") {
+        await r.close(100);
+        r = await w.start();
+      }
+      await r.put(BOT, { ...daily, prompt: "Neu" }, id);
+    }
+    await r.reconcile();
+    expect(w.items).toEqual([]);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(w.items).toHaveLength(1);
+    await r.reconcile();
+    expect([w.items.map((item) => item.action.prompt), w.stored().removed, r.isUnfinished()]).toEqual([what === "remove" ? [] : ["Neu"], [], false]);
+  });
+
+  it("replaces a taken over automation that no list shows only after deleting it (K186)", async () => {
+    const w = world();
+    w.items.push(legacyAutomation("old"));
+    w.unlisted = ["old"];
+    const r = await w.start();
+    await r.takeOver([legacy("old")]);
+    await r.reconcile();
+    expect(r.list()[0]!.status).toBe("missing");
+    const id = r.list()[0]!.id;
+    w.fail.delete = () => true;
+    await r.put(BOT, daily, id);
+    expect([w.items.map((item) => item.id), r.list()[0]!.status]).toEqual([["old"], "error"]);
+    w.fail = {};
+    await r.reconcile();
+    expect([w.log, w.items.length, r.list()[0]!.status]).toEqual([["delete old", "create auto-1"], 1, "active"]);
+  });
+
+  it("never deletes an unlisted automation that is noted for two routines (K186)", async () => {
+    const w = world();
+    w.items.push(legacyAutomation("old"));
+    w.unlisted = ["old"];
+    const r = await w.start();
+    await r.takeOver([legacy("old"), { ...legacy("old"), agentId: "bot-b" }]);
+    await r.reconcile();
+    await r.remove(BOT, r.list()[0]!.id);
+    expect(w.items.map((item) => item.id)).toEqual(["old"]);
   });
 });
 

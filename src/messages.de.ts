@@ -933,4 +933,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "Die Routine wurde inzwischen geändert. Lade sie neu, bevor du speicherst – deine ältere Fassung wurde nicht übernommen.",
   "Agent":
     "Agent",
+  "OpenCode is still creating the automation of this routine.":
+    "OpenCode legt die Automation dieser Routine noch an.",
 };

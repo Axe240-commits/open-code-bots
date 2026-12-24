@@ -40,8 +40,8 @@ async function restart(options: HarnessOptions = {}) {
   h = await createHarness({ ...state, files, reservedAutomationIDs: state.automations.map((item) => item.id), ...options });
 }
 const view = () => h!.rpc("get", { id: BOT }) as Promise<AgentView>;
-const add = (prompt: string, extra = {}, routineId?: string) =>
-  h!.rpc("saveRoutine", { agentId: BOT, routineId, routine: { enabled: true, trigger, prompt, name: prompt, ...extra } }) as Promise<{ id: string; agent: AgentView }>;
+const add = (prompt: string, extra = {}, routineId?: string, base?: unknown) =>
+  h!.rpc("saveRoutine", { agentId: BOT, routineId, base, routine: { enabled: true, trigger, prompt, name: prompt, ...extra } }) as Promise<{ id: string; agent: AgentView }>;
 const live = () => [...h!.automations.values()].map((item) => [item.action.prompt, item.action.to.session]);
 
 describe("moving the single routine to the list", () => {
@@ -89,14 +89,17 @@ describe("several routines of a bot", () => {
   it("adds, changes and removes them one by one and keeps them over a restart", async () => {
     await start();
     await add("A");
-    const { id } = await add("B");
+    const { id, agent } = await add("B");
     expect(live()).toEqual([["A", "ses-eins"], ["B", "ses-eins"]]);
-    await add("B2", {}, id);
+    // Without telling what it looked like, nothing can be changed.
+    await expect(add("B2", {}, id)).rejects.toThrow();
+    await expect(h!.rpc("removeRoutine", { agentId: BOT, routineId: id })).rejects.toThrow();
+    await add("B2", {}, id, agent.routines[1]);
     expect(live()).toEqual([["A", "ses-eins"], ["B2", "ses-eins"]]);
     await restart();
     expect((await view()).routines.map((item) => [item.name, item.status])).toEqual([["A", "active"], ["B2", "active"]]);
     expect(h!.createdAutomations).toEqual([]);
-    await h!.rpc("removeRoutine", { agentId: BOT, routineId: id });
+    await h!.rpc("removeRoutine", { agentId: BOT, routineId: id, base: (await view()).routines[1] });
     expect(live()).toEqual([["A", "ses-eins"]]);
     await expect(add("X", {}, id)).rejects.toThrow();
   });
@@ -153,12 +156,12 @@ describe("several routines of a bot", () => {
     const { id } = await add("A");
     await add("B");
     const old = await view();
-    await h!.rpc("removeRoutine", { agentId: BOT, routineId: id });
+    await h!.rpc("removeRoutine", { agentId: BOT, routineId: id, base: old.routines[0] });
     for (const routine of [{ ...old.routine, prompt: "X" }, null, old.routine]) await expect(save(old, { name: "Neu", routine })).rejects.toThrow();
     // A client that does not tell what it has seen.
     await expect(h!.rpc("save", { id: BOT, input: { ...old, routine: null } })).rejects.toThrow();
     expect(await view()).toMatchObject({ name: "Eins", routines: [{ name: "B", prompt: "B" }] });
-    await add("B2", {}, (await view()).routines[0]!.id);
+    await add("B2", {}, old.routines[1]!.id, old.routines[1]);
     await expect(save({ ...old, routines: [{ ...old.routines[1]! }] }, { routine: null })).rejects.toThrow();
     expect(live()).toEqual([["B2", "ses-eins"]]);
   });
@@ -221,6 +224,27 @@ describe("several routines of a bot", () => {
     // The next comparison, here at a restart, makes up for it.
     await restart();
     expect((await view()).routines).toMatchObject([{ status: "active", error: null }]);
+  });
+
+  it("creates no chat for a routine once the plugin is closing (W245)", async () => {
+    await start();
+    await add("A");
+    Object.assign(h!.sessions.get("ses-eins")!, { archived: true, time: { created: 1, archived: 2 } });
+    const get = h!.ctx.session.get;
+    let answer = () => {};
+    h!.ctx.session.get = async (input: { sessionID: string }) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return get(input);
+    };
+    const saving = add("B").catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const left = h!.leave();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    h!.ctx.session.get = get;
+    answer();
+    await left;
+    await saving;
+    expect([h!.createdSessions, h!.automations.size, (await read("agents.json")).agents[0].sessionID]).toEqual([[], 1, "ses-eins"]);
   });
 
   it("is not stopped by an automation of others in an unknown format", async () => {

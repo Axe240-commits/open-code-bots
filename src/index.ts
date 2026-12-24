@@ -216,6 +216,8 @@ const TEAM_MEMBER_PERMISSIONS: Rule[] = [
 const MAX_DELEGATIONS_PER_CHAT = 8;
 /** How long the control center waits for the chat of a running run, in milliseconds. */
 const SESSION_ANSWER = 2_000;
+/** How long to wait for the chat of a routine. */
+const CHAT_ANSWER = 10_000;
 /** How long to wait before trying again to bring the routines in line with the host. */
 const ROUTINE_RETRY = 60_000;
 const LOOKUP_LIFETIME = 15_000;
@@ -7259,7 +7261,7 @@ export default Plugin.define({
         if (owner.kind === "member") return false;
         const target = owner.kind === "team" ? { agentId: null, teamId: owner.teamId! } : { agentId: owner.agentId!, teamId: null };
         const single = owner.kind === "agent" && getRecord(owner.agentId ?? undefined)?.routine?.automationId;
-        if (!single && !routines.list(target).some((item) => item.automationId)) return false;
+        if (!single && !routines.list(target).some((item) => item.known.length > 0)) return false;
         const messages = messagesFromContext(await ctx.session.context({ sessionID }));
         // The host adds the prompt right after the start; later ones have joined the run or belong to the next.
         const since = messages.filter((message) => Number(message?.time?.created) >= started);
@@ -7309,17 +7311,34 @@ export default Plugin.define({
           }
         },
       },
-      target: async (owner) => {
+      target: async (owner, assertOpen) => {
+        /** Whether the chat can be used as it is. A late answer changes nothing. */
+        const isUsable = async (sessionID: string | null, owns: (session: any) => boolean): Promise<boolean> => {
+          if (!sessionID) return false;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const late = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(say("OpenCode gives no answer."))), CHAT_ANSWER);
+            timer.unref?.();
+          });
+          const checked = await Promise.race([readSessionInfoForOwnership(sessionID), late]).finally(() => clearTimeout(timer));
+          return checked.exists && !checked.info.time?.archived && owns(checked.info);
+        };
         await assertNoUnknownDeletionBase("agent");
         await assertNoUnknownDeletionBase("team");
         if (owner.teamId !== null) {
           const team = teams.find((item) => item.id === owner.teamId);
-          return team ? { sessionID: await prepareTeamSession(team), directory: folderOf(owner) } : null;
+          if (!team) return null;
+          const usable = await isUsable(team.sessionID, (session) => isTeamOwnSession(team.id, team.sessionID!, session));
+          assertOpen();
+          return { sessionID: usable ? team.sessionID! : await prepareTeamSession(team, assertOpen), directory: folderOf(owner) };
         }
         const record = getRecord(owner.agentId);
         if (!record) return null;
         await assertNoOpenJournal(record.id);
-        return { sessionID: await ensureSession(record), directory: folderOf(owner) };
+        const usable = await isUsable(record.sessionID, (session) => isAgentOwnSession(record.id, record.sessionID!, session));
+        assertOpen();
+        // Creating a chat keeps the lock until it is done, as everywhere else.
+        return { sessionID: usable ? record.sessionID! : await ensureSession(record, true, assertOpen), directory: folderOf(owner) };
       },
       changed: () => void (closed.aborted || pushChanged({ source: "routines" })),
     });
@@ -7448,6 +7467,11 @@ export default Plugin.define({
         routineError = errorMessage(error);
       }
       return { ...(await agentView(record)), ...(routineError ? { routineError } : {}) };
+    }
+    /** How the client has seen the routine it wants to change. */
+    function routineBase(raw: unknown, bot: { name: string; runPrompt: string }): RoutineConfig {
+      if (!raw) throw new Error(say("The routine has been changed in the meantime. Reload it before you save – your older version was not applied."));
+      return routineConfig(raw, bot);
     }
     const importedRoutines = (data: { routine?: unknown; routines?: unknown }) => switchedOff(Array.isArray(data.routines) ? data.routines.slice(0, MAX_ROUTINES) : [data.routine]);
     /** Copies and imports start with their routines switched off. */
@@ -8150,7 +8174,7 @@ Regeln:
       return "ok";
     }
 
-    async function ensureTeamSession(team: TeamRecord): Promise<string> {
+    async function ensureTeamSession(team: TeamRecord, proceed?: () => void): Promise<string> {
       const leadID = teamLeadID(team);
       if (!leadID) throw new Error(say("The team has no valid member as its lead."));
       const lead = getRecord(leadID)!;
@@ -8208,6 +8232,7 @@ Regeln:
         assertNoPendingSessionCreation(team.id);
         const directory = team.directory || lead.directory || ctx.location.directory;
         const model = lead.model ?? (await resolveDefaultModel());
+        proceed?.();
         const createMarker = `team-session-create-${Date.now().toString(36)}-${randomSuffix()}`;
         const createInput: Record<string, unknown> = {
           title: teamSessionTitle(team),
@@ -8305,6 +8330,7 @@ Regeln:
         team.sessionDirectory = directory;
         team.updated = Date.now();
         try {
+          proceed?.();
           await persistTeams();
         } catch (persistError) {
           const compensation = await compensateCreatedSession(
@@ -8329,11 +8355,11 @@ Regeln:
       }
     }
 
-    async function prepareTeamSession(team: TeamRecord): Promise<string> {
+    async function prepareTeamSession(team: TeamRecord, proceed?: () => void): Promise<string> {
       const leadID = teamLeadID(team);
       if (!leadID) throw new Error(say("The team has no valid member as its lead."));
       const lead = getRecord(leadID)!;
-      const sessionID = await ensureTeamSession(team);
+      const sessionID = await ensureTeamSession(team, proceed);
       await ctx.session.instructions.entry
         .put({ sessionID, key: "agents-sidebar-team", value: buildTeamInstructions(team, lead) })
         .catch(() => undefined);
@@ -9157,7 +9183,8 @@ Regeln:
       return verifiedID;
     }
 
-    async function ensureSession(record: AgentRecord, persistSession = true): Promise<string> {
+    /** `proceed` throws when nothing may be changed any more. */
+    async function ensureSession(record: AgentRecord, persistSession = true, proceed?: () => void): Promise<string> {
       const originalSessionID = record.sessionID;
       const originalSessionDirectory = record.sessionDirectory;
       if (record.sessionID) {
@@ -9197,9 +9224,11 @@ Regeln:
       }
       let createdSessionID: string | null = null;
       try {
+        proceed?.();
         createdSessionID = await createFreshSession(record);
         if (persistSession) {
           try {
+            proceed?.();
             await persist();
           } catch (persistError) {
             const compensation = await compensateCreatedSession(
@@ -12952,7 +12981,7 @@ Regeln für dich:
           let id = input.routineId || undefined;
           const config = routineConfig(input.routine, record);
           await settleRoutines(async () => {
-            if (id) await routines.save(owner, id, config, input.base ? routineConfig(input.base, record) : undefined);
+            if (id) await routines.save(owner, id, config, routineBase(input.base, record));
             else [id] = await routines.add(owner, [config]);
           });
           return { id, agent: await agentView(record) };
@@ -12963,7 +12992,7 @@ Regeln für dich:
           const input = raw as { agentId?: string; routineId?: string; base?: unknown };
           const record = getRecord(input?.agentId);
           if (!record) throw new Error(say("Agent not found."));
-          const base = input.base ? routineConfig(input.base, record) : undefined;
+          const base = routineBase(input.base, record);
           await settleRoutines(() => routines.remove(agentOwner(record.id), input.routineId ?? "", base));
           return { agent: await agentView(record) };
         }),

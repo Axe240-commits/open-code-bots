@@ -66,8 +66,8 @@ export type RoutineOptions = {
   };
   /** How long the host may take for one answer. */
   answerWithin?: number;
-  /** The chat a routine writes to, with its folder; null when there is none. */
-  target: (owner: RoutineOwner) => Promise<{ sessionID: string; directory: string } | null>;
+  /** The chat a routine writes to, with its folder; null when there is none. Calls `assertOpen` before it changes anything. */
+  target: (owner: RoutineOwner, assertOpen: () => void) => Promise<{ sessionID: string; directory: string } | null>;
   changed: () => void;
   now?: () => number;
 };
@@ -76,6 +76,13 @@ const ANSWER_WITHIN = 10_000;
 /** Kept in the state of an automation, which the host stores and returns unchanged. */
 const MARKER = "agentSidebarRoutine";
 export const MAX_ROUTINES = 20;
+
+/**
+ * Routines whose automation the host is still creating, although nobody waits for the answer any more. Such a call ends
+ * with the process at the latest, so this holds for all instances of the plugin in it.
+ */
+const CREATING = Symbol.for("agent-sidebar.creating");
+const creating = ((globalThis as { [CREATING]?: Set<string> })[CREATING] ??= new Set<string>());
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -155,8 +162,8 @@ export function createRoutines(options: RoutineOptions) {
   let data: Stored = EMPTY;
   let broken: string | null = say("The routines are not loaded yet.");
   let closing = false;
-  /** More than one automation was seen for the same routine. */
-  let duplicates = false;
+  /** Something was seen that only a comparison can settle, such as two automations of the same routine. */
+  let unsettled = false;
   const states = new Map<string, RoutineState>();
   /** The chat each routine was last set up for. */
   const targets = new Map<string, string>();
@@ -245,23 +252,31 @@ export function createRoutines(options: RoutineOptions) {
     }
     const isOwn = (item: Automation) => {
       const marker = markerOf(item);
-      if (marker !== undefined) return marker === id;
       const chat = chatOf(item);
-      return known.some((entry) => entry.id === item.id && chat !== null && entry.sessions.includes(chat));
+      if (chat === null || (marker !== undefined && marker !== id)) return false;
+      // Whoever has pointed it at another chat has made it something else.
+      return known.some((entry) => (marker === id || entry.id === item.id) && entry.sessions.includes(chat));
     };
+    /** Noted for another routine as well, so the ID proves nothing. */
+    const isShared = (automationID: string) =>
+      [...data.routines, ...data.removed].some((other) => other.id !== id && other.known.some((entry) => entry.id === automationID));
     return {
       own: [...items.values()].filter(isOwn),
       /** Stored for this routine, but in fact something else. */
       foreign: known.filter((entry) => entry.id !== null && items.has(entry.id) && !isOwn(items.get(entry.id)!)),
       /** They may exist, but the host does not show their folder. */
       hidden: known.filter((entry) => unseen.has(entry.directory) && (entry.id === null || !items.has(entry.id))),
-      /** Recognised before, but not listed now. */
-      unlisted: known.flatMap((entry) => (entry.verified && entry.id !== null && !items.has(entry.id) ? [{ id: entry.id }] : [])),
+      /** Noted for this routine alone, but not listed although its folder is shown or it was recognised before. */
+      unlisted: known.flatMap((entry) =>
+        entry.id !== null && !items.has(entry.id) && !isShared(entry.id) && (entry.verified || !unseen.has(entry.directory)) ? [{ id: entry.id }] : [],
+      ),
     };
   }
 
   /** Deletes all automations of a routine except `kept`. Returns only when it is certain that none is left. */
   async function vacate(id: string, known: KnownAutomation[], kept?: Automation): Promise<void> {
+    // It may still turn up, and then there would be two, or one that nobody knows.
+    if (!kept && creating.has(id)) throw new Error(say("OpenCode is still creating the automation of this routine."));
     const { own, hidden, unlisted } = await survey(id, known);
     const uncertain = hidden.find((entry) => !entry.verified || entry.id === null);
     if (uncertain) throw new Error(say("The folder {{directory}} cannot be checked for an old automation of this routine.", { directory: uncertain.directory }));
@@ -287,7 +302,7 @@ export function createRoutines(options: RoutineOptions) {
       states.set(id, stateOf("off"));
       return;
     }
-    const target = await options.target(get());
+    const target = await options.target(get(), assertOpen);
     if (!target) throw new Error(say("There is no chat this routine could write to."));
     targets.set(id, target.sessionID);
     const seen = await survey(id, get().known, target.directory);
@@ -314,16 +329,19 @@ export function createRoutines(options: RoutineOptions) {
       await change(id, { known: [{ id: null, sessions: [target.sessionID], directory: target.directory, verified: false }], pending: true });
       const { name, trigger, prompt } = get();
       let failure: unknown = null;
-      await ask(() =>
-        options.automations.create({
+      await ask(() => {
+        creating.add(id);
+        return Promise.resolve()
+          .then(() => options.automations.create({
           sessionID: target.sessionID,
           directory: target.directory,
           name,
           trigger,
           action: { type: "prompt", prompt, to: { session: target.sessionID } },
           state: { [MARKER]: id },
-        }),
-      ).catch((error: unknown) => void (failure = error));
+        }))
+          .finally(() => creating.delete(id));
+      }).catch((error: unknown) => void (failure = error));
       // The list decides: an answer may get lost although the automation was created.
       kept = (await survey(id, get().known, target.directory)).own.find((item) => matches(item, get(), target.sessionID));
       if (!kept) throw failure ?? new Error(say("The automation was not created."));
@@ -345,7 +363,7 @@ export function createRoutines(options: RoutineOptions) {
 
   const reconcile = (owner?: RoutineOwner) =>
     watched(async () => {
-      duplicates = false;
+      unsettled = false;
       for (const entry of data.removed) {
         try {
           await vacate(entry.id, entry.known);
@@ -403,7 +421,12 @@ export function createRoutines(options: RoutineOptions) {
     list: (owner?: RoutineOwner): Array<StoredRoutine & RoutineState & { automationId: string | null }> =>
       data.routines
         .filter((item) => !owner || sameOwner(item, owner))
-        .map((item) => ({ ...structuredClone(item), automationId: item.known.at(-1)?.id ?? null, ...(states.get(item.id) ?? stateOf("waiting")) })),
+        .map((item) => {
+          const state = states.get(item.id) ?? stateOf("waiting");
+          // Only a confirmed one may be offered for pausing and the like.
+          const confirmed = state.status === "active" || state.status === "paused" || state.status === "done";
+          return { ...structuredClone(item), automationId: confirmed ? (item.known.at(-1)?.id ?? null) : null, ...state };
+        }),
     /** Throws if the routine is gone or no longer as the user has seen it. */
     check: (owner: RoutineOwner, id: string, base?: RoutineConfig): void => {
       assertUsable();
@@ -490,7 +513,7 @@ export function createRoutines(options: RoutineOptions) {
         await reconcile(owner);
       }),
     /** Whether another comparison may help. */
-    isUnfinished: () => !broken && !closing && (duplicates || data.removed.length > 0 || [...states.values()].some((item) => item.status === "error")),
+    isUnfinished: () => !broken && !closing && (unsettled || data.removed.length > 0 || [...states.values()].some((item) => item.status === "error")),
     /** Owners whose routines still write to another chat than the current one. */
     moved: (chat: (owner: RoutineOwner) => string | null): RoutineOwner[] => {
       const owners = new Map<string, RoutineOwner>();
@@ -509,10 +532,12 @@ export function createRoutines(options: RoutineOptions) {
           for (const routine of items ? data.routines : []) {
             const status = states.get(routine.id)?.status;
             const known = routine.known.at(-1);
-            if (items!.filter((item) => markerOf(item) === routine.id).length > 1) duplicates = true;
+            if (items!.filter((item) => markerOf(item) === routine.id && routine.known.some((entry) => entry.sessions.includes(chatOf(item) ?? ""))).length > 1) unsettled = true;
             if (!routine.enabled || !known?.id || !status || status === "error" || status === "waiting") continue;
             const item = items!.find((other) => other.id === known.id);
-            if (item) states.set(routine.id, stateFrom(item));
+            // Something about it has changed; the next comparison finds out what.
+            if (item && !known.sessions.includes(chatOf(item) ?? "")) unsettled = true;
+            else if (item) states.set(routine.id, stateFrom(item));
             else if (status !== "missing") {
               const seen = await survey(routine.id, routine.known).catch(() => null);
               if (seen && seen.own.length === 0 && seen.hidden.length === 0) states.set(routine.id, stateOf("missing"));

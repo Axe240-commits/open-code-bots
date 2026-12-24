@@ -243,7 +243,7 @@ try {
     bot = await view(bot.id);
     assert.deepEqual(bot.routines.map((item) => item.status), ["active", "active"]);
     assert.ok(bot.routines.every((item) => item.nextDueAt), JSON.stringify(bot.routines));
-    bot = (await rpc("removeRoutine", { agentId: bot.id, routineId: id })).agent;
+    bot = (await rpc("removeRoutine", { agentId: bot.id, routineId: id, base: bot.routines.find((item) => item.id === id) })).agent;
     assert.deepEqual((await automations()).map((item) => item.action.prompt), ["Neu"]);
   });
 
