@@ -164,6 +164,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     meta: { skills: options.skills ?? [], models: options.models ?? [], defaultDirectory: "/tmp/work" },
     repairs: options.repairs ?? [],
   };
+  const focusCallbacks: Array<(inFront: boolean) => void> = [];
   /** The session whose panel is on screen. */
   let visible: string | null = null;
   const opened: string[] = [];
@@ -230,6 +231,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
       Once: makeSignal().Once,
       Wait: makeSignal().Wait,
     }),
+    FocusChanged: { Connect: (callback: (inFront: boolean) => void) => focusCallbacks.push(callback) },
     CreateEditor: (initial = "") => makeEditor(initial, editors),
     BindHotState: () => undefined,
     GetService: (name: string) => {
@@ -411,6 +413,9 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     sessionLookups,
     eventSubscriptions,
     requestCalls,
+    focus(inFront: boolean) {
+      for (const callback of focusCallbacks) callback(inFront);
+    },
     show(sessionID: string) {
       visible = sessionID;
     },
@@ -714,7 +719,7 @@ describe("Psychoscript GUI actions (H23/W53/W54/W56)", () => {
     expect(host.notifications).toMatchObject([{ id: "as-request-per-1", server: "local", sessionId: "session-kind" }]);
     expect(host.titlebar[0].show().label).toBe("Agents · 2 offen");
     lists.requests = [];
-    lists.runs = [{ ...owner, id: "run-1", sessionID: "session-shared", trigger: "chat", started: 1, ended: 2, outcome: "failed", error: "x", usage: null }];
+    lists.runs = [{ ...owner, id: "run-1", sessionID: "session-shared", trigger: "chat", started: Date.now(), ended: Date.now(), outcome: "failed", error: "x", usage: null }];
     host.emitEvent("session.execution.failed", { type: "session.execution.failed", serverId: "local", data: { sessionID: "session-shared", error: { message: "Guthaben leer" } } });
     await flushPromises();
     expect(host.notifications.slice(1)).toMatchObject([{ id: "as-fail-run-1", body: "Guthaben leer", variant: "error", server: "local" }]);
@@ -724,9 +729,13 @@ describe("Psychoscript GUI actions (H23/W53/W54/W56)", () => {
     // Selecting the tab is not enough while the panel is hidden.
     collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "control" });
     expect(badge()).toBe("1 Fehler");
+    // Nor is an open control center behind another window (W226).
+    host.focus(false);
     host.show("session-shared");
     host.emitEvent("session.execution.succeeded", { type: "session.execution.succeeded", serverId: "local", data: { sessionID: "session-other" } });
     await flushPromises();
+    expect(badge()).toBe("1 Fehler");
+    host.focus(true);
     expect(badge()).toBeUndefined();
     expect(host.titlebar[0].show().label).toBe("Agents");
     // session lookup is bound to the local server as well

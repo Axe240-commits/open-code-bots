@@ -22,7 +22,7 @@ const ids = () => sent.map((notice) => notice.id);
 const ask = (id: string, patch: Record<string, unknown> = {}) =>
   ({ type: "permission", id, kind: "agent", agentId: "bot-a", teamId: null, name: "A", sessionID: "ses-a", subagent: false, directory: "/tmp", action: "shell", resources: ["ls"], save: [], reviewable: true, token: "x", ...patch }) as OpenRequest;
 const run = (id: string, outcome: RunInfo["outcome"], patch: Partial<RunInfo> = {}): RunInfo => ({
-  id, kind: "agent", agentId: "bot-a", teamId: null, name: "A", sessionID: "ses-a", trigger: "routine", started: 1, ended: 2, outcome, usage: null,
+  id, kind: "agent", agentId: "bot-a", teamId: null, name: "A", sessionID: "ses-a", trigger: "routine", started: time, ended: time, outcome, usage: null,
   ...(outcome === "failed" ? { error: "provider.auth" } : {}),
   ...patch,
 });
@@ -63,6 +63,24 @@ describe("notices about approvals", () => {
     expect(ids()).toEqual(["as-request-p1", "as-request-p3", "as-request-p4"]);
   });
 
+  it("tells new approvals from earlier ones even if the first list is late or incomplete (W225)", () => {
+    notices.asked("ses-a", "p1");
+    notices.requests([ask("p0", { agentId: "bot-b" }), ask("p1")], false);
+    expect(ids()).toEqual(["as-request-p1"]);
+    // Only now readable, but without an event: it was there before.
+    notices.requests([ask("p0", { agentId: "bot-b" }), ask("p1"), ask("alt", { agentId: "bot-c" })], true);
+    expect(ids()).toEqual(["as-request-p1"]);
+    notices.requests([ask("p0", { agentId: "bot-b" }), ask("p2", { agentId: "bot-b" })], true);
+    expect(ids()).toEqual(["as-request-p1", "as-request-p2"]);
+  });
+
+  it("announces an approval whose event arrives after the first list (W225)", () => {
+    notices.requests([ask("p1")], true);
+    notices.asked("ses-a", "p1");
+    notices.requests([ask("p1")], true);
+    expect(ids()).toEqual(["as-request-p1"]);
+  });
+
   it("does not repeat a notice when a chat could not be asked for a moment", () => {
     notices.requests([], true);
     notices.requests([ask("p1")], true);
@@ -74,38 +92,78 @@ describe("notices about approvals", () => {
 });
 
 describe("notices about errors", () => {
+  const old = (id: string, patch: Partial<RunInfo> = {}) => run(id, "failed", { started: 1, ended: 2, ...patch });
+
   it("does not announce old errors, and new ones once with their message", () => {
-    notices.runs([run("r1", "failed")]);
+    notices.runs([old("r1")]);
     expect(notices.unseen()).toBe(0);
+    const failed = run("r2", "failed", { agentId: "bot-b", name: "B", sessionID: "ses-b" });
+    time += 50;
     notices.failed("ses-b", "Anmeldung abgelaufen");
-    const runs = [run("r2", "failed", { agentId: "bot-b", name: "B", sessionID: "ses-b" }), run("r1", "failed")];
-    notices.runs(runs);
-    notices.runs(runs);
+    notices.runs([failed, old("r1")]);
+    notices.runs([failed, old("r1")]);
     expect(sent).toEqual([{ id: "as-fail-r2", title: "🤖 B: Fehler", body: "Anmeldung abgelaufen", sessionId: "ses-b", variant: "error" }]);
     expect(notices.unseen()).toBe(1);
     expect(notices.seen()).toBe(true);
     expect(notices.seen()).toBe(false);
   });
 
-  it("announces the same error again only after a success, and another error right away", () => {
+  it("announces an error from the time before the first list arrived (W225)", () => {
+    time += 40_000;
+    notices.runs([run("r1", "failed"), old("r0", { error: "anderer" })]);
+    expect(ids()).toEqual(["as-fail-r1"]);
+    expect(notices.unseen()).toBe(1);
+  });
+
+  it("announces each kind of error again only after a success (W223)", () => {
     let runs: RunInfo[] = [];
-    const next = (id: string, outcome: RunInfo["outcome"], patch = {}) => notices.runs((runs = [run(id, outcome, patch), ...runs]));
-    notices.runs(runs);
+    const next = (id: string, outcome: RunInfo["outcome"], patch = {}) => {
+      time += 1000;
+      notices.runs((runs = [run(id, outcome, patch), ...runs]));
+    };
     next("r1", "failed");
     next("r2", "failed");
     next("r3", "interrupted");
-    next("r4", "failed");
-    expect(ids()).toEqual(["as-fail-r1"]);
-    next("r5", "failed", { error: "provider.rate-limit" });
+    next("r4", "failed", { error: "provider.rate-limit" });
+    next("r5", "failed");
+    expect(ids()).toEqual(["as-fail-r1", "as-fail-r4"]);
     next("r6", "succeeded");
     next("r7", "failed");
-    expect(ids()).toEqual(["as-fail-r1", "as-fail-r5", "as-fail-r7"]);
+    expect(ids()).toEqual(["as-fail-r1", "as-fail-r4", "as-fail-r7"]);
     expect(notices.unseen()).toBe(5);
   });
 
-  it("leaves failed subtasks to the lead but counts them, and does not use an old message for a later error", () => {
-    notices.runs([]);
-    notices.failed("ses-m", "alt");
+  it("knows the error of a team even after its lead has changed (W223)", () => {
+    const team = (id: string, agentId: string) => run(id, "failed", { kind: "team", teamId: "team-1", agentId });
+    notices.runs([team("r1", "bot-a")]);
+    notices.runs([team("r2", "bot-b"), team("r1", "bot-a")]);
+    expect(ids()).toEqual(["as-fail-r1"]);
+  });
+
+  it("uses a message only if it clearly belongs to the run (W224)", () => {
+    const bodies = () => sent.map((notice) => notice.body);
+    const first = run("r1", "failed", { error: "a" });
+    time += 10;
+    notices.failed("ses-a", "erste");
+    time += 1000;
+    const second = run("r2", "failed", { error: "b" });
+    time += 10;
+    notices.failed("ses-a", "zweite");
+    notices.runs([second, first]);
+    // Two messages fit the first run, and the second message fits both runs.
+    expect(bodies()).toEqual(["Der Lauf ist fehlgeschlagen.", "Der Lauf ist fehlgeschlagen."]);
+    time += 60_000;
+    notices.runs([run("r3", "failed", { error: "c" }), second, first]);
+    expect(bodies()[2]).toBe("Der Lauf ist fehlgeschlagen.");
+    time += 60_000;
+    const last = run("r4", "failed", { error: "d" });
+    time += 10;
+    notices.failed("ses-a", "vierte");
+    notices.runs([last, second, first]);
+    expect(bodies()[3]).toBe("vierte");
+  });
+
+  it("leaves failed subtasks to the lead but counts them", () => {
     const member = run("r1", "failed", { kind: "member", teamId: "team-1", sessionID: "ses-m" });
     notices.runs([member]);
     expect(sent).toEqual([]);

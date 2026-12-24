@@ -294,9 +294,13 @@ export default plugin.defineWindow((ctx) => {
     },
   });
 
-  /** Failed runs count as seen once the control center is really on screen. */
-  function markFailuresSeen() {
-    if (state.tab !== "control" || state.view.mode !== "list") return;
+  /** Unknown until the window reports it; using the panel proves it as well. */
+  let focused = false;
+
+  /** Failed runs count as seen once the control center is on screen and the window is in front. */
+  function markFailuresSeen(used = false) {
+    if (used) focused = true;
+    if (!focused || state.tab !== "control" || state.view.mode !== "list") return;
     const session = Sessions.Routed();
     if (session && Layout.PanelState("agents", session.id) === "visible" && notices.seen()) notify();
   }
@@ -529,7 +533,7 @@ export default plugin.defineWindow((ctx) => {
     state.error = null;
     state.view = { mode: "list" };
     notify();
-    markFailuresSeen();
+    markFailuresSeen(true);
   }
 
   function startFromTemplate(template: AgentTemplate) {
@@ -1390,7 +1394,10 @@ export default plugin.defineWindow((ctx) => {
   });
 
   for (const prefix of ["permission.", "form."]) {
-    Server.OnEvent(prefix, { server: "local" }).Connect(() => {
+    Server.OnEvent(prefix, { server: "local" }).Connect((event) => {
+      const data = event.data as any;
+      const request = event.type === "permission.asked" ? data : event.type === "form.created" ? data?.form : null;
+      if (request?.id && request.sessionID) notices.asked(String(request.sessionID), String(request.id));
       void loadRequests();
       void (async () => {
         await task.wait(2);
@@ -1402,7 +1409,14 @@ export default plugin.defineWindow((ctx) => {
   agentEmojiEd.Changed.Connect(() => notify());
   teamEmojiEd.Changed.Connect(() => notify());
   Sessions.Changed.Connect(() => notify());
-  Sessions.RoutedChanged.Connect(() => notify());
+  Sessions.RoutedChanged.Connect(() => {
+    notify();
+    markFailuresSeen();
+  });
+  ctx.FocusChanged.Connect((inFront) => {
+    focused = inFront;
+    markFailuresSeen();
+  });
   Server.Connected.Connect((connected) => {
     if (connected) {
       void refresh(false);
@@ -2525,6 +2539,7 @@ export default plugin.defineWindow((ctx) => {
       if (session) {
         Layout.TogglePanel("agents", { sessionId: session.id });
         notify();
+        markFailuresSeen(true);
       }
     },
   });
@@ -2550,6 +2565,7 @@ export default plugin.defineWindow((ctx) => {
       if (sessionID) {
         Layout.OpenPanel("agents", { sessionId: sessionID });
         notify();
+        markFailuresSeen(true);
       }
     },
   });
@@ -2573,7 +2589,7 @@ export default plugin.defineWindow((ctx) => {
       }
       Layout.TogglePanel("agents", { sessionId: session.id });
       notify();
-      markFailuresSeen();
+      markFailuresSeen(true);
     },
   });
 

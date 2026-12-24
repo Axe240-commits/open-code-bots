@@ -48,7 +48,7 @@ Messages from the server part of the plugin follow the same setting; their Germa
 - Memory: one file per agent, loaded automatically; the agent can extend it with the `agent_sidebar_memory` tool
 - One permanent chat per agent; **New chat** starts a fresh session and keeps the earlier ones
 - **Run now** sends the agent its stored task
-- Notifications when a run finishes, fails or needs your approval – once per agent or team, not for every approval, and not again for the same error until a run succeeds. The title bar and the tab show the number of open approvals or new errors
+- Notifications when a run finishes, fails or needs your approval – once per agent or team, not for every approval, and not again for the same error until a run succeeds. OpenCode only shows them while its window is not in front; approvals already waiting and errors from before the app started are not announced. The title bar and the tab show the number of open approvals or new errors
 
 ### Permissions
 
