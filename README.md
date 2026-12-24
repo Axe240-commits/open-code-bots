@@ -61,7 +61,9 @@ Messages from the server part of the plugin follow the same setting; their Germa
 | 🚀 Autonomous | Works in its folder without asking. Known risky commands (e.g. `rm`, `sudo`, `git push`, `npm publish`) and file access outside the folder still ask first; other shell commands do not. |
 | 🧰 Custom | Set each area yourself. |
 
-In every preset except Custom, reading `.env` files, keys and credentials asks first, and matches from such files are hidden in searches across folders. **Limits:** this does not cover shell commands such as `cat .env` in Cautious, Balanced and Autonomous, or file names in glob results. A subagent works with its own permissions: once you allow an agent to start one, it can run commands without asking even if the agent itself would have to ask.
+In every preset except Custom, reading `.env` files, keys and credentials asks first, and matches from such files are hidden in searches across folders. **Limits:** this does not cover shell commands such as `cat .env` in Cautious, Balanced and Autonomous, or file names in glob results.
+
+**Subagents** may never do more than the agent that has started them: what the agent has to ask for, its subagent has to ask for as well, and what is denied stays denied. An approval given with "always" counts for both. Stricter rules of the subagent itself still apply.
 
 ### Routines
 
