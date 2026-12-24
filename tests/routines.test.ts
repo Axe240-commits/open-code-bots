@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRoutines, type LegacyRoutine, type RoutineConfig, type RoutineOwner } from "../src/routines.js";
+import { createRoutines, UnpreparedError, type LegacyRoutine, type RoutineConfig, type RoutineOwner } from "../src/routines.js";
 import { MAX_ROUTINES } from "../src/types.js";
 
 const BOT: RoutineOwner = { agentId: "bot-a", teamId: null };
@@ -19,6 +19,9 @@ function world(content: unknown = null) {
     chat: "ses-1" as string | null,
     hidden: false,
     failAfterCreate: false,
+    /** How often the chat was asked for. */
+    targets: 0,
+    unprepared: false,
     beforeWrite: null as (() => Promise<void>) | null,
     /** Only the global list answers. */
     folderFails: false,
@@ -61,7 +64,11 @@ function world(content: unknown = null) {
             w.log.push(`delete ${id}`);
           },
         },
-        target: async () => (w.chat ? { sessionID: w.chat, directory: "/work" } : null),
+        target: async () => {
+          w.targets++;
+          if (w.unprepared) throw new UnpreparedError("Modell fehlt");
+          return w.chat ? { sessionID: w.chat, directory: "/work" } : null;
+        },
         answerWithin: 40,
         changed: () => undefined,
         now: () => 1,
@@ -766,6 +773,54 @@ describe("findings of review 97", () => {
     w.items[0]!.status = status;
     await expect(r.confirm(BOT, id, "auto-1", "active")).rejects.toThrow();
     await expect(r.confirm(BOT, id, "auto-1", String(status))).rejects.toThrow();
+  });
+});
+
+describe("findings of review 100", () => {
+  it("takes automations away while their chat is not ready, and asks for it only once (K195, H167)", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    await r.put(BOT, hourly);
+    w.unprepared = true;
+    w.targets = 0;
+    await r.reconcile();
+    expect([w.targets, w.items]).toEqual([1, []]);
+    expect(r.list().map((item) => [item.status, item.error, item.enabled])).toEqual([["error", "Modell fehlt", true], ["error", "Modell fehlt", true]]);
+    expect(r.isUnfinished()).toBe(true);
+    // Also after a restart they come back by themselves instead of counting as deleted.
+    w.unprepared = false;
+    const again = await w.start();
+    await again.reconcile();
+    expect(again.list().map((item) => item.status)).toEqual(["active", "active"]);
+    expect(w.items).toHaveLength(2);
+  });
+
+  it("leaves a paused automation alone, which does not run anyway", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.items[0]!.status = "paused";
+    w.unprepared = true;
+    await r.reconcile();
+    expect([w.items.map((item) => item.id), r.list()[0]!.status]).toEqual([["auto-1"], "error"]);
+    w.unprepared = false;
+    await r.reconcile();
+    expect([w.items.map((item) => item.id), r.list()[0]!.status]).toEqual([["auto-1"], "paused"]);
+  });
+
+  it("says so when the automation could not be taken away", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unprepared = true;
+    w.fail.delete = () => true;
+    await r.reconcile();
+    expect(r.list()[0]!.error).toMatch(/Modell fehlt.*may still run|Modell fehlt.*möglicherweise noch/);
+    w.unprepared = false;
+    w.fail = {};
+    await r.reconcile();
+    expect([w.items.map((item) => item.id), r.list()[0]!.status]).toEqual([["auto-1"], "active"]);
   });
 });
 

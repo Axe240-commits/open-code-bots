@@ -10,7 +10,7 @@ import { claimDataDirectory } from "./data-owner.js";
 import { createLimits, limitKey } from "./limits.js";
 import { createRunHistory, createStreamState, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
 import { createOpenRequests, type Listing } from "./open-requests.js";
-import { createRoutines, type RoutineConfig, type RoutineOwner } from "./routines.js";
+import { createRoutines, UnpreparedError, type RoutineConfig, type RoutineOwner } from "./routines.js";
 import { singleRoutine } from "./single-routine.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
@@ -516,8 +516,8 @@ export default Plugin.define({
     };
     const sessionTeams = new Map<string, TeamSessionContext>();
     const teamDelegations = new Map<string, { teamId: string; memberId: string; runId: string }>();
-    /** `order`: the last task from a routine that was seen in the chat. */
-    const activeTeamRuns = new Map<string, { count: number; order?: string }>();
+    /** `order`: when the last task from a routine that was seen in the chat has arrived. */
+    const activeTeamRuns = new Map<string, { count: number; order: number }>();
     /** How often each team has been stopped. */
     const teamStops = new Map<string, number>();
     /** What the chats of teams with routines were last prepared for; not `done` while that has not worked. */
@@ -7281,6 +7281,15 @@ export default Plugin.define({
       processStarted: Date.now() - process.uptime() * 1000,
     });
     const routinesFile = (): string => path.join(dataDir(), "routines.json");
+    /** Waits only for so long, for example because everything else is locked meanwhile. */
+    async function answered<T>(work: () => Promise<T>): Promise<T> {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(say("OpenCode gives no answer."))), CHAT_ANSWER);
+        timer.unref?.();
+      });
+      return Promise.race([work(), late]).finally(() => clearTimeout(timer));
+    }
     const agentOwner = (agentId: string): RoutineOwner => ({ agentId, teamId: null });
     const teamOwner = (teamId: string): RoutineOwner => ({ agentId: null, teamId });
     const chatOf = (owner: RoutineOwner) => (owner.teamId === null ? getRecord(owner.agentId) : teams.find((item) => item.id === owner.teamId));
@@ -7319,15 +7328,6 @@ export default Plugin.define({
         },
       },
       target: async (owner, assertOpen) => {
-        /** Waits only for so long, because everything else is locked meanwhile. */
-        const answered = async <T>(work: () => Promise<T>): Promise<T> => {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const late = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error(say("OpenCode gives no answer."))), CHAT_ANSWER);
-            timer.unref?.();
-          });
-          return Promise.race([work(), late]).finally(() => clearTimeout(timer));
-        };
         /** Whether the chat can be used as it is. A late answer changes nothing. */
         const isUsable = async (sessionID: string | null, owns: (session: any) => boolean): Promise<boolean> => {
           if (!sessionID) return false;
@@ -7353,14 +7353,23 @@ export default Plugin.define({
             // OpenCode starts routines by itself, so lead, model and instructions must be right beforehand.
             const lead = getRecord(teamLeadID(team) ?? undefined);
             if (!lead) throw new Error(say("The team has no valid member as its lead."));
-            const model = lead.model ?? (await answered(resolveDefaultModel));
-            for (const step of [
-              () => ctx.session.switchAgent({ sessionID, agent: lead.id }),
-              () => ctx.session.instructions.entry.put({ sessionID, key: "agents-sidebar-team", value: buildTeamInstructions(team, lead) }),
-              ...(model ? [() => switchToModel(sessionID, model, lead)] : []),
-            ]) {
+            try {
+              const model = lead.model ?? (await answered(resolveDefaultModel));
+              // Without a model of its own OpenCode chooses one; an old one would stay.
+              if (!model && (await answered(() => readSessionInfoForOwnership(sessionID))).info?.model) {
+                throw new Error(say("No default model was found, so the team chat still has the old one."));
+              }
+              for (const step of [
+                () => ctx.session.switchAgent({ sessionID, agent: lead.id }),
+                () => ctx.session.instructions.entry.put({ sessionID, key: "agents-sidebar-team", value: buildTeamInstructions(team, lead) }),
+                ...(model ? [() => switchToModel(sessionID, model, lead)] : []),
+              ]) {
+                assertOpen();
+                await answered(async () => step());
+              }
+            } catch (error) {
               assertOpen();
-              await answered(async () => step());
+              throw new UnpreparedError(say("The team chat could not be prepared: {{error}}", { error: errorMessage(error) }));
             }
           }
           preparedTeams.set(team.id, { key, done: true });
@@ -8588,15 +8597,15 @@ Regeln:
       return JSON.stringify([team.sessionID, lead?.id, lead?.model, lead && buildTeamInstructions(team, lead)]);
     }
 
-    /** The last task that a routine has given in this team chat. */
-    async function lastRoutineOrder(teamId: string, sessionID: string): Promise<string | undefined> {
-      if (!routines.list(teamOwner(teamId)).some((item) => item.known.length > 0)) return undefined;
-      let last: { at: number; order: string } | undefined;
-      for (const message of messagesFromContext(await ctx.session.context({ sessionID }))) {
+    /** When a routine has given its last task in this team chat; 0 if there is none. */
+    async function lastRoutineOrder(teamId: string, sessionID: string): Promise<number> {
+      if (!routines.list(teamOwner(teamId)).some((item) => item.known.length > 0)) return 0;
+      let last = 0;
+      for (const message of messagesFromContext(await answered(async () => ctx.session.context({ sessionID })))) {
         const at = Number(message?.time?.created);
-        if (message?.type === "synthetic" && message.metadata?.source === "automation" && !(at < (last?.at ?? 0))) last = { at, order: `${message.id ?? ""}/${at}` };
+        if (message?.type === "synthetic" && message.metadata?.source === "automation" && at > last) last = at;
       }
-      return last?.order;
+      return last;
     }
 
     async function runTeamInternal(team: TeamRecord, prompt?: string): Promise<{ sessionID: string; directory: string }> {
@@ -10900,15 +10909,17 @@ Regeln:
           // and the counter is reset when a new team run starts via runTeam.
           // OpenCode itself starts the runs of routines, so those are recognised by their task in the chat. They get a
           // fresh budget as well.
-          const order = await lastRoutineOrder(teamId, sessionID).catch(() => undefined);
+          const order = await lastRoutineOrder(teamId, sessionID).catch(() => null);
           // From here to the entry in activeDelegations nothing may wait, or a stop would miss this subtask.
           const team = teams.find((item) => item.id === teamId);
           if (!team || teamStops.get(teamId) !== stops || (context?.signal as AbortSignal | undefined)?.aborted) {
             return { content: say("The team was stopped or deleted; the subtask was not started.") };
           }
+          // Counting it for the wrong run would allow one too many.
+          if (order === null) return { content: say("The team chat could not be read, so the subtask was not started. Please try again.") };
           const counted = activeTeamRuns.get(sessionID);
-          // Subtasks started at the same time may have counted for this run already.
-          if (order !== undefined && counted && counted.order !== order) activeTeamRuns.delete(sessionID);
+          // Only a later task counts: subtasks started at the same time may have counted for it already.
+          if (counted && order > counted.order) activeTeamRuns.delete(sessionID);
           const used = activeTeamRuns.get(sessionID)?.count ?? 0;
           if (used >= MAX_DELEGATIONS_PER_CHAT) {
             return {
@@ -10935,7 +10946,7 @@ Regeln:
           if (!member || !team.memberIDs.includes(member.id)) {
             return { content: say("The member is no longer part of this team.") };
           }
-          activeTeamRuns.set(sessionID, { count: used + 1, order: order ?? counted?.order });
+          activeTeamRuns.set(sessionID, { count: used + 1, order: Math.max(order, counted?.order ?? 0) });
           const directory = team.sessionDirectory || team.directory || member.directory || ctx.location.directory;
           let memberSessionID: string | null = null;
           let result = say("(no answer received)");
@@ -13091,13 +13102,14 @@ Regeln für dich:
           return { id, ...(await host.view()) };
         }),
 
-      confirmRoutine: async (raw): Promise<Record<string, unknown>> => {
-        const input = raw as { routineId?: string; automationId?: string; status?: string };
-        const host = routineHost(raw);
-        await host.assertFree();
-        await routines.confirm(host.owner, input.routineId ?? "", input.automationId ?? "", input.status ?? "");
-        return {};
-      },
+      confirmRoutine: (raw) =>
+        withLock(async () => {
+          const input = raw as { routineId?: string; automationId?: string; status?: string };
+          const host = routineHost(raw);
+          await host.assertFree();
+          await routines.confirm(host.owner, input.routineId ?? "", input.automationId ?? "", input.status ?? "");
+          return {};
+        }),
 
       removeRoutine: (raw) =>
         withLock(async () => {

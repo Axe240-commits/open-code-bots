@@ -388,7 +388,9 @@ describe("routines of teams", () => {
     const lead = await view();
     // Whatever changes the bot must reach the chat of its team.
     await h!.rpc("save", { id: BOT, memoryBase: lead.memory, input: { ...lead, description: "Neu", model: { providerID: "p", id: "neu" }, routine: undefined } });
-    expect((await teamNow(id)).routines[0]).toMatchObject({ status: "error", error: "Kein Zugriff", automationId: null });
+    expect((await teamNow(id)).routines[0]).toMatchObject({ status: "error", error: "Der Team-Chat konnte nicht vorbereitet werden: Kein Zugriff", automationId: null });
+    // Nothing may start with the old settings in the meantime.
+    expect(live()).toEqual([]);
     // Not with every request; the comparison is repeated by itself.
     const before = calls;
     await teamNow(id);
@@ -397,6 +399,18 @@ describe("routines of teams", () => {
     host[name] = original;
     await h!.rpc("saveRoutine", { teamId: id, routineId, base: team.routines[0], routine: team.routines[0] });
     expect((await teamNow(id)).routines[0]).toMatchObject({ status: "active", error: null });
+    expect(live()).toEqual([["Wochenbericht", team.sessionID]]);
+  });
+
+  it("does not leave the model of an earlier lead in the chat (K195)", async () => {
+    const { id, team } = await setUp();
+    h!.sessions.get(team.sessionID!)!.model = { providerID: "p", id: "alt" };
+    h!.ctx.model.default = async () => null;
+    h!.ctx.model.list = async () => [];
+    const lead = await view();
+    await h!.rpc("save", { id: BOT, memoryBase: lead.memory, input: { ...lead, description: "Neu", routine: undefined } });
+    expect((await teamNow(id)).routines[0]!.error).toContain("Standardmodell");
+    expect(live()).toEqual([]);
   });
 
   it("touches only the chats of teams that have changed, and does not wait for ever (W245)", async () => {
@@ -456,6 +470,36 @@ describe("routines of teams", () => {
     release();
     expect(String((await result).content)).toContain("gestoppt");
     expect(h!.sessions.size).toBe(count);
+  });
+
+  it("starts no subtask while it is unclear for which run it counts (W248)", async () => {
+    const { team } = await setUp();
+    const sessionID = team.sessionID!;
+    h!.setPromptHandler(async (session) => {
+      if (session.agent === "bot-zwei") h!.addAssistantMessage(session, "Antwort");
+    });
+    const delegate = async () => String((await h!.tool("team_delegate", { member: "Zwei", task: "Los" }, { sessionID, agent: BOT, messageID: "m" })).content);
+    const messages = h!.sessions.get(sessionID)!.messages;
+    const order = (created: number) => ({ type: "synthetic", metadata: { source: "automation" }, time: { created }, content: [] }) as never;
+    const { context } = h!.ctx.session;
+    messages.push(order(1000));
+    expect(await delegate()).toContain("Antwort");
+    messages.push(order(2000));
+    let answer: "fail" | "old" | "new" = "fail";
+    h!.ctx.session.context = async (input: { sessionID: string }) => {
+      if (input.sessionID !== sessionID || answer === "new") return context(input);
+      if (answer === "fail") throw new Error("Keine Antwort");
+      return [order(1000)];
+    };
+    expect(await delegate()).toContain("nicht gelesen");
+    answer = "new";
+    for (let i = 0; i < 7; i++) expect(await delegate()).toContain("Antwort");
+    // An answer from before does not start the budget anew, neither now nor for the next one.
+    answer = "old";
+    expect(await delegate()).toContain("Antwort");
+    expect(await delegate()).toMatch(/Delegationslimit/);
+    answer = "new";
+    expect(await delegate()).toMatch(/Delegationslimit/);
   });
 
   it("starts every run of a routine with a fresh budget for subtasks, but not one from the chat", async () => {

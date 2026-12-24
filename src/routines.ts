@@ -76,6 +76,9 @@ export type RoutineOptions = {
   now?: () => number;
 };
 
+/** Thrown by `target`: a run in this chat would work with outdated settings. */
+export class UnpreparedError extends Error {}
+
 const ANSWER_WITHIN = 10_000;
 /** Kept in the state of an automation, which the host stores and returns unchanged. */
 const MARKER = "agentSidebarRoutine";
@@ -337,7 +340,30 @@ export function createRoutines(options: RoutineOptions) {
     if (kept && !after.own.some((item) => item.id === kept.id)) throw foreignError(kept.id);
   }
 
-  async function bringInLine(id: string): Promise<void> {
+  /** Takes the automation of a routine away until its chat is ready again. One that is paused does not run and stays. */
+  async function suspend(id: string): Promise<void> {
+    const { own } = await survey(id);
+    if (own.length > 0 && own.every((item) => item.status === "paused")) return;
+    if (data.routines.find((item) => item.id === id)!.known.length === 0) return;
+    // Noted first, or it would count as deleted by the user.
+    await change(id, { pending: true });
+    await vacate(id);
+    await change(id, { known: [] });
+  }
+
+  type Target = Awaited<ReturnType<RoutineOptions["target"]>>;
+  /** Asks only once per comparison and owner: each answer may take long while everything else waits. */
+  function askTargets(): (owner: RoutineOwner) => Promise<Target> {
+    const answers = new Map<string, Promise<Target>>();
+    return ({ agentId, teamId }) => {
+      const key = JSON.stringify([agentId, teamId]);
+      const answer = answers.get(key) ?? options.target({ agentId, teamId } as RoutineOwner, assertOpen);
+      answers.set(key, answer);
+      return answer;
+    };
+  }
+
+  async function bringInLine(id: string, targetFor: ReturnType<typeof askTargets>): Promise<void> {
     const get = () => data.routines.find((item) => item.id === id)!;
     if (!get().enabled) {
       await vacate(id);
@@ -346,7 +372,14 @@ export function createRoutines(options: RoutineOptions) {
       states.set(id, stateOf("off"));
       return;
     }
-    const target = await options.target(get(), assertOpen);
+    const target = await targetFor(get()).catch(async (error: unknown) => {
+      if (error instanceof UnpreparedError) {
+        await suspend(id).catch((failure: unknown) => {
+          throw new Error(say("{{error}} The routine may still run with the old settings: {{failure}}", { error: textOf(error), failure: textOf(failure) }));
+        });
+      }
+      throw error;
+    });
     if (!target) throw new Error(say("There is no chat this routine could write to."));
     targets.set(id, target.sessionID);
     const seen = await survey(id, target.directory);
@@ -358,7 +391,7 @@ export function createRoutines(options: RoutineOptions) {
         // A new automation would run at once, although the user has paused this routine.
         if (seen.own.every((item) => item.status === "paused")) {
           await change(id, { enabled: false, pending: false });
-          return bringInLine(id);
+          return bringInLine(id, targetFor);
         }
         await change(id, { pending: true });
       } else if (!get().pending && get().known.length > 0) {
@@ -410,6 +443,7 @@ export function createRoutines(options: RoutineOptions) {
   const reconcile = (owner?: RoutineOwner) =>
     watched(async () => {
       unsettled = false;
+      const targetFor = askTargets();
       for (const entry of data.removed) {
         try {
           await vacate(entry.id);
@@ -422,7 +456,7 @@ export function createRoutines(options: RoutineOptions) {
       for (const { id } of data.routines.filter((item) => !owner || sameOwner(item, owner))) {
         if (closing) return;
         try {
-          await bringInLine(id);
+          await bringInLine(id, targetFor);
         } catch (error) {
           states.set(id, stateOf("error", textOf(error)));
         }

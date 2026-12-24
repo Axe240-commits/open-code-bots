@@ -941,4 +941,8 @@ export const MESSAGES_DE: Record<string, string> = {
     "Der Chat {{sessionID}} gehört nicht zu diesem Agenten oder Team; die Routine wurde dort nicht eingerichtet.",
   "The routine has changed in the meantime. Please check it and try again.": "Die Routine hat sich inzwischen geändert. Bitte prüfe sie und versuche es noch einmal.",
   "The team was stopped or deleted; the subtask was not started.": "Das Team wurde gestoppt oder gelöscht; die Teilaufgabe wurde nicht gestartet.",
+  "{{error}} The routine may still run with the old settings: {{failure}}": "{{error}} Die Routine läuft möglicherweise noch mit den alten Einstellungen: {{failure}}",
+  "No default model was found, so the team chat still has the old one.": "Es wurde kein Standardmodell gefunden, deshalb hat der Team-Chat noch das alte.",
+  "The team chat could not be prepared: {{error}}": "Der Team-Chat konnte nicht vorbereitet werden: {{error}}",
+  "The team chat could not be read, so the subtask was not started. Please try again.": "Der Team-Chat konnte nicht gelesen werden, deshalb wurde die Teilaufgabe nicht gestartet. Bitte versuche es noch einmal.",
 };
