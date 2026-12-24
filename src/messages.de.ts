@@ -872,6 +872,12 @@ export const MESSAGES_DE: Record<string, string> = {
     "Die Freigabe konnte nicht geprüft werden; es wurde nichts beantwortet. Bitte versuche es noch einmal.",
   "This approval is no longer open.":
     "Diese Freigabe ist nicht mehr offen.",
+  "The host does not answer.":
+    "Der Host antwortet nicht.",
+  "This approval has changed. Please check it again; nothing was answered.":
+    "Diese Freigabe hat sich geändert. Bitte prüfe sie noch einmal; es wurde nichts beantwortet.",
+  "This approval cannot be shown in full here. Please decide in the chat.":
+    "Diese Freigabe lässt sich hier nicht vollständig anzeigen. Bitte entscheide im Chat.",
   "This approval cannot be granted permanently.":
     "Diese Freigabe lässt sich nicht dauerhaft erteilen.",
   "The response of the host is unusable.":

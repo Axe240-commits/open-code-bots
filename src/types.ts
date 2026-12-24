@@ -197,6 +197,8 @@ export type OpenRequest = RunOwner & {
   /** Where it was asked; the chat of a subagent when `subagent` is set. */
   sessionID: string;
   subagent: boolean;
+  /** Working folder of that chat; null when it could not be read. */
+  directory: string | null;
 } & (
     | {
         type: "permission";
@@ -205,10 +207,14 @@ export type OpenRequest = RunOwner & {
         /** What "always" would allow from then on; empty when the host offers no rule. */
         save: string[];
         message?: string;
-        /** The whole shell command; `resources` only holds its parts. Missing when it could not be read. */
-        command?: string;
-        /** Changes the approval is about. */
-        files?: Array<{ file: string; patch: string; shortened: boolean }>;
+        /** Everything the model has passed to the tool that asks; `resources` only holds parts of it. */
+        input?: Array<{ name: string; value: string }>;
+        /** Changes the approval is about, in full. */
+        files?: Array<{ file: string; patch: string }>;
+        /** False when something is missing here: it can then only be allowed in the chat. */
+        reviewable: boolean;
+        /** Stands for exactly this content; an answer only counts for the same one. */
+        token: string;
       }
     | { type: "form"; title: string }
   );

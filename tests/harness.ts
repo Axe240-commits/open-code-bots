@@ -214,7 +214,7 @@ export async function createHarness(options: HarnessOptions = {}) {
   const instructions = new Map<string, unknown>(Object.entries(options.instructions ?? {}));
   const deletedFiles: string[] = [];
   /** What waits for the user. Like the host, a location only lists what was asked in its own directory. */
-  const openAtHost = { permissions: [] as any[], forms: [] as any[], replies: [] as any[], listFailure: null as Error | null };
+  const openAtHost = { permissions: [] as any[], forms: [] as any[], replies: [] as any[], listFailure: null as Error | null, beforeList: null as ((directory: string) => Promise<void>) | null };
   let permissionHook: ((event: any) => void | Promise<void>) | null = null;
   let toolAfterHook: ((event: any) => void | Promise<void>) | null = null;
   let rpcHandlers: Record<string, (raw: any, callContext?: any) => Promise<any>> = {};
@@ -723,7 +723,10 @@ export async function createHarness(options: HarnessOptions = {}) {
           },
         },
         permission: {
-          list: async ({ sessionID }: any) => openAtHost.permissions.filter((item) => item.sessionID === sessionID && item.directory === directory),
+          list: async ({ sessionID }: any) => {
+            await openAtHost.beforeList?.(directory);
+            return openAtHost.permissions.filter((item) => item.sessionID === sessionID && item.directory === directory);
+          },
           reply: async (input: any) => void openAtHost.replies.push({ directory, ...input }),
           hook: async (_name: string, callback: typeof hook) => { hook = callback; },
         },

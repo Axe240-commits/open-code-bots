@@ -949,16 +949,18 @@ export default plugin.defineWindow((ctx) => {
       if (decision === "always") {
         const confirmed = await Dialog.ConfirmAsync({
           title: t("Always allow?"),
-          body: t("OpenCode then no longer asks for the following in this project. This also applies to other agents and chats there: {{rules}}", {
-            rules: `${request.action}: ${request.save.join(", ")}`,
-          }),
+          body: [
+            t("OpenCode then no longer asks for the following in the project of this folder. This also applies to other agents and chats there."),
+            t("Folder: {{directory}}", { directory: request.directory ?? "" }),
+            ...request.save.map((rule) => `• ${request.action}: ${rule}`),
+          ].join("\n"),
           confirmLabel: t("Always allow"),
           destructive: true,
         });
         if (!confirmed) return;
       }
       try {
-        await rpcCall("replyPermission", { sessionID: request.sessionID, id: request.id, decision });
+        await rpcCall("replyPermission", { sessionID: request.sessionID, id: request.id, token: request.token, decision });
       } finally {
         await loadRequests();
       }
@@ -1897,8 +1899,9 @@ export default plugin.defineWindow((ctx) => {
     const agent = request.agentId ? state.agents.find((item) => item.id === request.agentId) : undefined;
     const emoji = request.kind === "team" ? team?.emoji || "👥" : agent?.emoji || "🤖";
     const origin = [...(request.kind === "member" && team ? [team.name] : []), ...(request.subagent ? [t("Subagent")] : [])];
-    const details = requestDetails(request);
     const disabled = !!state.busyId;
+    // The last answer of the server is outdated; allowing waits until it can be asked again.
+    const stale = !!state.requestsError;
     const code = (text: string) =>
       ui.box({ w: "full", maxH: 220, scrollY: true, fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 8, pad: 8 }, [
         ui.text(text, { size: 11, mono: true, selectable: true, wrap: true }),
@@ -1911,17 +1914,20 @@ export default plugin.defineWindow((ctx) => {
           ui.text(requestTitle(request), { size: 12, color: "text-weak", wrap: true }),
         ]),
       ]),
+      request.directory ? ui.text(t("Folder: {{directory}}", { directory: request.directory }), { size: 11, color: "text-weaker", wrap: true }) : null,
       request.type === "permission" && request.message ? ui.text(request.message, { size: 12, color: "text-weak", wrap: true }) : null,
-      details ? code(details) : null,
-      ...(request.type === "permission" ? (request.files ?? []) : []).flatMap((file) => [
-        file.patch ? code(file.patch) : null,
-        file.shortened ? ui.text(t("The change to {{file}} is shortened here. Open the chat to see all of it.", { file: file.file }), { size: 11, color: "status-warning", wrap: true }) : null,
-      ]),
+      ...requestDetails(request).flatMap((item) => [ui.text(item.label, { size: 11, color: "text-weaker", wrap: true }), code(item.text || "–")]),
+      request.type === "permission" && request.action === "subagent"
+        ? ui.text(t("A subagent has its own permissions. It may do things without asking that this agent would have to ask for."), { size: 11, color: "status-warning", wrap: true })
+        : null,
+      request.type === "permission" && !request.reviewable
+        ? ui.text(t("Not everything can be shown here. Open the chat to allow this."), { size: 11, color: "status-warning", wrap: true })
+        : null,
       ui.row({ w: "full", gap: 6, wrap: true, align: "center" }, [
         ...(request.type === "permission"
           ? [
-              ui.button({ text: t("Allow once"), size: "small", variant: "contrast", disabled, onPress: () => void answerRequest(request, "once") }),
-              request.save.length > 0 ? ui.button({ text: t("Always allow …"), size: "small", variant: "neutral", disabled, onPress: () => void answerRequest(request, "always") }) : null,
+              request.reviewable ? ui.button({ text: t("Allow once"), size: "small", variant: "contrast", disabled: disabled || stale, onPress: () => void answerRequest(request, "once") }) : null,
+              request.reviewable && request.save.length > 0 ? ui.button({ text: t("Always allow …"), size: "small", variant: "neutral", disabled: disabled || stale, onPress: () => void answerRequest(request, "always") }) : null,
               ui.button({ text: t("Reject"), size: "small", variant: "danger", help: t("This usually ends the run."), disabled, onPress: () => void answerRequest(request, "reject") }),
             ]
           : []),
@@ -1995,7 +2001,7 @@ export default plugin.defineWindow((ctx) => {
     // An outdated number would look current on the tab.
     const running = state.runsLoadError ? 0 : state.runs.filter((run) => run.outcome === "running").length;
     const waiting = state.requestsError ? 0 : state.requests.length;
-    const badge = waiting > 0 ? t("{{count}} open", { count: waiting }) : running > 0 ? String(running) : "";
+    const badge = waiting > 0 ? t("{{count}} open", { count: `${waiting}${state.requestsIncomplete ? "+" : ""}` }) : running > 0 ? String(running) : "";
     const headActions: UiNode[] = [];
     if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "cloud-upload", label: t("Import agent"), variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));

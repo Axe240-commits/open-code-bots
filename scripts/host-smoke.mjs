@@ -389,19 +389,21 @@ try {
       return open;
     };
     const answer = async (open, decision) => {
-      await rpc("replyPermission", { sessionID: open.sessionID, id: open.id, decision });
+      await rpc("replyPermission", { sessionID: open.sessionID, id: open.id, token: open.token, decision });
       await waitForRequests(0);
     };
+    const inputOf = (open, name) => open.input?.find((item) => item.name === name)?.value;
     const shell = (command) => tool("shell", { command, description: "Probe" });
 
     const first = await ask(shell("touch a.txt && echo fertig > b.txt"));
-    assert.equal(first.command, "touch a.txt && echo fertig > b.txt");
+    assert.deepEqual([first.reviewable, first.directory, inputOf(first, "command")], [true, other, "touch a.txt && echo fertig > b.txt"]);
+    await assert.rejects(rpc("replyPermission", { sessionID: first.sessionID, id: first.id, token: "falsch", decision: "once" }), /hat sich geändert/);
     assert.deepEqual(first.save, ["touch *", "echo *"]);
     assert.equal(await exists("a.txt"), false);
     await answer(first, "once");
     await waitForRun(asker.id, 1, "succeeded");
     assert.equal(await exists("a.txt"), true);
-    await assert.rejects(rpc("replyPermission", { sessionID: first.sessionID, id: first.id, decision: "once" }), /nicht mehr offen/);
+    await assert.rejects(rpc("replyPermission", { sessionID: first.sessionID, id: first.id, token: first.token, decision: "once" }), /nicht mehr offen/);
 
     const edit = await ask(tool("write", { path: path.join(other, "c.txt"), content: "neu" }));
     assert.equal(edit.files[0].file, "c.txt");
@@ -410,9 +412,16 @@ try {
     assert.equal((await waitForRun(asker.id, 2, "interrupted")).reason, "user");
     assert.equal(await exists("c.txt"), false);
 
+    // Bei einer Suche in geschützten Dateien muss die Dateiauswahl sichtbar sein, denn sie ist der Grund der Nachfrage.
+    await fs.writeFile(path.join(other, ".env"), "GEHEIM=1");
+    const search = await ask(tool("grep", { pattern: "GEHEIM", include: ".env" }));
+    assert.deepEqual([search.action, search.reviewable, inputOf(search, "include")], ["grep", true, ".env"]);
+    await answer(search, "reject");
+    await waitForRun(asker.id, 3, "interrupted");
+
     // „Einmal“ hat nichts gespeichert, „Immer“ gilt für das ganze Projekt, also auch für andere Bots.
     await answer(await ask(shell("touch d.txt")), "always");
-    await waitForRun(asker.id, 3, "succeeded");
+    await waitForRun(asker.id, 4, "succeeded");
     const second = await rpc("save", { input: agentInput("Nachbar", { preset: "cautious", directory: other }) });
     await rpc("run", { id: second.id, prompt: shell("touch e.txt") });
     await waitForRun(second.id, 1, "succeeded");
@@ -421,7 +430,7 @@ try {
 
     const start = await ask(tool("subagent", { agent: "fragend", description: "Teil", prompt: shell("mkdir unter") }));
     assert.deepEqual([start.action, start.subagent], ["subagent", false]);
-    await rpc("replyPermission", { sessionID: start.sessionID, id: start.id, decision: "once" });
+    await rpc("replyPermission", { sessionID: start.sessionID, id: start.id, token: start.token, decision: "once" });
     const deadline = Date.now() + 15_000;
     let inner;
     while (inner?.subagent !== true) {
@@ -430,7 +439,7 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     assert.notEqual(inner.sessionID, start.sessionID);
-    assert.deepEqual([inner.agentId, inner.command], [asker.id, "mkdir unter"]);
+    assert.deepEqual([inner.agentId, inner.reviewable, inputOf(inner, "command")], [asker.id, true, "mkdir unter"]);
     await answer(inner, "once");
 
     const { sessionID } = first;

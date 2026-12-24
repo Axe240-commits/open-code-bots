@@ -8,7 +8,7 @@ import { Agents, RPC_FAILURE } from "./rpc.js";
 import { currentVersion, DATA_FILES, type DataFileName, dataVersion, isDataFile, isVersionedFile, migrateData, unknownFields } from "./data-format.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { createRunHistory, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
-import { createOpenRequests } from "./open-requests.js";
+import { createOpenRequests, type Listing } from "./open-requests.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
@@ -7257,29 +7257,49 @@ export default Plugin.define({
       changed: () => void pushChanged({ source: "runs" }),
       processStarted: Date.now() - process.uptime() * 1000,
     });
-    const unwrapList = (raw: any): any[] => {
+    const listing = (raw: any): Listing<any> => {
       const items = raw?.data ?? raw;
       if (!Array.isArray(items)) throw new Error(say("The response of the host is unusable."));
-      return items;
+      return { items, complete: raw?.incomplete !== true };
     };
     const openRequests = createOpenRequests({
       sessions: runSources.sessions,
       owner: runSources.owner,
-      confirmed: async (owner, sessionID) => {
-        const checked = await readSessionInfoForOwnership(sessionID);
-        return checked.exists && runSources.owns(owner, sessionID, checked.info);
+      session: async (sessionID, owner) => {
+        const { exists, info } = await readSessionInfoForOwnership(sessionID);
+        if (!exists) return null;
+        const directory = info.location?.directory;
+        return {
+          id: sessionID,
+          parentID: typeof info.parentID === "string" ? info.parentID : null,
+          directory: typeof directory === "string" && directory ? directory : null,
+          confirmed: !!owner && runSources.owns(owner, sessionID, info),
+        };
       },
-      children: async (sessionID) =>
-        unwrapList(await ctx.session.list({ parentID: sessionID, limit: 100 } as any))
+      children: async (sessionID) => {
+        const ids = new Set<string>();
+        const cursors = new Set<string>();
+        let cursor: string | undefined;
+        for (let page = 0; page < 20; page++) {
+          const raw = (await ctx.session.list((cursor ? { cursor } : { parentID: sessionID, limit: 100 }) as any)) as any;
+          const { items } = listing(raw);
           // Checked again: a host that ignores the filter must not make other chats look like subagents.
-          .filter((item) => item?.parentID === sessionID && typeof item.id === "string")
-          .map((item) => item.id),
-      permissions: async (sessionID) => unwrapList(await ctx.permission.list({ sessionID } as any)),
-      forms: async (sessionID) => unwrapList(await ctx.session.form.list({ sessionID } as any)),
-      toolInput: async (sessionID, source) => {
+          for (const item of items) if (item?.parentID === sessionID && typeof item.id === "string") ids.add(item.id);
+          cursor = raw?.cursor?.next;
+          // The host names a next page even after the last one, which is then empty.
+          if (!cursor || items.length === 0) return { items: [...ids], complete: true };
+          if (cursors.has(cursor)) break;
+          cursors.add(cursor);
+        }
+        return { items: [...ids], complete: false };
+      },
+      permissions: async (sessionID) => listing(await ctx.permission.list({ sessionID } as any)),
+      forms: async (sessionID) => listing(await ctx.session.form.list({ sessionID } as any)),
+      toolCall: async (sessionID, source) => {
         const messages = messagesFromContext(await ctx.session.context({ sessionID }));
         const parts = messages.filter((message) => message?.id === source.messageID).flatMap((message: any) => message.content ?? []);
-        return parts.find((part: any) => part?.type === "tool" && part.id === source.id)?.state?.input;
+        const call = parts.find((part: any) => part?.type === "tool" && part.id === source.id);
+        return call && { name: call.name, input: call.state?.input };
       },
       reply: async (input) => void (await ctx.permission.reply(input as any)),
       isMissing: isSessionNotFoundError,

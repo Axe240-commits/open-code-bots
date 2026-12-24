@@ -27,8 +27,10 @@ export function requestTitle(request: OpenRequest): string {
   }
 }
 
-/** Never shortened: the user decides on what is shown here. */
-export function requestDetails(request: OpenRequest): string {
-  if (request.type === "form") return "";
-  return request.command ?? request.resources.join("\n");
+/** Everything the approval is about, never shortened: the user decides on what is shown here. */
+export function requestDetails(request: OpenRequest): Array<{ label: string; text: string }> {
+  if (request.type === "form") return [];
+  if (request.files) return request.files.map((item) => ({ label: item.file, text: item.patch }));
+  if (request.input) return request.input.map((item) => ({ label: item.name, text: item.value }));
+  return request.resources.length > 0 ? [{ label: t("Parts of the request"), text: request.resources.join("\n") }] : [];
 }

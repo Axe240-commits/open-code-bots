@@ -82,25 +82,34 @@ function createFacade(hub: Hub, first: Instance): Context {
     const failure = results.find((result) => result.status === "rejected");
     if (failure && results.every((result) => result.status === "rejected")) throw failure.reason;
   };
+  const entries = (answer: any): any[] => {
+    const data = answer?.data ?? answer;
+    if (!Array.isArray(data)) throw new Error(say("The response of the host is unusable."));
+    return data;
+  };
   // The host lists what is open in a chat only at the location the chat runs in, and says nothing elsewhere.
-  const listEverywhere = async (list: (ctx: any) => Promise<any>): Promise<{ data: any[] }> => {
-    const answers = await Promise.all(live().map((instance) => list(instance.ctx)));
+  const listEverywhere = async (list: (ctx: any) => Promise<any>): Promise<{ data: any[]; incomplete: boolean }> => {
+    const asked = live();
+    const answers = await Promise.allSettled(asked.map(async (instance) => entries(await list(instance.ctx))));
+    // Nothing can wait any more in a location that has closed in the meantime.
+    const failed = answers.filter((answer, index) => answer.status === "rejected" && asked[index]!.live) as PromiseRejectedResult[];
+    if (failed.length > 0 && answers.every((answer) => answer.status === "rejected")) throw failed[0]!.reason;
     const items = new Map<unknown, unknown>();
-    for (const answer of answers) {
-      const data = answer?.data ?? answer;
-      if (!Array.isArray(data)) throw new Error(say("The response of the host is unusable."));
-      for (const item of data) items.set(item?.id, item);
-    }
-    return { data: [...items.values()] };
+    for (const answer of answers) if (answer.status === "fulfilled") for (const item of answer.value) items.set(item?.id, item);
+    return { data: [...items.values()], incomplete: failed.length > 0 };
   };
   const permissionCalls: Record<string, (input: any) => Promise<unknown>> = {
     list: (input) => listEverywhere((ctx) => ctx.permission.list(input)),
     reply: async (input) => {
-      for (const instance of live()) {
-        const { data } = await listEverywhere(() => (instance.ctx as any).permission.list({ sessionID: input.sessionID }));
-        if (data.some((item) => item?.id === input.requestID)) return (instance.ctx as any).permission.reply(input);
-      }
-      throw new Error(say("This approval is no longer open."));
+      const holders = await Promise.all(
+        live().map(async (instance) => {
+          const open = await (instance.ctx as any).permission.list({ sessionID: input.sessionID }).then(entries, () => []);
+          return open.some((item: any) => item?.id === input.requestID && item.sessionID === input.sessionID) ? instance : null;
+        }),
+      );
+      const holder = holders.find((instance) => instance?.live);
+      if (!holder) throw new Error(say("This approval is no longer open."));
+      return (holder.ctx as any).permission.reply(input);
     },
   };
   // Domains whose registrations and reloads belong to every open location.

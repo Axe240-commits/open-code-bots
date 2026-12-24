@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { createOpenRequests } from "../src/open-requests.js";
 import type { OpenRequest } from "../src/types.js";
 import { createHarness, type Harness, type HarnessOptions } from "./harness.js";
 
@@ -25,11 +26,20 @@ async function start(options: HarnessOptions = {}) {
   });
   return harness;
 }
-const ask = (id: string, sessionID: string, extra: Record<string, unknown> = {}) =>
-  harness!.openAtHost.permissions.push({ id, sessionID, action: "shell", resources: ["ls"], save: ["ls *"], ...extra });
+/** Asks like the host does: the request points to the tool call in the chat. */
+const ask = (id: string, sessionID: string, extra: Record<string, unknown> = {}, input: unknown = { command: "ls | wc" }, name = String(extra.action ?? "shell")) => {
+  const session = harness!.sessions.get(sessionID)!;
+  session.messages = [...session.messages, { id: `msg-${id}`, type: "assistant", content: [{ type: "tool", id: `call-${id}`, name, state: { input } }] }] as any;
+  const request = { id, sessionID, action: "shell", resources: ["ls", "wc"], save: ["ls *"], source: { type: "tool", messageID: `msg-${id}`, id: `call-${id}` }, ...extra };
+  harness!.openAtHost.permissions.push(request);
+  return request as any;
+};
 const list = async () => (await harness!.rpc("listRequests")) as { requests: OpenRequest[]; incomplete: boolean };
-const reply = (id: string, sessionID: string, decision = "once") => harness!.rpc("replyPermission", { id, sessionID, decision, locale: "de" });
-const child = (id: string, parentID: string) => harness!.sessions.set(id, { ...harness!.sessions.get("ses-fremd")!, id, parentID } as any);
+const shown = async (id: string) => (await list()).requests.find((item) => item.id === id) as any;
+/** Answers with what is shown right now, unless another token is given. */
+const reply = async (id: string, sessionID: string, decision = "once", token?: string) =>
+  harness!.rpc("replyPermission", { id, sessionID, decision, token: token ?? (await shown(id))?.token, locale: "de" });
+const child = (id: string, parentID: string) => harness!.sessions.set(id, { ...harness!.sessions.get("ses-fremd")!, id, parentID, messages: [] } as any);
 
 describe("open approvals and forms", () => {
   it("lists those of current and earlier chats, teams and subagents, but none of other chats", async () => {
@@ -90,15 +100,103 @@ describe("open approvals and forms", () => {
     expect(harness!.openAtHost.replies).toEqual([]);
   });
 
-  it("adds the whole command and the changes, and marks shortened ones", async () => {
+  it("shows everything the tool was given, and the folder", async () => {
     await start();
-    harness!.sessions.get("ses-eins")!.messages = [{ id: "msg-1", type: "assistant", content: [{ type: "tool", id: "call-1", state: { input: { command: "ls | wc" } } }] }] as any;
-    ask("per-1", "ses-eins", { resources: ["ls", "wc"], source: { type: "tool", messageID: "msg-1", id: "call-1" } });
-    ask("per-2", "ses-eins", { source: { type: "tool", messageID: "msg-fehlt", id: "call-1" } });
-    ask("per-3", "ses-eins", { action: "edit", metadata: { files: [{ file: "a", patch: "+a" }, { file: "b", patch: "x".repeat(20_001) }] } });
-    const [first, second, third] = (await list()).requests as any[];
-    expect(first.command).toBe("ls | wc");
-    expect(second.command).toBeUndefined();
-    expect(third.files.map((item: any) => [item.file, item.patch.length, item.shortened])).toEqual([["a", 2, false], ["b", 20_000, true]]);
+    ask("per-1", "ses-eins", {}, { command: "ls | wc", workdir: "/etc", timeout: 5 });
+    ask("per-2", "ses-eins", { action: "grep", resources: ["KEY"] }, { pattern: "KEY", include: ".env" });
+    ask("per-3", "ses-eins", { action: "edit", metadata: { files: [{ file: "a", patch: "+a" }] } });
+    expect(await shown("per-1")).toMatchObject({ reviewable: true, directory: "/tmp", input: [{ name: "command", value: "ls | wc" }, { name: "workdir", value: "/etc" }, { name: "timeout", value: "5" }] });
+    expect(await shown("per-2")).toMatchObject({ reviewable: true, input: [{ name: "pattern", value: "KEY" }, { name: "include", value: ".env" }] });
+    expect(await shown("per-3")).toMatchObject({ reviewable: true, files: [{ file: "a", patch: "+a" }] });
+  });
+
+  it("lets only be rejected what cannot be shown in full (K173, K174, K175)", async () => {
+    await start();
+    ask("ohne-aufruf", "ses-eins", { source: undefined });
+    ask("falscher-aufruf", "ses-eins", { source: { type: "tool", messageID: "msg-falscher-aufruf", id: "call-anders" } });
+    ask("ohne-befehl", "ses-eins", {}, { text: "ls" });
+    ask("skript", "ses-eins", { action: "grep" }, { code: "tools.grep(x)" }, "execute");
+    ask("ohne-patch", "ses-eins", { action: "edit", metadata: { files: [{ file: "a", patch: "+a" }, { file: "b" }] } });
+    ask("ohne-dateien", "ses-eins", { action: "edit" });
+    ask("zu-lang", "ses-eins", { action: "edit", metadata: { files: [{ file: "a", patch: "x".repeat(200_001) }] } });
+    const { requests } = await list();
+    expect(requests).toHaveLength(7);
+    for (const request of requests as any[]) {
+      expect(request.reviewable, request.id).toBe(false);
+      for (const decision of ["once", "always"]) await expect(reply(request.id, "ses-eins", decision)).rejects.toThrow("nicht vollständig anzeigen");
+    }
+    expect(harness!.openAtHost.replies).toEqual([]);
+    await reply("skript", "ses-eins", "reject");
+    expect(harness!.openAtHost.replies).toMatchObject([{ requestID: "skript", decision: "reject" }]);
+  });
+
+  it("counts an answer only for the content that was shown (W218)", async () => {
+    await start();
+    const request = ask("per-1", "ses-eins");
+    const { token } = await shown("per-1");
+    request.save = ["*"];
+    await expect(reply("per-1", "ses-eins", "always", token)).rejects.toThrow("hat sich geändert");
+    request.save = ["ls *"];
+    (harness!.sessions.get("ses-eins")!.messages.at(-1) as any).content[0].state.input = { command: "rm x" };
+    await expect(reply("per-1", "ses-eins", "once", token)).rejects.toThrow("hat sich geändert");
+    expect(harness!.openAtHost.replies).toEqual([]);
+  });
+
+  it("checks the owner again right before the answer (W220)", async () => {
+    await start();
+    child("ses-kind", "ses-eins");
+    ask("per-1", "ses-kind");
+    const { token } = await shown("per-1");
+    harness!.setSessionContextHook(async () => void (harness!.sessions.get("ses-eins")!.agent = "build"));
+    await expect(reply("per-1", "ses-kind", "once", token)).rejects.toThrow("nicht mehr offen");
+    expect(harness!.openAtHost.replies).toEqual([]);
+  });
+
+  it("does not answer through a folder that closes meanwhile (W221)", async () => {
+    await start();
+    const other = await harness!.joinLocation("/tmp/anderer");
+    ask("per-1", "ses-eins", { directory: "/tmp/anderer" });
+    const { token } = await shown("per-1");
+    let lists = 0;
+    // First the request is read, then the place to answer is looked for.
+    harness!.openAtHost.beforeList = async (directory: string) => {
+      if (directory === "/tmp/anderer" && ++lists === 2) await other.leave();
+    };
+    await expect(reply("per-1", "ses-eins", "once", token)).rejects.toThrow("nicht mehr offen");
+    expect(lists).toBe(2);
+    expect(harness!.openAtHost.replies).toEqual([]);
+  });
+
+  it("follows all pages of subagents and says when it stops too early (W222)", async () => {
+    await start({ sessionListPageSize: 2 });
+    for (let index = 0; index < 5; index++) child(`ses-kind-${index}`, "ses-eins");
+    ask("per-1", "ses-kind-4");
+    expect(await list()).toMatchObject({ requests: [{ id: "per-1", subagent: true }], incomplete: false });
+    let parent = "ses-kind-0";
+    for (let depth = 0; depth < 6; depth++) {
+      child(`ses-tief-${depth}`, parent);
+      parent = `ses-tief-${depth}`;
+    }
+    expect((await list()).incomplete).toBe(true);
+  });
+
+  it("keeps the answers of other folders when one cannot be asked (H133)", async () => {
+    await start();
+    await harness!.joinLocation("/tmp/anderer");
+    ask("per-1", "ses-eins", { directory: "/tmp/anderer" });
+    harness!.openAtHost.listFailure = new Error("Zeitüberschreitung");
+    expect(await list()).toMatchObject({ requests: [{ id: "per-1" }], incomplete: true });
+  });
+
+  it("does not wait forever for the host (H134)", async () => {
+    const never = () => new Promise<never>(() => undefined);
+    const requests = createOpenRequests({
+      sessions: () => ["ses-1"],
+      owner: () => ({ kind: "agent", agentId: "a", teamId: null, name: "A" }),
+      session: never, children: never, permissions: never, forms: never, toolCall: never, reply: never,
+      isMissing: () => false,
+      patience: 5,
+    });
+    expect(await requests.list()).toEqual({ requests: [], incomplete: true });
   });
 });

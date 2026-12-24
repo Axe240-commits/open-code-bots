@@ -1779,12 +1779,15 @@ describe("control center", () => {
     action: "shell",
     resources: ["touch a", "rm b"],
     save: ["touch *", "rm *"],
-    command: "touch a && rm b",
+    input: [{ name: "command", value: "touch a && rm b" }],
+    directory: "/tmp/work",
+    reviewable: true,
+    token: `token-${id}`,
     ...patch,
   });
 
   it("shows approvals with the whole command and answers them without opening the chat", async () => {
-    let requests: any[] = [approval("p1"), approval("p2", { kind: "member", teamId: "team-alpha", subagent: true, command: undefined, save: [] })];
+    let requests: any[] = [approval("p1"), approval("p2", { kind: "member", teamId: "team-alpha", subagent: true, input: undefined, reviewable: false })];
     const host = await open({
       rpc: {
         listRequests: () => ({ requests, incomplete: false }),
@@ -1798,10 +1801,11 @@ describe("control center", () => {
     expect(texts(host)).toEqual(expect.arrayContaining(["touch a && rm b", "touch a\nrm b", "Alpha · Alpha-Team · Subagent"]));
     findButton(host, "Einmal erlauben").onPress();
     await flushPromises();
-    expect(host.rpcCalls.filter((call) => call.method === "replyPermission").map((call) => call.input)).toMatchObject([{ sessionID: "session-p1", id: "p1", decision: "once" }]);
+    expect(host.rpcCalls.filter((call) => call.method === "replyPermission").map((call) => call.input)).toMatchObject([{ sessionID: "session-p1", id: "p1", token: "token-p1", decision: "once" }]);
     expect(host.opened).toEqual([]);
-    // Without a rule from the host there is nothing to allow permanently.
-    expect(() => findButton(host, "Immer erlauben …")).toThrow();
+    // What cannot be shown in full can only be rejected here.
+    expect(texts(host)).toContain("Hier lässt sich nicht alles anzeigen. Öffne zum Erlauben den Chat.");
+    for (const button of ["Einmal erlauben", "Immer erlauben …"]) expect(() => findButton(host, button)).toThrow();
     findButton(host, "Ablehnen").onPress();
     await flushPromises();
     expect(host.rpcCalls.at(-2)).toMatchObject({ method: "replyPermission", input: { id: "p2", decision: "reject" } });
@@ -1815,7 +1819,7 @@ describe("control center", () => {
     findButton(host, "Immer erlauben …").onPress();
     await flushPromises();
     const dialog = host.dialogCalls.find((call) => call.method === "ConfirmAsync")!.args[0];
-    expect(dialog.body).toContain("shell: touch *, rm *");
+    expect(dialog.body).toContain("Ordner: /tmp/work\n• shell: touch *\n• shell: rm *");
     expect(dialog.body).toContain("auch für andere Agenten");
     expect(replies()).toEqual([]);
     confirm = true;
@@ -1824,11 +1828,28 @@ describe("control center", () => {
     expect(replies()).toMatchObject([{ input: { id: "p1", decision: "always" } }]);
   });
 
-  it("shows changes to files and says when they are shortened", async () => {
-    const files = [{ file: "a.txt", patch: "+neu", shortened: true }];
-    const host = await open({ rpc: { listRequests: () => ({ requests: [approval("p1", { action: "edit", resources: ["a.txt"], command: undefined, files })], incomplete: false }) } });
-    expect(texts(host)).toEqual(expect.arrayContaining(["Möchte Dateien ändern", "a.txt", "+neu"]));
-    expect(texts(host).some((text) => text.startsWith("Die Änderung an a.txt ist hier gekürzt."))).toBe(true);
+  it("names every changed file and warns before a subagent starts", async () => {
+    const files = [{ file: "a.txt", patch: "+neu" }, { file: "b.txt", patch: "-alt" }];
+    const requests = [approval("p1", { action: "edit", resources: ["a.txt"], input: undefined, files }), approval("p2", { action: "subagent", save: [] })];
+    const host = await open({ rpc: { listRequests: () => ({ requests, incomplete: false }) } });
+    const shown = texts(host);
+    expect(shown.slice(shown.indexOf("a.txt"), shown.indexOf("a.txt") + 4)).toEqual(["a.txt", "+neu", "b.txt", "-alt"]);
+    expect(shown).toContain("Ordner: /tmp/work");
+    expect(shown.some((text) => text.startsWith("Ein Subagent hat eigene Rechte."))).toBe(true);
+  });
+
+  it("does not allow anything while the list is outdated, and marks partial numbers (H136)", async () => {
+    let answer: () => any = () => ({ requests: [approval("p1")], incomplete: true });
+    const host = await open({ rpc: { listRequests: () => answer() } });
+    expect(tabs(host).items.find((item: any) => item.id === "control").badge).toBe("1+ offen");
+    expect(findButton(host, "Einmal erlauben").disabled).toBe(false);
+    answer = () => {
+      throw new Error("offline");
+    };
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    for (const button of ["Einmal erlauben", "Immer erlauben …"]) expect(findButton(host, button).disabled).toBe(true);
+    expect(findButton(host, "Ablehnen").disabled).toBe(false);
   });
 
   it("shows a question and leads to its chat", async () => {
