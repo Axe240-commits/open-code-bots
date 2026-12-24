@@ -511,6 +511,20 @@ describe("review 48", () => {
     expect(await other.runs()).toMatchObject([{ trigger: "routine" }]);
   });
 
+  it("sends a prompt only after the millisecond in which it was pressed, so that its run is surely later", async () => {
+    await start();
+    let sent = false;
+    harness!.setPromptHandler(() => void (sent = true));
+    let time = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => time);
+    const run = harness!.rpc("run", { id: LEAD });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sent).toBe(false);
+    time += 1;
+    await run;
+    expect(sent).toBe(true);
+  });
+
   it("W199 forgets the prompt when the host rejects it", async () => {
     await start();
     harness!.setPromptHandler(() => { throw new Error("abgelehnt"); });

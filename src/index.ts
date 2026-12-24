@@ -7363,8 +7363,11 @@ export default Plugin.define({
     /** Sends the prompt of a run that the user has started with a button. */
     async function sendExpectedPrompt(sessionID: string, text: string, key: string): Promise<void> {
       await limits.allow(key, sessionID);
+      const pressed = Date.now();
       runHistory.expect(sessionID);
       try {
+        // A run that began in the same millisecond might just as well have been there before; its trigger would stay unknown.
+        while (Date.now() <= pressed) await new Promise((resolve) => setTimeout(resolve, 2));
         await ctx.session.prompt({ sessionID, text, delivery: "queue" } as any);
       } catch (error) {
         runHistory.unexpect(sessionID);
