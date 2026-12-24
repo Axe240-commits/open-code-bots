@@ -1,130 +1,116 @@
-import { describe, expect, it } from "vitest";
-import { handlePermissionAsked, type PermissionNotification } from "../src/gui/notifications.js";
+import { beforeEach, describe, expect, it } from "vitest";
 import { useI18n } from "../src/gui/i18n.js";
-import type { AgentView, TeamView } from "../src/types.js";
+import { createNotices, type Notice } from "../src/gui/notifications.js";
+import type { OpenRequest, RunInfo } from "../src/types.js";
 import { hostI18n } from "./i18n.js";
 
-useI18n(hostI18n("de"));
+let sent: Notice[];
+let time: number;
+let notices: ReturnType<typeof createNotices>;
+beforeEach(() => {
+  useI18n(hostI18n("de"));
+  sent = [];
+  time = 1_000_000;
+  notices = createNotices({
+    notify: (notice) => sent.push(notice),
+    label: (owner) => (owner.teamId ? { emoji: "👥", name: "Team", team: true } : { emoji: "🤖", name: owner.name, team: false }),
+    now: () => time,
+  });
+});
+const ids = () => sent.map((notice) => notice.id);
 
-function team(overrides: Partial<TeamView> = {}): TeamView {
-  return {
-    id: "team-alpha",
-    name: "Alpha",
-    emoji: "👥",
-    color: "#a78bfa",
-    description: "",
-    goal: "",
-    memberIDs: ["bot-lead"],
-    leadID: "bot-lead",
-    directory: null,
-    created: 1,
-    updated: 1,
-    sessionID: "session-team",
-    sessionDirectory: null,
-    memberSessions: {},
-    delegationSessions: [],
-    ...overrides,
-  } as TeamView;
-}
+const ask = (id: string, patch: Record<string, unknown> = {}) =>
+  ({ type: "permission", id, kind: "agent", agentId: "bot-a", teamId: null, name: "A", sessionID: "ses-a", subagent: false, directory: "/tmp", action: "shell", resources: ["ls"], save: [], reviewable: true, token: "x", ...patch }) as OpenRequest;
+const run = (id: string, outcome: RunInfo["outcome"], patch: Partial<RunInfo> = {}): RunInfo => ({
+  id, kind: "agent", agentId: "bot-a", teamId: null, name: "A", sessionID: "ses-a", trigger: "routine", started: 1, ended: 2, outcome, usage: null,
+  ...(outcome === "failed" ? { error: "provider.auth" } : {}),
+  ...patch,
+});
 
-function agent(overrides: Partial<AgentView> = {}): AgentView {
-  return {
-    id: "bot-lead",
-    name: "Lead",
-    emoji: "🤖",
-    sessionID: "session-lead",
-    ...overrides,
-  } as AgentView;
-}
-
-describe("permission notifications (H14/W31)", () => {
-  it("refreshes a stale team list once and notifies exactly once for the right delegation session", async () => {
-    const delegation = team({
-      delegationSessions: [{ sessionID: "session-delegation", memberId: "bot-member" }],
-    });
-    let currentTeams: TeamView[] = [team({ delegationSessions: [] })];
-    let refreshCalls = 0;
-    const notifications: PermissionNotification[] = [];
-
-    const result = await handlePermissionAsked({
-      event: {
-        id: "evt-1",
-        data: { sessionID: "session-delegation", action: "shell", resources: ["npm test"] },
-      },
-      serverID: "server-1",
-      teams: () => currentTeams,
-      agents: () => [agent()],
-      refresh: async () => {
-        refreshCalls += 1;
-        currentTeams = [delegation];
-        return {};
-      },
-      notify: (notification) => notifications.push(notification),
-    });
-
-    expect(refreshCalls).toBe(1);
-    expect(notifications).toHaveLength(1);
-    expect(notifications[0]).toEqual({
-      title: "👥 Team „Alpha“ braucht dich",
-      message: "shell: npm test",
-      session: { server: "server-1", id: "session-delegation" },
-      id: "as-team-perm-evt-1",
-    });
-    expect(result?.title).toContain("Alpha");
+describe("notices about approvals", () => {
+  it("does not announce what was already waiting at the start", () => {
+    notices.requests([ask("p1")], true);
+    notices.requests([ask("p1")], true);
+    expect(sent).toEqual([]);
   });
 
-  it("uses session metadata as fallback and still emits one notification", async () => {
-    const notifications: PermissionNotification[] = [];
-    let refreshCalls = 0;
-    const result = await handlePermissionAsked({
-      event: { id: "evt-2", data: { sessionID: "session-delegation", action: "read", resources: [] } },
-      serverID: "server-1",
-      teams: () => [team()],
-      agents: () => [],
-      refresh: async () => {
-        refreshCalls += 1;
-        return {};
-      },
-      getSessionTeamId: () => "team-alpha",
-      notify: (notification) => notifications.push(notification),
-    });
-
-    expect(refreshCalls).toBe(1);
-    expect(notifications).toHaveLength(1);
-    expect(notifications[0].title).toContain("Alpha");
-    expect(notifications[0].session.id).toBe("session-delegation");
-    expect(result?.id).toBe("as-team-perm-evt-2");
+  it("announces once per agent or team, also for subagents, and says what it is about", () => {
+    notices.requests([], true);
+    const open = [ask("p1", { subagent: true, sessionID: "ses-kind" }), ask("p2"), ask("p3", { kind: "member", agentId: "bot-b", teamId: "team-1" }), ask("p4", { kind: "team", teamId: "team-1" })];
+    notices.requests(open, true);
+    notices.requests(open, true);
+    expect(sent).toEqual([
+      { id: "as-request-p1", title: "🤖 A braucht dich", body: "Möchte einen Befehl ausführen: ls", sessionId: "ses-kind" },
+      { id: "as-request-p3", title: "👥 Team „Team“ braucht dich", body: "Möchte einen Befehl ausführen: ls", sessionId: "ses-a" },
+    ]);
   });
 
-  it("does not notify for unknown sessions", async () => {
-    const notifications: PermissionNotification[] = [];
-    const result = await handlePermissionAsked({
-      event: { id: "evt-3", data: { sessionID: "session-unknown", action: "read" } },
-      serverID: "server-1",
-      teams: () => [],
-      agents: () => [],
-      refresh: async () => ({}),
-      notify: (notification) => notifications.push(notification),
-    });
-    expect(result).toBeNull();
-    expect(notifications).toHaveLength(0);
+  it("stays quiet about more approvals while one is open or was just answered, but does not forget them", () => {
+    notices.requests([], true);
+    notices.requests([ask("p1")], true);
+    time += 500_000;
+    notices.requests([ask("p1"), ask("p2")], true);
+    expect(ids()).toEqual(["as-request-p1"]);
+    notices.requests([], true);
+    notices.requests([ask("p3")], true);
+    expect(ids()).toEqual(["as-request-p1", "as-request-p3"]);
+    notices.requests([ask("p4")], true);
+    time += 60_000;
+    notices.requests([ask("p4")], true);
+    expect(ids()).toHaveLength(2);
+    time += 60_000;
+    notices.requests([ask("p4")], true);
+    expect(ids()).toEqual(["as-request-p1", "as-request-p3", "as-request-p4"]);
   });
-  it("uses the permission request id from event.data.id so requests of one session stay distinct (W56)", async () => {
-    const notifications: PermissionNotification[] = [];
-    for (const requestID of ["per-1", "per-2"]) {
-      await handlePermissionAsked({
-        event: {
-          data: { id: requestID, sessionID: "session-lead", action: "write", resources: ["README.md"] },
-        },
-        serverID: "local",
-        teams: () => [],
-        agents: () => [agent()],
-        refresh: async () => ({}),
-        notify: (notification) => notifications.push(notification),
-      });
-    }
-    expect(notifications.map((item) => item.id)).toEqual(["as-perm-per-1", "as-perm-per-2"]);
-    expect(notifications[0].session).toEqual({ server: "local", id: "session-lead" });
-    expect(new Set(notifications.map((item) => item.id)).size).toBe(2);
+
+  it("does not repeat a notice when a chat could not be asked for a moment", () => {
+    notices.requests([], true);
+    notices.requests([ask("p1")], true);
+    time += 500_000;
+    notices.requests([], false);
+    notices.requests([ask("p1")], true);
+    expect(ids()).toEqual(["as-request-p1"]);
+  });
+});
+
+describe("notices about errors", () => {
+  it("does not announce old errors, and new ones once with their message", () => {
+    notices.runs([run("r1", "failed")]);
+    expect(notices.unseen()).toBe(0);
+    notices.failed("ses-b", "Anmeldung abgelaufen");
+    const runs = [run("r2", "failed", { agentId: "bot-b", name: "B", sessionID: "ses-b" }), run("r1", "failed")];
+    notices.runs(runs);
+    notices.runs(runs);
+    expect(sent).toEqual([{ id: "as-fail-r2", title: "🤖 B: Fehler", body: "Anmeldung abgelaufen", sessionId: "ses-b", variant: "error" }]);
+    expect(notices.unseen()).toBe(1);
+    expect(notices.seen()).toBe(true);
+    expect(notices.seen()).toBe(false);
+  });
+
+  it("announces the same error again only after a success, and another error right away", () => {
+    let runs: RunInfo[] = [];
+    const next = (id: string, outcome: RunInfo["outcome"], patch = {}) => notices.runs((runs = [run(id, outcome, patch), ...runs]));
+    notices.runs(runs);
+    next("r1", "failed");
+    next("r2", "failed");
+    next("r3", "interrupted");
+    next("r4", "failed");
+    expect(ids()).toEqual(["as-fail-r1"]);
+    next("r5", "failed", { error: "provider.rate-limit" });
+    next("r6", "succeeded");
+    next("r7", "failed");
+    expect(ids()).toEqual(["as-fail-r1", "as-fail-r5", "as-fail-r7"]);
+    expect(notices.unseen()).toBe(5);
+  });
+
+  it("leaves failed subtasks to the lead but counts them, and does not use an old message for a later error", () => {
+    notices.runs([]);
+    notices.failed("ses-m", "alt");
+    const member = run("r1", "failed", { kind: "member", teamId: "team-1", sessionID: "ses-m" });
+    notices.runs([member]);
+    expect(sent).toEqual([]);
+    expect(notices.unseen()).toBe(1);
+    notices.runs([run("r2", "failed", { kind: "team", teamId: "team-1", sessionID: "ses-m" }), member]);
+    expect(sent).toMatchObject([{ id: "as-fail-r2", title: "👥 Team „Team“: Fehler", body: "Der Team-Lauf ist fehlgeschlagen." }]);
   });
 });

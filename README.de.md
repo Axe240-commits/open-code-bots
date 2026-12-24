@@ -77,7 +77,7 @@ Die Oberfläche folgt automatisch der Spracheinstellung von OpenCode: Deutsch be
 - **Memory:** eigene Memory-Datei pro Agent unter `memory/<agent-id>.md`, wird automatisch in seine Anweisungen geladen. Der Agent kann sie über das Tool `agent_sidebar_memory` lesen und ergänzen (`read`, `append`, `replace`). Strukturierte Einträge, Browser und Hindsight-Schalter sind für Phase 3 geplant.
 - **Chat:** Klick auf einen Agenten öffnet den bestehenden dauerhaften Chat-Tab. **Neuer Chat** legt eine frische Session an und bewahrt den alten Verlauf; über **Frühere Chats** im `⋯`-Menü lassen sich alte Sessions wieder öffnen.
 - **Jetzt ausführen:** Blitz-Button sendet den hinterlegten Auftrag („Auftrag für Jetzt ausführen“) an den Agenten und öffnet den Chat.
-- **Status:** Bereit / Arbeitet … / Braucht dich (offene Freigabe oder Formular) / Fertig / Fehler; Benachrichtigungen über OpenCodes Notification-System, wenn ein Lauf fertig ist oder eine Freigabe wartet.
+- **Status:** Bereit / Arbeitet … / Braucht dich (offene Freigabe oder Formular) / Fertig / Fehler; Benachrichtigungen über OpenCodes Notification-System, wenn ein Lauf fertig ist, scheitert oder eine Freigabe wartet. Bewusst sparsam: ein Hinweis je Agent oder Team statt je Freigabe, weitere frühestens nach zwei Minuten; derselbe Fehler meldet sich erst nach einem erfolgreichen Lauf wieder; gescheiterte Teilaufgaben stehen nur in der Zentrale. Titelleiste und Tab zeigen die Zahl offener Freigaben oder neuer Fehler.
 
 ### Rechte
 

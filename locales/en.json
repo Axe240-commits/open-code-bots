@@ -1,7 +1,6 @@
 {
   "(ID is assigned automatically)": "(ID is assigned automatically)",
   "A subagent has its own permissions. It may do things without asking that this agent would have to ask for.": "A subagent has its own permissions. It may do things without asking that this agent would have to ask for.",
-  "Action": "Action",
   "Add custom skill": "Add custom skill",
   "Add routine": "Add routine",
   "Affected teams: {{names}}.": "Affected teams: {{names}}.",
@@ -311,6 +310,8 @@
   "routine prepared": "routine prepared",
   "{{count}} custom skills.one": "{{count}} custom skill",
   "{{count}} custom skills.other": "{{count}} custom skills",
+  "{{count}} errors.one": "{{count}} error",
+  "{{count}} errors.other": "{{count}} errors",
   "{{count}} members.one": "{{count}} member",
   "{{count}} members.other": "{{count}} members",
   "{{count}} open": "{{count}} open",
