@@ -189,6 +189,38 @@ export type RunInfo = RunOwner & {
   usage: RunUsage | null;
 };
 
+export type PermissionDecision = "once" | "always" | "reject";
+
+/** Something in a chat of a bot, team or subtask that waits for the user. */
+export type OpenRequest = RunOwner & {
+  id: string;
+  /** Where it was asked; the chat of a subagent when `subagent` is set. */
+  sessionID: string;
+  subagent: boolean;
+  /** Working folder of that chat; null when it could not be read. */
+  directory: string | null;
+} & (
+    | {
+        type: "permission";
+        action: string;
+        resources: string[];
+        /** What "always" would allow from then on; empty when the host offers no rule. */
+        save: string[];
+        message?: string;
+        /** Everything the model has passed to the tool that asks; `resources` only holds parts of it. */
+        input?: Array<{ name: string; value: string }>;
+        /** What the host adds to the request, except the changes below. */
+        metadata?: Array<{ name: string; value: string }>;
+        /** Changes the approval is about, in full. */
+        files?: Array<{ file: string; patch: string }>;
+        /** False when something is missing here: it can then only be allowed in the chat. */
+        reviewable: boolean;
+        /** Stands for exactly this content; an answer only counts for the same one. */
+        token: string;
+      }
+    | { type: "form"; title: string }
+  );
+
 export type TeamBoard = {
   board: string;
   messages: string;

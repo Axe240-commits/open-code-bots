@@ -8,6 +8,7 @@ import { Agents, RPC_FAILURE } from "./rpc.js";
 import { currentVersion, DATA_FILES, type DataFileName, dataVersion, isDataFile, isVersionedFile, migrateData, unknownFields } from "./data-format.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { createRunHistory, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
+import { createOpenRequests, type Listing } from "./open-requests.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
@@ -7204,6 +7205,26 @@ export default Plugin.define({
       name: getRecord(entry.memberId)?.name ?? "",
     });
     let runsReleased = false;
+    /** Which chats belong to bots, teams and running subtasks. */
+    const runSources = {
+      owner: (sessionID: string): RunOwner | null => {
+        const delegation = teamDelegations.get(sessionID);
+        if (delegation) return delegationOwner(delegation);
+        const team = teams.find((item) => item.sessionID === sessionID);
+        if (team) return { kind: "team", agentId: teamLeadID(team), teamId: team.id, name: team.name };
+        const record = records.find((item) => item.sessionID === sessionID || item.previousSessions.includes(sessionID));
+        return record ? { kind: "agent", agentId: record.id, teamId: null, name: record.name } : null;
+      },
+      owns: (owner: RunOwner, sessionID: string, session: any): boolean => {
+        const [agentId, teamId] = [owner.agentId ?? "", owner.teamId ?? ""];
+        if (owner.kind === "member") return isDelegationOwnSession({ sessionID, teamId, memberId: agentId }, session);
+        return owner.kind === "team" ? isTeamOwnSession(teamId, sessionID, session) : isAgentOwnSession(agentId, sessionID, session);
+      },
+      sessions: (): string[] =>
+        [...records.flatMap((item) => [item.sessionID, ...item.previousSessions]), ...teams.map((item) => item.sessionID), ...teamDelegations.keys()].filter(
+          (id): id is string => !!id,
+        ),
+    };
     const runHistory = createRunHistory({
       read: async () => {
         await assertNoSymlinkEscape(dataDir(), runsFile());
@@ -7231,27 +7252,59 @@ export default Plugin.define({
         if (!prompt || prompt.type === "idle") return null;
         return prompt.type === "synthetic" && prompt.metadata?.source === "automation";
       },
-      owner: (sessionID) => {
-        const delegation = teamDelegations.get(sessionID);
-        if (delegation) return delegationOwner(delegation);
-        const team = teams.find((item) => item.sessionID === sessionID);
-        if (team) return { kind: "team", agentId: teamLeadID(team), teamId: team.id, name: team.name };
-        const record = records.find((item) => item.sessionID === sessionID || item.previousSessions.includes(sessionID));
-        return record ? { kind: "agent", agentId: record.id, teamId: null, name: record.name } : null;
-      },
-      owns: (owner, sessionID, session) => {
-        const [agentId, teamId] = [owner.agentId ?? "", owner.teamId ?? ""];
-        if (owner.kind === "member") return isDelegationOwnSession({ sessionID, teamId, memberId: agentId }, session);
-        return owner.kind === "team" ? isTeamOwnSession(teamId, sessionID, session) : isAgentOwnSession(agentId, sessionID, session);
-      },
+      ...runSources,
       isConflict: (error) => hasErrorCode(error, "changed-outside"),
-      sessions: () =>
-        [...records.flatMap((item) => [item.sessionID, ...item.previousSessions]), ...teams.map((item) => item.sessionID), ...teamDelegations.keys()].filter(
-          (id): id is string => !!id,
-        ),
       changed: () => void pushChanged({ source: "runs" }),
       processStarted: Date.now() - process.uptime() * 1000,
     });
+    const listing = (raw: any): Listing<any> => {
+      const items = raw?.data ?? raw;
+      if (!Array.isArray(items)) throw new Error(say("The response of the host is unusable."));
+      return { items, complete: raw?.incomplete !== true };
+    };
+    const openRequests = createOpenRequests({
+      sessions: runSources.sessions,
+      owner: runSources.owner,
+      session: async (sessionID, owner) => {
+        const { exists, info } = await readSessionInfoForOwnership(sessionID);
+        if (!exists) return null;
+        const directory = info.location?.directory;
+        return {
+          id: sessionID,
+          parentID: typeof info.parentID === "string" ? info.parentID : null,
+          directory: typeof directory === "string" && directory ? directory : null,
+          confirmed: !!owner && runSources.owns(owner, sessionID, info),
+        };
+      },
+      children: async (sessionID) => {
+        const ids = new Set<string>();
+        const cursors = new Set<string>();
+        let cursor: string | undefined;
+        for (let page = 0; page < 20; page++) {
+          const raw = (await ctx.session.list((cursor ? { cursor } : { parentID: sessionID, limit: 100 }) as any)) as any;
+          const { items } = listing(raw);
+          // Checked again: a host that ignores the filter must not make other chats look like subagents.
+          for (const item of items) if (item?.parentID === sessionID && typeof item.id === "string") ids.add(item.id);
+          cursor = raw?.cursor?.next;
+          // The host names a next page even after the last one, which is then empty.
+          if (!cursor || items.length === 0) return { items: [...ids], complete: true };
+          if (cursors.has(cursor)) break;
+          cursors.add(cursor);
+        }
+        return { items: [...ids], complete: false };
+      },
+      permissions: async (sessionID) => listing(await ctx.permission.list({ sessionID } as any)),
+      forms: async (sessionID) => listing(await ctx.session.form.list({ sessionID } as any)),
+      toolCall: async (sessionID, source) => {
+        const messages = messagesFromContext(await ctx.session.context({ sessionID }));
+        const parts = messages.filter((message) => message?.id === source.messageID).flatMap((message: any) => message.content ?? []);
+        const call = parts.find((part: any) => part?.type === "tool" && part.id === source.id);
+        return call && { name: call.name, input: call.state?.input };
+      },
+      locate: (sessionID, requestID) => (ctx.permission as any).locate(sessionID, requestID),
+      isMissing: isSessionNotFoundError,
+    });
+
     /** Sends the prompt of a run that the user has started with a button. */
     async function sendExpectedPrompt(sessionID: string, text: string): Promise<void> {
       runHistory.expect(sessionID);
@@ -12548,6 +12601,13 @@ Regeln für dich:
           ...(typeof input.teamId === "string" ? { teamId: input.teamId } : {}),
           ...(typeof input.limit === "number" && input.limit >= 0 ? { limit: Math.floor(input.limit) } : {}),
         });
+      },
+
+      listRequests: async (): Promise<Record<string, unknown>> => openRequests.list(),
+
+      replyPermission: async (raw): Promise<Record<string, unknown>> => {
+        await openRequests.reply(raw as Record<string, unknown>);
+        return {};
       },
 
       rawFile: async (raw): Promise<Record<string, unknown>> => {

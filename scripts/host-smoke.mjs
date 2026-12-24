@@ -44,6 +44,19 @@ const llm = http.createServer((req, res) => {
       res.writeHead(400, { "content-type": "application/json" });
       return res.end(JSON.stringify({ error: { message: "Ersatz-Modell defekt", type: "invalid_request_error" } }));
     }
+    // „WERKZEUG{…}“ im Auftrag lässt das Modell genau diesen Werkzeugaufruf machen.
+    const wanted = JSON.parse(body).messages?.at(-1);
+    const call = wanted?.role === "user" && /WERKZEUG(\{.*\})/s.exec(typeof wanted.content === "string" ? wanted.content : (wanted.content ?? []).map((part) => part.text ?? "").join(""));
+    if (call) {
+      const { name, input } = JSON.parse(call[1]);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const base = { id: "x", object: "chat.completion.chunk", created: 1, model: "m" };
+      const chunk = (data) => res.write(`data: ${JSON.stringify({ ...base, ...data })}\n\n`);
+      chunk({ choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: `call_${randomBytes(4).toString("hex")}`, type: "function", function: { name, arguments: JSON.stringify(input) } }] }, finish_reason: null }] });
+      chunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
+      chunk({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } });
+      return res.end("data: [DONE]\n\n");
+    }
     if (last.includes("LANGSAM")) await new Promise((resolve) => setTimeout(resolve, 20_000).unref());
     res.writeHead(200, { "content-type": "text/event-stream" });
     const send = (data) => res.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "m", ...data })}\n\n`);
@@ -58,6 +71,7 @@ await fs.writeFile(
   path.join(dir("config"), "opencode/opencode.json"),
   JSON.stringify({
     model: "ersatz/m",
+    agents: { fragend: { mode: "subagent", description: "Fragt vor jedem Befehl", permissions: [{ action: "shell", resource: "*", effect: "ask" }] } },
     providers: {
       ersatz: {
         package: "@opencode/ai/providers/openai-compatible",
@@ -352,6 +366,92 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   };
+  const waitForRequests = async (count) => {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const { requests, incomplete } = await rpc("listRequests");
+      assert.equal(incomplete, false);
+      if (requests.length === count) return requests;
+      if (Date.now() > deadline) throw new Error(`${count} offene Anfragen erwartet: ${JSON.stringify(requests)}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+  const tool = (name, input) => `WERKZEUG${JSON.stringify({ name, input })}`;
+
+  await step("Freigaben aus anderen Ordnern und Subagenten lassen sich beantworten", async () => {
+    const other = dir("other");
+    const asker = await rpc("save", { input: agentInput("Frager", { preset: "cautious", directory: other }) });
+    const exists = (name) => fs.access(path.join(other, name)).then(() => true, () => false);
+    const ask = async (prompt) => {
+      await rpc("run", { id: asker.id, prompt });
+      const [open] = await waitForRequests(1);
+      assert.deepEqual([open.type, open.agentId, open.name], ["permission", asker.id, "Frager"]);
+      return open;
+    };
+    const answer = async (open, decision) => {
+      await rpc("replyPermission", { sessionID: open.sessionID, id: open.id, token: open.token, decision });
+      await waitForRequests(0);
+    };
+    const inputOf = (open, name) => open.input?.find((item) => item.name === name)?.value;
+    const shell = (command) => tool("shell", { command, description: "Probe" });
+
+    const first = await ask(shell("touch a.txt && echo fertig > b.txt"));
+    assert.deepEqual([first.reviewable, first.directory, inputOf(first, "command")], [true, other, "touch a.txt && echo fertig > b.txt"]);
+    await assert.rejects(rpc("replyPermission", { sessionID: first.sessionID, id: first.id, token: "falsch", decision: "once" }), /hat sich geändert/);
+    assert.deepEqual(first.save, ["touch *", "echo *"]);
+    assert.equal(await exists("a.txt"), false);
+    await answer(first, "once");
+    await waitForRun(asker.id, 1, "succeeded");
+    assert.equal(await exists("a.txt"), true);
+    await assert.rejects(rpc("replyPermission", { sessionID: first.sessionID, id: first.id, token: first.token, decision: "once" }), /nicht mehr offen/);
+
+    const edit = await ask(tool("write", { path: path.join(other, "c.txt"), content: "neu" }));
+    assert.deepEqual([edit.reviewable, edit.files[0].file], [true, "c.txt"]);
+    assert.match(edit.files[0].patch, /\+neu/);
+    await answer(edit, "reject");
+    assert.equal((await waitForRun(asker.id, 2, "interrupted")).reason, "user");
+    assert.equal(await exists("c.txt"), false);
+
+    // Bei einer Suche in geschützten Dateien muss die Dateiauswahl sichtbar sein, denn sie ist der Grund der Nachfrage.
+    await fs.writeFile(path.join(other, ".env"), "GEHEIM=1");
+    const search = await ask(tool("grep", { pattern: "GEHEIM", include: ".env" }));
+    assert.deepEqual([search.action, search.reviewable, inputOf(search, "include")], ["grep", true, ".env"]);
+    await answer(search, "reject");
+    await waitForRun(asker.id, 3, "interrupted");
+
+    // „Einmal“ hat nichts gespeichert, „Immer“ gilt für das ganze Projekt, also auch für andere Bots.
+    await answer(await ask(shell("touch d.txt")), "always");
+    await waitForRun(asker.id, 4, "succeeded");
+    const second = await rpc("save", { input: agentInput("Nachbar", { preset: "cautious", directory: other }) });
+    await rpc("run", { id: second.id, prompt: shell("touch e.txt") });
+    await waitForRun(second.id, 1, "succeeded");
+    assert.equal(await exists("e.txt"), true);
+    await rpc("remove", { id: second.id });
+
+    const start = await ask(tool("subagent", { agent: "fragend", description: "Teil", prompt: shell("mkdir unter") }));
+    assert.deepEqual([start.action, start.subagent], ["subagent", false]);
+    await rpc("replyPermission", { sessionID: start.sessionID, id: start.id, token: start.token, decision: "once" });
+    const deadline = Date.now() + 15_000;
+    let inner;
+    while (inner?.subagent !== true) {
+      if (Date.now() > deadline) throw new Error("Freigabe des Subagenten fehlt");
+      [inner] = (await rpc("listRequests")).requests;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.notEqual(inner.sessionID, start.sessionID);
+    assert.deepEqual([inner.agentId, inner.reviewable, inputOf(inner, "command")], [asker.id, true, "mkdir unter"]);
+    await answer(inner, "once");
+
+    const { sessionID } = first;
+    const form = await request("POST", `/api/session/${sessionID}/form`, { title: "Welche Farbe?", fields: [{ key: "farbe", type: "string" }] }, other);
+    assert.equal(form.status, 200, JSON.stringify(form.data));
+    const [question] = await waitForRequests(1);
+    assert.deepEqual([question.type, question.title, question.sessionID], ["form", "Welche Farbe?", sessionID]);
+    await request("DELETE", `/api/session/${sessionID}/form/${question.id}`, undefined, other);
+    await waitForRequests(0);
+    await rpc("remove", { id: asker.id });
+  });
+
   const runner = await rpc("save", { input: agentInput("Läufer", { routine: routine("Routine") }) });
 
   await step("Lauf erscheint mit Auslöser, Zeiten, Tokens und Kosten in der Historie", async () => {

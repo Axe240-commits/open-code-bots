@@ -283,7 +283,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 **Ziel:** Der Nutzer sieht jederzeit, was läuft, was ihn braucht und was es kostet.
 
 - [x] Neuer Tab **„Zentrale“** neben Agenten und Teams.
-- [ ] **Braucht dich:** offene Freigaben und Formulare über Agenten, Teams und Mitglieder hinweg; Erlauben (einmal/immer) / Ablehnen; Klick springt zur Session.
+- [x] **Braucht dich:** offene Freigaben und Formulare über Agenten, Teams und Mitglieder hinweg; Erlauben (einmal/immer) / Ablehnen; Klick springt zur Session. Formulare werden im Chat beantwortet.
 - [x] **Läuft gerade:** aktive Agenten- und Team-Läufe mit Startzeit und Auslöser.
 - [x] **Letzte Läufe:** Historie mit Agent/Team, Auslöser (manuell/Chat/Routine/Teilaufgabe; Events folgen mit Goal 3), Start/Ende, Ergebnis, Fehler, Kosten, Tokens; Details einsehbar.
 - [ ] Badge/Benachrichtigung bei neuen Freigaben und Fehlern.
@@ -292,6 +292,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [ ] Limits pro Agent und Team: max. Kosten/Lauf, max. Kosten/Tag, max. Läufe/Tag, dazu max. Tokens/Lauf und Tokens/Tag, weil OpenCode bei vielen Modellen den Preis 0 meldet.
 - [ ] Limits vor dem Start prüfen, während des Laufs per Watchdog überwachen, bei Überschreitung abbrechen; bei Teams Lead- und Mitglieder-Sessions gemeinsam zählen.
 - [ ] Fehlerzustände: Session nicht erreichbar, Event-Stream abgebrochen, Kosten nicht verfügbar.
+- [ ] Rechte von Subagenten: Ein Subagent arbeitet mit eigenen Rechten und kann mehr dürfen als der Bot, der ihn startet (gemessen, siehe `docs/OPENCODE-API.md`). Prüfen, ob sich das Preset des Bots übertragen lässt.
 
 **Fertig, wenn:** Ein Lauf erscheint vollständig in der Historie, ein Limit stoppt ihn nachweislich, und eine offene Freigabe ist ohne Sitzungswechsel erteilbar.
 

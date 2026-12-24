@@ -1727,12 +1727,14 @@ describe("control center", () => {
       },
       sessionGet: () => ({ status }),
     });
-    expect(texts(host)).toContain("Braucht dich");
+    // Once as the heading of the section, once at the run.
+    const needsYou = () => texts(host).filter((text) => text === "Braucht dich").length;
+    expect(needsYou()).toBe(2);
     fail = true;
     findButton(host, "Aktualisieren").onPress();
     await flushPromises();
     expect(texts(host)).toContain("Nicht aktuell");
-    expect(texts(host)).not.toContain("Braucht dich");
+    expect(needsYou()).toBe(1);
   });
 
   it("opens the chat of a running subtask", async () => {
@@ -1763,6 +1765,136 @@ describe("control center", () => {
     const host = await open({ rpc: { listRuns: () => ({ runs: [run("a", { started: 1e300, ended: 1e300 }), run("b")], error: null }) } });
     expect(texts(host)).toContain("Lauf b");
     expect(texts(host)).toContain("Von Hand gestartet · Zeitpunkt unbekannt");
+  });
+
+  const approval = (id: string, patch: Record<string, unknown> = {}) => ({
+    type: "permission",
+    id,
+    kind: "agent",
+    agentId: "agent-alpha",
+    teamId: null,
+    name: "Alpha",
+    sessionID: `session-${id}`,
+    subagent: false,
+    action: "shell",
+    resources: ["touch a", "rm b"],
+    save: ["touch *", "rm *"],
+    input: [{ name: "command", value: "touch a && rm b" }],
+    directory: "/tmp/work",
+    reviewable: true,
+    token: `token-${id}`,
+    ...patch,
+  });
+
+  it("shows approvals with the whole command and answers them without opening the chat", async () => {
+    let requests: any[] = [approval("p1"), approval("p2", { kind: "member", teamId: "team-alpha", subagent: true, input: undefined, reviewable: false })];
+    const host = await open({
+      rpc: {
+        listRequests: () => ({ requests, incomplete: false }),
+        replyPermission: (input) => {
+          requests = requests.filter((item) => item.id !== input.id);
+          return {};
+        },
+      },
+    });
+    expect(tabs(host).items.find((item: any) => item.id === "control").badge).toBe("2 offen");
+    expect(texts(host)).toEqual(expect.arrayContaining(["touch a && rm b", "touch a\nrm b", "Alpha · Alpha-Team · Subagent"]));
+    findButton(host, "Einmal erlauben").onPress();
+    await flushPromises();
+    expect(host.rpcCalls.filter((call) => call.method === "replyPermission").map((call) => call.input)).toMatchObject([{ sessionID: "session-p1", id: "p1", token: "token-p1", decision: "once" }]);
+    expect(host.opened).toEqual([]);
+    // What cannot be shown in full can only be rejected here.
+    expect(texts(host)).toContain("Hier lässt sich nicht alles anzeigen. Öffne zum Erlauben den Chat.");
+    for (const button of ["Einmal erlauben", "Immer erlauben …"]) expect(() => findButton(host, button)).toThrow();
+    findButton(host, "Ablehnen").onPress();
+    await flushPromises();
+    expect(host.rpcCalls.at(-2)).toMatchObject({ method: "replyPermission", input: { id: "p2", decision: "reject" } });
+    expect(texts(host)).toContain("Gerade wartet nichts auf dich.");
+  });
+
+  it("allows permanently only after showing which rule applies to the whole project", async () => {
+    let confirm = false;
+    const host = await open({ rpc: { listRequests: () => ({ requests: [approval("p1")], incomplete: false }) }, confirm: async () => confirm });
+    const replies = () => host.rpcCalls.filter((call) => call.method === "replyPermission");
+    findButton(host, "Immer erlauben …").onPress();
+    await flushPromises();
+    const dialog = host.dialogCalls.find((call) => call.method === "ConfirmAsync")!.args[0];
+    expect(dialog.body).toContain("Ordner: /tmp/work\n• shell: touch *\n• shell: rm *");
+    expect(dialog.body).toContain("auch für andere Agenten");
+    expect(replies()).toEqual([]);
+    confirm = true;
+    findButton(host, "Immer erlauben …").onPress();
+    await flushPromises();
+    expect(replies()).toMatchObject([{ input: { id: "p1", decision: "always" } }]);
+  });
+
+  it("names every changed file and warns before a subagent starts", async () => {
+    const files = [{ file: "a.txt", patch: "+neu" }, { file: "b.txt", patch: "-alt" }];
+    const requests = [approval("p1", { action: "edit", resources: ["a.txt"], input: undefined, files }), approval("p2", { action: "subagent", save: [] })];
+    const host = await open({ rpc: { listRequests: () => ({ requests, incomplete: false }) } });
+    const shown = texts(host);
+    expect(shown.slice(shown.indexOf("a.txt"), shown.indexOf("a.txt") + 4)).toEqual(["a.txt", "+neu", "b.txt", "-alt"]);
+    expect(shown).toEqual(expect.arrayContaining(["Ordner: /tmp/work", "OpenCode fragt an für", "a.txt"]));
+    expect(shown.some((text) => text.startsWith("Ein Subagent hat eigene Rechte."))).toBe(true);
+  });
+
+  it("does not allow anything while the list is outdated, and marks partial numbers (H136)", async () => {
+    let answer: () => any = () => ({ requests: [approval("p1")], incomplete: true });
+    const host = await open({ rpc: { listRequests: () => answer() } });
+    expect(tabs(host).items.find((item: any) => item.id === "control").badge).toBe("1+ offen");
+    expect(findButton(host, "Einmal erlauben").disabled).toBe(false);
+    answer = () => {
+      throw new Error("offline");
+    };
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    for (const button of ["Einmal erlauben", "Immer erlauben …"]) expect(findButton(host, button).disabled).toBe(true);
+    expect(findButton(host, "Ablehnen").disabled).toBe(false);
+  });
+
+  it("shows a question and leads to its chat", async () => {
+    const form = { type: "form", id: "f1", kind: "agent", agentId: "agent-alpha", teamId: null, name: "Alpha", sessionID: "session-f1", subagent: false, title: "Welche Farbe?" };
+    const host = await open({ rpc: { listRequests: () => ({ requests: [form], incomplete: false }) } });
+    expect(texts(host)).toContain("Welche Farbe?");
+    expect(() => findButton(host, "Einmal erlauben")).toThrow();
+    findButton(host, "Im Chat beantworten").onPress();
+    await flushPromises();
+    expect(host.opened).toEqual(["session-f1"]);
+  });
+
+  it("never claims that nothing is waiting when it does not know", async () => {
+    let answer: () => any = () => ({ requests: [], incomplete: true });
+    const host = await open({ rpc: { listRequests: () => answer() } });
+    const nothing = "Gerade wartet nichts auf dich.";
+    expect(texts(host)).toContain("Einige Chats konnten nicht geprüft werden. Dort können weitere Freigaben warten.");
+    expect(texts(host)).not.toContain(nothing);
+    answer = () => {
+      throw new Error("offline");
+    };
+    host.emitEvent("permission.replied", { type: "permission.replied", serverId: "local", data: {} });
+    await flushPromises();
+    expect(texts(host)).toContain("Offene Freigaben konnten nicht geladen werden: offline");
+    expect(texts(host)).not.toContain(nothing);
+    answer = () => ({ requests: [], incomplete: false });
+    host.emitEvent("form.created", { type: "form.created", serverId: "local", data: {} });
+    await flushPromises();
+    expect(texts(host)).toContain(nothing);
+  });
+
+  it("looks again when an approval was already answered elsewhere", async () => {
+    let requests = [approval("p1")];
+    const host = await open({
+      rpc: {
+        listRequests: () => ({ requests, incomplete: false }),
+        replyPermission: () => {
+          requests = [];
+          throw new Error("Diese Freigabe ist nicht mehr offen.");
+        },
+      },
+    });
+    findButton(host, "Einmal erlauben").onPress();
+    await flushPromises();
+    expect(texts(host)).toEqual(expect.arrayContaining(["Diese Freigabe ist nicht mehr offen.", "Gerade wartet nichts auf dich."]));
   });
 
   it("shows older runs step by step", async () => {

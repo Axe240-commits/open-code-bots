@@ -82,6 +82,43 @@ function createFacade(hub: Hub, first: Instance): Context {
     const failure = results.find((result) => result.status === "rejected");
     if (failure && results.every((result) => result.status === "rejected")) throw failure.reason;
   };
+  const entries = (answer: any): any[] => {
+    const data = answer?.data ?? answer;
+    if (!Array.isArray(data)) throw new Error(say("The response of the host is unusable."));
+    return data;
+  };
+  // The host lists what is open in a chat only at the location the chat runs in, and says nothing elsewhere.
+  const listEverywhere = async (list: (ctx: any) => Promise<any>): Promise<{ data: any[]; incomplete: boolean }> => {
+    const asked = live();
+    const answers = await Promise.allSettled(asked.map(async (instance) => entries(await list(instance.ctx))));
+    // Nothing can wait any more in a location that has closed in the meantime.
+    const failed = answers.filter((answer, index) => answer.status === "rejected" && asked[index]!.live) as PromiseRejectedResult[];
+    if (failed.length > 0 && answers.every((answer) => answer.status === "rejected")) throw failed[0]!.reason;
+    const items = new Map<unknown, unknown>();
+    for (const answer of answers) if (answer.status === "fulfilled") for (const item of answer.value) if (!items.has(item?.id)) items.set(item?.id, item);
+    return { data: [...items.values()], incomplete: failed.length > 0 };
+  };
+  const permissionCalls: Record<string, (...args: any[]) => Promise<unknown>> = {
+    list: (input) => listEverywhere((ctx) => ctx.permission.list(input)),
+    /** The open location that has this request, so that it is checked and answered at the same place. */
+    locate: async (sessionID: string, requestID: string) => {
+      const read = async (instance: Instance) =>
+        entries(await (instance.ctx as any).permission.list({ sessionID })).find((item) => item?.id === requestID && item.sessionID === sessionID) ?? null;
+      const asked = live();
+      const found = await Promise.allSettled(asked.map(read));
+      const holders = asked.filter((_instance, index) => found[index]!.status === "fulfilled" && (found[index] as PromiseFulfilledResult<unknown>).value);
+      const failed = found.find((answer, index) => answer.status === "rejected" && asked[index]!.live) as PromiseRejectedResult | undefined;
+      if (holders.length === 0 && failed) throw failed.reason;
+      if (holders.length > 1) return "several";
+      const [holder] = holders;
+      if (!holder) return null;
+      return {
+        read: () => read(holder),
+        live: () => holder.live,
+        reply: (decision: string) => (holder.ctx as any).permission.reply({ sessionID, requestID, decision }),
+      };
+    },
+  };
   // Domains whose registrations and reloads belong to every open location.
   const shared = (domain: "agent" | "skill" | "tool" | "permission") =>
     new Proxy({} as any, {
@@ -112,6 +149,7 @@ function createFacade(hub: Hub, first: Instance): Context {
             await Promise.all(live().map((instance) => (instance.ctx as any)[domain].reload()));
           };
         }
+        if (domain === "permission" && typeof property === "string" && Object.hasOwn(permissionCalls, property)) return permissionCalls[property];
         const target = current()[domain];
         const value = target[property];
         return typeof value === "function" ? value.bind(target) : value;
@@ -122,6 +160,13 @@ function createFacade(hub: Hub, first: Instance): Context {
     skill: shared("skill"),
     tool: shared("tool"),
     permission: shared("permission"),
+    session: new Proxy({} as any, {
+      get(_target, property) {
+        const session = current().session;
+        if (property !== "form") return session[property];
+        return { ...session.form, list: (input: unknown) => listEverywhere((ctx) => ctx.session.form.list(input)) };
+      },
+    }),
     event: {
       // Every location receives the events of all of them, so one stream is enough. It ends with the location
       // that carries it; the caller then subscribes again through another one.

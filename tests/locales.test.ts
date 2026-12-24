@@ -16,7 +16,7 @@ const GERMAN = /[äöüßÄÖÜ„]|\b(der|die|das|und|nicht|kein|keine|wird|bit
 function guiStrings() {
   const keys: string[] = [];
   const texts: string[] = [];
-  for (const file of ["gui/init.ts", "src/gui/helpers.ts", "src/gui/notifications.ts", "src/gui/runs.ts"]) {
+  for (const file of ["gui/init.ts", "src/gui/helpers.ts", "src/gui/notifications.ts", "src/gui/runs.ts", "src/gui/requests.ts"]) {
     const code = fs.readFileSync(path.resolve(import.meta.dirname, "..", file), "utf8");
     const visit = (node: ts.Node): void => {
       if (ts.isCallExpression(node) && node.expression.getText() === "t" && ts.isStringLiteral(node.arguments[0]!)) {

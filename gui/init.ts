@@ -17,6 +17,7 @@ import {
 import { formatNumber, localeId, t, useI18n } from "../src/gui/i18n.js";
 import { handlePermissionAsked, type PermissionNotification } from "../src/gui/notifications.js";
 import { costLabel, formatTime, outcomeStatus, reasonLabel, runDuration, triggerLabel, usageSummary } from "../src/gui/runs.js";
+import { requestDetails, requestTitle } from "../src/gui/requests.js";
 import { EMPTY_META, refreshAgents } from "../src/gui/state.js";
 import { PRESETS } from "../src/permissions.js";
 import { templateGroups, type AgentTemplate } from "../src/templates.js";
@@ -28,6 +29,8 @@ import type {
   Effect,
   MetaView,
   ModelOption,
+  OpenRequest,
+  PermissionDecision,
   PresetId,
   RunInfo,
   TeamInput,
@@ -160,6 +163,11 @@ export default plugin.defineWindow((ctx) => {
     runsFileError: null as string | null,
     runsShown: RUNS_PER_PAGE,
     openRunId: null as string | null,
+    requests: [] as OpenRequest[],
+    requestsLoaded: false,
+    /** Some chats could not be asked; more may be waiting there. */
+    requestsIncomplete: false,
+    requestsError: null as string | null,
     view: { mode: "list" } as Screen,
     error: null as string | null,
     busyId: null as string | null,
@@ -299,6 +307,35 @@ export default plugin.defineWindow((ctx) => {
     }
     shownRunLoad = current;
     if (shown() !== before) notify();
+  }
+
+  let requestLoads = 0;
+  let shownRequestLoad = 0;
+
+  async function loadRequests() {
+    const current = ++requestLoads;
+    const shown = () => JSON.stringify([state.requests, state.requestsLoaded, state.requestsIncomplete, state.requestsError]);
+    let before: string;
+    try {
+      const result = await rpcCall<{ requests?: OpenRequest[]; incomplete?: boolean }>("listRequests");
+      if (current < shownRequestLoad) return;
+      before = shown();
+      state.requests = Array.isArray(result?.requests) ? result.requests : [];
+      state.requestsIncomplete = result?.incomplete === true;
+      state.requestsError = null;
+      state.requestsLoaded = true;
+    } catch (err) {
+      if (current < shownRequestLoad) return;
+      before = shown();
+      state.requestsError = errorMessage(err);
+    }
+    shownRequestLoad = current;
+    if (shown() !== before) notify();
+  }
+
+  function loadControl() {
+    void loadRuns();
+    void loadRequests();
   }
 
   function baseDirectory(): string {
@@ -906,12 +943,36 @@ export default plugin.defineWindow((ctx) => {
     if (!opened) throw new Error(t("The chat could not be opened."));
   }
 
-  async function openRunChat(run: RunInfo) {
-    await withBusy(`run:${run.id}`, async () => {
-      const res = await Server.RequestAsync("GET", `/api/session/${encodeURIComponent(run.sessionID)}`, undefined, { server: "local" });
+  async function answerRequest(request: OpenRequest, decision: PermissionDecision) {
+    if (request.type !== "permission") return;
+    await withBusy(`request:${request.id}`, async () => {
+      if (decision === "always") {
+        const confirmed = await Dialog.ConfirmAsync({
+          title: t("Always allow?"),
+          body: [
+            t("OpenCode then no longer asks for the following in the project of this folder. This also applies to other agents and chats there."),
+            t("Folder: {{directory}}", { directory: request.directory ?? "" }),
+            ...request.save.map((rule) => `• ${request.action}: ${rule}`),
+          ].join("\n"),
+          confirmLabel: t("Always allow"),
+          destructive: true,
+        });
+        if (!confirmed) return;
+      }
+      try {
+        await rpcCall("replyPermission", { sessionID: request.sessionID, id: request.id, token: request.token, decision });
+      } finally {
+        await loadRequests();
+      }
+    });
+  }
+
+  async function openSessionChat(id: string, sessionID: string) {
+    await withBusy(id, async () => {
+      const res = await Server.RequestAsync("GET", `/api/session/${encodeURIComponent(sessionID)}`, undefined, { server: "local" });
       if (res.status === 404) throw new Error(t("This chat no longer exists."));
       if (!res.ok) throw new Error(t("The chat could not be checked: {{error}}", { error: res.error || String(res.status) }));
-      openTab(run.sessionID);
+      openTab(sessionID);
     });
   }
 
@@ -1307,12 +1368,16 @@ export default plugin.defineWindow((ctx) => {
 
   // All starts and ends; the server records the run from the same event, so it is asked once more a little later.
   Server.OnEvent("session.execution.", { server: "local" }).Connect(() => {
-    void loadRuns();
+    loadControl();
     void (async () => {
       await task.wait(2);
-      await loadRuns();
+      loadControl();
     })();
   });
+
+  for (const prefix of ["permission.", "form."]) {
+    Server.OnEvent(prefix, { server: "local" }).Connect(() => void loadRequests());
+  }
 
   Server.OnEvent("permission.asked", { server: "local" }).Connect((event) => {
     void handlePermissionAsked({
@@ -1353,7 +1418,7 @@ export default plugin.defineWindow((ctx) => {
   Server.Connected.Connect((connected) => {
     if (connected) {
       void refresh(false);
-      void loadRuns();
+      loadControl();
     }
     notify();
   });
@@ -1780,7 +1845,7 @@ export default plugin.defineWindow((ctx) => {
           ]),
       hasChat
         ? ui.row({ w: "full" }, [
-            ui.button({ text: t("Open chat"), size: "small", variant: "neutral", disabled: state.busyId === `run:${run.id}`, onPress: () => void openRunChat(run) }),
+            ui.button({ text: t("Open chat"), size: "small", variant: "neutral", disabled: state.busyId === `run:${run.id}`, onPress: () => void openSessionChat(`run:${run.id}`, run.sessionID) }),
           ])
         : ui.text(t("Subtasks run in a temporary chat that is deleted afterwards."), { size: 11, color: "text-weaker", wrap: true }),
     ]);
@@ -1829,10 +1894,78 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
+  function renderRequest(request: OpenRequest): UiNode {
+    const team = request.teamId ? state.teams.find((item) => item.id === request.teamId) : undefined;
+    const agent = request.agentId ? state.agents.find((item) => item.id === request.agentId) : undefined;
+    const emoji = request.kind === "team" ? team?.emoji || "👥" : agent?.emoji || "🤖";
+    const origin = [...(request.kind === "member" && team ? [team.name] : []), ...(request.subagent ? [t("Subagent")] : [])];
+    const disabled = !!state.busyId;
+    // The last answer of the server is outdated; allowing waits until it can be asked again.
+    const stale = !!state.requestsError;
+    const code = (text: string) =>
+      ui.box({ w: "full", maxH: 220, scrollY: true, fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 8, pad: 8 }, [
+        ui.text(text, { size: 11, mono: true, selectable: true, wrap: true }),
+      ]);
+    return ui.frame({ key: `request-${request.id}`, w: "full", fill: "surface-1", border: "status-warning", borderWidth: 1, radius: 10, pad: 10, gap: 8 }, [
+      ui.row({ w: "full", gap: 8, align: "center" }, [
+        ui.text(emoji, { size: 18 }),
+        ui.col({ gap: 2, grow: 1, minW: 0 }, [
+          ui.text([request.name || t("Unnamed"), ...origin].join(" · "), { weight: "semibold", size: 13, truncate: true }),
+          ui.text(requestTitle(request), { size: 12, color: "text-weak", wrap: true }),
+        ]),
+      ]),
+      request.directory ? ui.text(t("Folder: {{directory}}", { directory: request.directory }), { size: 11, color: "text-weaker", wrap: true }) : null,
+      request.type === "permission" && request.message ? ui.text(request.message, { size: 12, color: "text-weak", wrap: true }) : null,
+      ...requestDetails(request).flatMap((item) => [ui.text(item.label, { size: 11, color: "text-weaker", wrap: true }), code(item.text || "–")]),
+      request.type === "permission" && request.action === "subagent"
+        ? ui.text(t("A subagent has its own permissions. It may do things without asking that this agent would have to ask for."), { size: 11, color: "status-warning", wrap: true })
+        : null,
+      request.type === "permission" && !request.reviewable
+        ? ui.text(t("Not everything can be shown here. Open the chat to allow this."), { size: 11, color: "status-warning", wrap: true })
+        : null,
+      ui.row({ w: "full", gap: 6, wrap: true, align: "center" }, [
+        ...(request.type === "permission"
+          ? [
+              request.reviewable ? ui.button({ text: t("Allow once"), size: "small", variant: "contrast", disabled: disabled || stale, onPress: () => void answerRequest(request, "once") }) : null,
+              request.reviewable && request.save.length > 0 ? ui.button({ text: t("Always allow …"), size: "small", variant: "neutral", disabled: disabled || stale, onPress: () => void answerRequest(request, "always") }) : null,
+              ui.button({ text: t("Reject"), size: "small", variant: "danger", help: t("This usually ends the run."), disabled, onPress: () => void answerRequest(request, "reject") }),
+            ]
+          : []),
+        ui.button({
+          text: request.type === "form" ? t("Answer in chat") : t("Open chat"),
+          size: "small",
+          variant: request.type === "form" ? "contrast" : "ghost-muted",
+          disabled,
+          onPress: () => void openSessionChat(`request:${request.id}`, request.sessionID),
+        }),
+      ]),
+    ]);
+  }
+
+  function renderRequests(): UiNode {
+    const warning = state.requestsError
+      ? errorBanner(t("Open approvals could not be loaded: {{error}}", { error: state.requestsError }))
+      : state.requestsIncomplete
+        ? errorBanner(t("Some chats could not be checked. More approvals may be waiting there."))
+        : null;
+    const empty = !state.requestsLoaded ? (state.requestsError ? null : t("Looking for open approvals …")) : warning ? null : t("Nothing is waiting for you.");
+    return ui.col({ w: "full", gap: 8, px: 12, pt: 10 }, [
+      errorBanner(),
+      ui.text(t("Needs you"), { weight: "semibold", size: 13 }),
+      warning,
+      ...state.requests.map(renderRequest),
+      state.requests.length === 0 && empty ? ui.text(empty, { size: 12, color: "text-weak", wrap: true }) : null,
+    ]);
+  }
+
   function renderControlCenter(): UiNode {
+    return ui.col({ w: "full" }, [renderRequests(), renderRuns()]);
+  }
+
+  function renderRuns(): UiNode {
     const failed = state.runsLoadError ? errorBanner(t("The run history could not be loaded: {{error}}", { error: state.runsLoadError })) : null;
     if (!state.runsLoaded) {
-      if (failed) return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [errorBanner(), failed]);
+      if (failed) return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [failed]);
       return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading runs …"), { size: 12, color: "text-weak" })]);
     }
     const running = state.runs.filter((run) => run.outcome === "running");
@@ -1842,7 +1975,6 @@ export default plugin.defineWindow((ctx) => {
     const title = (text: string) => ui.text(text, { weight: "semibold", size: 13 });
     const empty = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
     return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [
-      errorBanner(),
       failed,
       state.runsFileError ? errorBanner(t("The run history file cannot be used right now: {{error}}", { error: state.runsFileError })) : null,
       title(stale ? t("Running at the last update") : t("Running now")),
@@ -1868,11 +2000,13 @@ export default plugin.defineWindow((ctx) => {
   function renderListBody(): UiNode {
     // An outdated number would look current on the tab.
     const running = state.runsLoadError ? 0 : state.runs.filter((run) => run.outcome === "running").length;
+    const waiting = state.requestsError ? 0 : state.requests.length;
+    const badge = waiting > 0 ? t("{{count}} open", { count: `${waiting}${state.requestsIncomplete ? "+" : ""}` }) : running > 0 ? String(running) : "";
     const headActions: UiNode[] = [];
     if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "cloud-upload", label: t("Import agent"), variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));
     }
-    headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => { void refresh(true); void loadRuns(); } }));
+    headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => { void refresh(true); loadControl(); } }));
     if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "plus", label: t("New agent"), variant: "neutral", size: "small", onPress: () => startNew() }));
     } else if (state.tab === "teams") {
@@ -1887,7 +2021,7 @@ export default plugin.defineWindow((ctx) => {
           items: [
             { id: "agents", label: t("Agents"), badge: String(state.agents.length) },
             { id: "teams", label: "Teams", badge: String(state.teams.length) },
-            { id: "control", label: t("Control center"), ...(running > 0 ? { badge: String(running) } : {}) },
+            { id: "control", label: t("Control center"), ...(badge ? { badge } : {}) },
           ],
           value: state.tab,
           variant: "underline",
@@ -2458,11 +2592,11 @@ export default plugin.defineWindow((ctx) => {
   // ---------- boot & polling ----------
 
   void refresh(true);
-  void loadRuns();
+  loadControl();
 
   async function pollLoop() {
     await task.wait(30);
-    void loadRuns();
+    loadControl();
     if (!state.saving && !state.boardSaving && !state.busyId) await refresh(false);
     void pollLoop();
   }
