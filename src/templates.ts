@@ -1,4 +1,5 @@
 import { DEFAULT_CUSTOM_PERMISSIONS } from "./permissions.js";
+import { TEMPLATE_TEXTS_EN } from "./templates.en.js";
 import type { AgentInput } from "./types.js";
 
 export type AgentTemplate = {
@@ -713,7 +714,7 @@ Arbeite wie ein Projektkoordinator:
 - Keine Endlosschleifen und keine unnötigen Delegationen. Maximal 8 Delegationen pro Team-Chat (zurückgesetzt bei runTeam und stopTeam).
 - Bleibe bei der Sache: keine Nebenbaustellen, keine ungefragten großen Umbauten.
 - Frage nur nach, wenn eine Entscheidung wirklich blockierend ist.
-- Antworte in der Sprache des Nutzers, standardmäßig Deutsch.`,
+- Antworte in der Sprache des Nutzers.`,
       runPrompt: "Zerlege die Aufgabe in klare Teilaufgaben, priorisiere sie und liefere einen konkreten Umsetzungsplan mit Verantwortlichkeiten. Wenn du in einem Team bist, delegiere passende Teilaufgaben an die Mitglieder und fasse die Ergebnisse zu einem Gesamtergebnis zusammen.",
       model: null,
       directory: null,
@@ -893,12 +894,46 @@ for (const template of TEMPLATES) {
 
 export const TEMPLATE_GROUP_ORDER = ["Allgemein", "Entwicklung", "Recherche & Analyse", "Projekt & Planung", "Doku & Kommunikation"];
 
-export const TEMPLATE_GROUPS: { category: string; templates: AgentTemplate[] }[] = (() => {
+export type TemplateGroup = { category: string; templates: AgentTemplate[] };
+
+export const TEMPLATE_GROUPS: TemplateGroup[] = (() => {
   const categories = Array.from(new Set([...TEMPLATE_GROUP_ORDER, ...TEMPLATES.map((template) => template.category)]));
   return categories
     .map((category) => ({ category, templates: TEMPLATES.filter((template) => template.category === category) }))
     .filter((group) => group.templates.length > 0);
 })();
+
+function englishTemplate(template: AgentTemplate): AgentTemplate {
+  const texts = TEMPLATE_TEXTS_EN[template.id];
+  if (!texts) return template;
+  const { agent } = template;
+  return {
+    ...template,
+    category: texts.category,
+    name: texts.name,
+    tagline: texts.tagline,
+    description: texts.description,
+    agent: {
+      ...agent,
+      name: texts.agentName ?? texts.name,
+      description: texts.agentDescription,
+      task: texts.task,
+      runPrompt: texts.runPrompt,
+      customSkills: texts.skill ? [texts.skill] : agent.customSkills,
+      routine: agent.routine ? { ...agent.routine, prompt: texts.routinePrompt ?? texts.runPrompt } : null,
+    },
+  };
+}
+
+const TEMPLATE_GROUPS_EN: TemplateGroup[] = TEMPLATE_GROUPS.map((group) => {
+  const templates = group.templates.map(englishTemplate);
+  return { category: templates[0]?.category ?? group.category, templates };
+});
+
+/** The templates in German for a German interface, otherwise in English. */
+export function templateGroups(locale: string): TemplateGroup[] {
+  return locale === "de" ? TEMPLATE_GROUPS : TEMPLATE_GROUPS_EN;
+}
 
 export const DEFAULT_ROUTINE = {
   prompt: DEFAULT_ROUTINE_PROMPT,

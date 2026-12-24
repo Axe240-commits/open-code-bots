@@ -1,12 +1,12 @@
 # Projektstatus – OpenCode Bots
 
-Stand: 23.12.2026
+Stand: 24.12.2026
 
 ## Kurzüberblick
 
 Das Agent-Sidebar-Plugin ist funktionsfähig und aktiv in OpenCode Desktop geladen. Der Code liegt im Git-Repo `~/Projekte/open-code-bots`; der bisherige Plugin-Pfad `~/.config/opencode/plugins/agent-sidebar` ist ein Symlink darauf. Laufende Daten (Agenten, Teams, Memory, Skills) bleiben unverändert unter `~/.config/opencode/agent-sidebar/`.
 
-GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich, noch ohne ersten Push – erst nach Review und grüner Quality-Chain).
+GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich).
 
 ## Was fertig ist
 
@@ -17,17 +17,19 @@ GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich, noch oh
 - **Modell & Arbeitsordner:** pro Agent erbbar oder fest inkl. Variante; Arbeitsordner mit Ordnerauswahl
 - **Skills:** globale Skills auswählen, eigene Skills pro Agent (id `as-<agent>-<skill>`); pro Agent sind nur die zugewiesenen Skill-IDs erlaubt, ein benutzerdefiniertes `deny` bleibt autoritativ
 - **Memory (einfach):** `memory/<agent-id>.md` pro Agent, Tool `agent_sidebar_memory` (`read`/`append`/`replace`), Injektion in die Agent-Anweisungen
-- **Rechte:** Presets `readonly`, `review`, `cautious`, `balanced`, `autonomous`, `custom`; `readonly` und `review` sind fail-closed und erlauben Shell nur über eine geprüfte Allowlist (Lese-Befehle, im Review-Preset zusätzlich Projekt-Tests); alles andere fragt nach oder ist verboten. Autonom guardet Secrets, Ordner-Grenzen, Destruktives und Außenwirkungen
+- **Rechte:** Presets `readonly`, `review`, `cautious`, `balanced`, `autonomous`, `custom`; `readonly` und `review` sind fail-closed und erlauben Shell nur über eine geprüfte Allowlist (Lese-Befehle, im Review-Preset zusätzlich Projekt-Tests); alles andere fragt nach oder ist verboten. Autonom fragt bei Dateizugriff außerhalb des Ordners, geschützten Dateien (read/grep) und bekannten riskanten Shell-Mustern nach; andere Shell-Befehle laufen ohne Nachfrage
 - **Routinen:** eine Routine pro Agent über OpenCode-Automations (Cron/Intervall), pausieren/fortsetzen über die GUI, nächster Lauf; unveränderte Routinen werden beim Speichern nicht neu angelegt. Der installierte Server-Adapter (`@opencode/plugin@2.6.7`) bietet nur `automation.create/list/delete` – kein `pause/resume/get`. Der Server ermittelt den Pausenzustand über `list` (dreiwertig) und verweigert Routineänderungen oder `newChat` bei pausierter oder unbestimmbarer Routine, statt den Pausenzustand zu verlieren; unverwandte Felder bleiben speicherbar, aktive Routinen funktionieren normal
 - **Teams:** Mitglieder + Lead, Team-Board (`BOARD.md`), Nachrichten (`MESSAGES.md`), Delegation (max. 8 pro Team-Chat, zurückgesetzt bei `runTeam`/`stopTeam`, eigene Delegationssessions), ein dauerhafter Team-Chat; Lead erhält Team-Werkzeuge
 - **Benachrichtigungen:** Fertig/Fehler/Freigabe über OpenCode-Notifications, Team-Mitglieds-Fertigmeldungen werden während Team-Läufen unterdrückt
 - **Chats:** „Chat öffnen“, „Neuer Chat“ (alte Session bleibt in `previousSessions`, frische Session mit gleichem Modell/Ordner/Agent; Routine wird auf die neue Session umgestellt), „Frühere Chats (n)“ über `listChats`
 - **Hindsight:** separates, produktives Plugin unter `~/.config/opencode/plugins/hindsight` (nicht in diesem Repo); Banken pro Bot `opencode-<agent-id>` mit `per_agent_pattern: "^bot-"`; **keine** zweite Bridge in diesem Plugin
 
+- **Sprache:** Oberfläche, Vorlagen und Avatarnamen folgen der OpenCode-Sprache (Deutsch, sonst Englisch; `locales/`, `src/templates.en.ts`). Offen: Meldungen des Server-Teils (`src/index.ts` u. a.) und die internen Anweisungen an Agenten sind noch deutsch; Klicktest der englischen Oberfläche in OpenCode Desktop
+
 ### Projektinfrastruktur
 
-- Git-Repo mit vorbereitetem Erststand (noch nicht gepusht, bis Review und CI-Gate erfüllt sind)
-- Tests: 456 Vitest-Tests in 37 Dateien (`tests/`), alle grün; davon 72 Server-/RPC-/Tool-Tests in `tests/server.test.ts`, 24 Review-7-Tests, 19 Review-8-Tests, 19 Review-9-Tests, 19 Review-10-Tests, 17 Review-11-Tests, 11 Review-12-Tests, 16 Review-13-Tests, 13 Review-14-Tests, 11 Review-15-Tests, 11 Review-16-Tests, 13 Review-17-Tests, 10 Review-18-Tests, 12 Review-19-Tests, 9 Review-20-Tests, 12 Review-21-Tests, 9 Review-22-Tests und 8 Review-23-Tests und 8 Review-24-Tests und 8 Review-25-Tests und 6 Review-26-Tests und 4 Review-27-Tests und 4 Review-28-Tests und 4 Review-29-Tests und 2 Review-30-Tests und 2 Review-31-Tests und 2 Review-32-Tests 23 Review-33-Tests und 22 Tests zu Review 33–35 mit isoliertem Mock-Kontext (Vertrag `create/list/delete` des echten Adapters) und temporärem Datenverzeichnis; `tests/isolation.test.ts` prüft die Testisolation selbst; `tests/gui-plugin.test.ts` prüft Manifest/Exports/Icons und 18 GUI-Aktionen inklusive verspäteter Erfolgs-/Fehlerantworten, Skill-Dialogvalidierung, Import/Export inklusive Workspace-Fehler, Bestätigungsdialoge und abgelehnter Host-Capabilities
+- Git-Repo veröffentlicht; `main` ist geschützt, Änderungen nur per Pull Request mit grüner CI
+- Tests: 466 Vitest-Tests in 38 Dateien (`tests/`), alle grün; davon 73 Server-/RPC-/Tool-Tests in `tests/server.test.ts`, 24 Review-7-Tests, 19 Review-8-Tests, 19 Review-9-Tests, 19 Review-10-Tests, 17 Review-11-Tests, 11 Review-12-Tests, 16 Review-13-Tests, 13 Review-14-Tests, 11 Review-15-Tests, 11 Review-16-Tests, 13 Review-17-Tests, 10 Review-18-Tests, 12 Review-19-Tests, 9 Review-20-Tests, 12 Review-21-Tests, 9 Review-22-Tests und 8 Review-23-Tests und 8 Review-24-Tests und 8 Review-25-Tests und 6 Review-26-Tests und 4 Review-27-Tests und 4 Review-28-Tests und 4 Review-29-Tests und 2 Review-30-Tests und 2 Review-31-Tests und 2 Review-32-Tests 23 Review-33-Tests und 22 Tests zu Review 33–35 mit isoliertem Mock-Kontext (Vertrag `create/list/delete` des echten Adapters) und temporärem Datenverzeichnis; `tests/isolation.test.ts` prüft die Testisolation selbst; `tests/gui-plugin.test.ts` prüft Manifest/Exports/Icons und 18 GUI-Aktionen inklusive verspäteter Erfolgs-/Fehlerantworten, Skill-Dialogvalidierung, Import/Export inklusive Workspace-Fehler, Bestätigungsdialoge und abgelehnter Host-Capabilities
 - `npm run check`: `oxlint src tests gui` + `tsc --noEmit` (Server/Tests) + `tsc -p gui/tsconfig.json --noEmit` (Psychoscript-GUI) + `vitest run` grün
 - `.github/workflows/ci.yml`: Quality-Chain (Lint, Typecheck inkl. GUI, Tests), `npm audit --omit=dev --audit-level=high`, gitleaks-CLI mit voller Historie
 - `.gitleaks.toml`, fail-closed pre-commit-Hook (`scripts/githooks/pre-commit`), `core.hooksPath` lokal gesetzt
@@ -255,6 +257,8 @@ GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich, noch oh
   - **K165:** Nach einem fehlgeschlagenen Start mit bereits beigetretenen Ordnern sind deren Bots gesperrt, und im selben Prozess startet kein zweiter Datenstand.
   - **W183/W178:** Eine nicht gelistete Automation, die einem anderen Agenten zugeordnet ist, wird nie gelöscht; abgebrochene Grep-Freigaben werden entfernt bzw. begrenzt.
 - **Sechsunddreißigstreview (24.12.2026): Bootstrap-Commit freigegeben.** K163–K165 bestätigt. Bericht: `docs/reviews/2026-12-24-sechsunddreissigstreview.md`. Folgearbeit: W168–W171, W173, W174, W181, Rest von W183 (Zuordnungsprüfung auch in Save, `newChat` und Guard-Recovery) und fehlende Tests zu W178. W184 betrifft nur nie veröffentlichte Entwicklungsstände.
+- **Siebenunddreißigstreview (24.12.2026): Mehrsprachigkeit.** Freigabe zunächst verweigert wegen W185 (Preset „Autonom“ versprach zu viel Schutz). W185–W187, H1 und H4 sind behoben, H2 und H3 teilweise. Bericht: `docs/reviews/2026-12-24-siebenunddreissigstreview.md`.
+- **Achtunddreißigstreview (24.12.2026): Mehrsprachigkeit freigegeben.** Bericht: `docs/reviews/2026-12-24-achtunddreissigstreview.md`. Folgearbeit: Tests für Cache-Invalidierung, erhaltene Eingaben beim Sprachwechsel und Texte des Team-Löschdialogs (H2/H3); Validierungsschlüssel und fremde Fehlermeldungen im Fehlerbanner trennen (H5).
 - **Veröffentlicht (24.12.2026):** Bootstrap-Commit auf `main`, CI `quality` grün, Ruleset für `main` aktiv (PR-Pflicht, Status-Check, Schutz vor Force-Push und Löschen).
 - **Weiterhin offen:** Offen bleibt der manuelle Klicktest der Oberfläche in OpenCode Desktop.
 

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import type { AgentView, TeamView } from "../types.js";
 
 export type PermissionTarget = { kind: "team"; team: TeamView } | { kind: "agent"; agent: AgentView } | null;
@@ -29,7 +30,7 @@ export async function handlePermissionAsked(input: PermissionNotificationInput):
   if (!sessionID) return null;
   // W56: the real permission.asked payload carries the request ID in event.data.id.
   const requestID = String(input.event?.data?.id ?? input.event?.id ?? sessionID);
-  const action = String(input.event?.data?.action ?? "Aktion");
+  const action = String(input.event?.data?.action ?? t("Action"));
   const resources = Array.isArray(input.event?.data?.resources)
     ? input.event.data.resources.slice(0, 3).join(", ")
     : "";
@@ -61,14 +62,14 @@ export async function handlePermissionAsked(input: PermissionNotificationInput):
   let notification: PermissionNotification | null = null;
   if (team) {
     notification = {
-      title: `${team.emoji} Team „${team.name}“ braucht dich`,
+      title: t("{{emoji}} Team “{{name}}” needs you", { emoji: team.emoji, name: team.name }),
       message: `${action}${resources ? `: ${resources}` : ""}`,
       session: { server: input.serverID, id: sessionID },
       id: `as-team-perm-${requestID}`,
     };
   } else if (agent) {
     notification = {
-      title: `${agent.emoji} ${agent.name} braucht dich`,
+      title: t("{{emoji}} {{name}} needs you", { emoji: agent.emoji, name: agent.name }),
       message: `${action}${resources ? `: ${resources}` : ""}`,
       session: { server: input.serverID, id: sessionID },
       id: `as-perm-${requestID}`,

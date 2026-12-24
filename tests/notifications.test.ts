@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { handlePermissionAsked, type PermissionNotification } from "../src/gui/notifications.js";
+import { useI18n } from "../src/gui/i18n.js";
 import type { AgentView, TeamView } from "../src/types.js";
+import { hostI18n } from "./i18n.js";
+
+useI18n(hostI18n("de"));
 
 function team(overrides: Partial<TeamView> = {}): TeamView {
   return {

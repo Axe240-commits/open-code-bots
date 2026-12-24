@@ -1,187 +1,107 @@
 # OpenCode Bots
 
-Lokale Agenten- und Team-Leiste für OpenCode Desktop – ähnlich wie Grok Bot: Bots mit eigener Rolle, Modell, Arbeitsordner, Skills, Memory, Rechten, Routinen und eigenem Chat; Teams mit Lead, Board und Delegation.
+**English** · [Deutsch](README.de.md)
 
-Dieses Repository enthält das Plugin (`agent-sidebar`) sowie Projektplan, Status, Tests und CI.
+A local agents and teams sidebar for OpenCode Desktop. Create bots with their own role, model, working folder, skills, memory, permissions, routines and chat, and combine them into teams with a lead, a shared board and delegation.
 
-- **Plan & Roadmap:** [PLAN.md](PLAN.md)
-- **Aktueller Stand:** [STATUS.md](STATUS.md)
-- **Regeln für Mitwirkende/Agenten:** [AGENTS.md](AGENTS.md)
-- **Deployment & Merge-Weg:** [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- **Review-Berichte:** [docs/reviews/](docs/reviews/)
-- **GitHub:** <https://github.com/Axe240-commits/open-code-bots>
+This repository contains the plugin (`agent-sidebar`), its tests and CI. The project notes are in German: [roadmap](PLAN.md), [status](STATUS.md), [contributor rules](AGENTS.md), [deployment](docs/DEPLOYMENT.md) and [review reports](docs/reviews/).
 
-## Installation & Entwicklung
+## Installation
 
-**Voraussetzungen:** Node.js 22 LTS **ab 22.19.0** (empfohlen; getestet mit 22.23.5) oder eine von Vitest ausdrücklich unterstützte aktuelle LTS-Version (lokal getestet mit 26.13.1), npm und – für den lokalen Secret-Scan – [gitleaks](https://github.com/gitleaks/gitleaks) (getestet mit 8.30.1). Ohne gitleaks blockiert der pre-commit-Hook bewusst jeden Commit. Für die GUI wird OpenCode Desktop mit Psychoscript-Unterstützung benötigt (getestet mit **OpenCode 2.6.7**, Vertrag `1.23`, `@opencode/plugin` 2.6.7); das frühere Electron-`.cjs`-Bundle wird von OpenCode Desktop nicht mehr geladen.
+**You need:**
 
-Das Plugin liegt standardmäßig unter `~/.config/opencode/plugins/agent-sidebar` und ist in `~/.config/opencode/opencode.jsonc` unter `plugins` eingetragen. Der lokale Entwicklungsstand wird per Symlink eingebunden:
+- OpenCode Desktop with GUI plugin support (tested with **2.6.7**, contract `1.23`)
+- Node.js **22.19.0 or later** in the 22 LTS line (tested with 22.23.5), or 26 (tested with 26.13.1), and npm
+- [gitleaks](https://github.com/gitleaks/gitleaks), only if you want to commit with the repository's hook
 
 ```bash
-git clone https://github.com/Axe240-commits/open-code-bots.git ~/Projekte/open-code-bots
-cd ~/Projekte/open-code-bots
+git clone https://github.com/Axe240-commits/open-code-bots.git
+cd open-code-bots
 npm ci
-npm run check
-ln -s ~/Projekte/open-code-bots ~/.config/opencode/plugins/agent-sidebar
+mkdir -p ~/.config/opencode/plugins
+ln -s "$PWD" ~/.config/opencode/plugins/agent-sidebar
 ```
 
-Nützliche Befehle:
+Then add the plugin under `plugins` in `~/.config/opencode/opencode.jsonc` and restart OpenCode. OpenCode asks for permission and lists the capabilities the plugin requests.
 
-```bash
-npm run check      # lint + typecheck (Server + GUI) + test (Pflicht vor jedem Commit/Push)
-npm run lint       # oxlint (src, tests, gui)
-npm run typecheck  # tsc --noEmit + tsc -p gui/tsconfig.json --noEmit
-npm test           # vitest run
-```
+## Language
 
-Nach Änderungen an der GUI (Zero-Build unter `gui/`, Manifest `plugin.toml`): in OpenCode **Einstellungen → Extensions → Plugins → Reload**; bei geändertem Datei-Hash fragt OpenCode erneut um Erlaubnis und listet die angeforderten Capabilities. Die GUI-Quellen werden von OpenCode Desktop direkt geladen, ein separates Bundle gibt es nicht mehr.
+The interface follows OpenCode's language setting: German for a German interface, English for every other language. To add a language, add `locales/<id>.json` with the same keys as `locales/en.json`. The agent templates exist in English and German.
 
-Host-Test gegen einen isolierten echten OpenCode-Server (keine Modellaufrufe, keine eigenen Daten): `npm run test:host`
+Error messages from the server part of the plugin are still in German.
 
-Secret-Scan lokal aktivieren (einmalig pro Clone):
+## Opening it
 
-```bash
-git config core.hooksPath scripts/githooks
-```
+- **Title bar:** the **Agents** button (brain icon)
+- **Command palette:** "Open agents panel" (default shortcut `Cmd/Ctrl+Alt+A`)
+- **Side panel `+` menu:** **Agents**
 
-## Öffnen
+## Features
 
-- **Titlebar / Sidebar-Fußzeile:** Button **Agents** (Gehirn-Icon)
-- **Befehlspalette:** „Agents-Panel öffnen“ (Standard-Shortcut: `Cmd/Ctrl+Alt+A`)
-- **Side-Panel `+`-Menü:** Eintrag **Agents** (als primäre Aktion)
-- Der Shortcut lässt sich in OpenCode unter Einstellungen → Tastenkürzel ändern.
+### Agents
 
-## Funktionen
+- Create, edit, duplicate, delete, export and import agents (JSON)
+- 14 templates, including Repo Reviewer, Test Writer, Bug Hunter, Research Scout, Data Analyst, Release Planner and Team Lead
+- 18 animated avatars, or an emoji
+- Model (including thinking variant) and working folder per agent
+- Skills: choose existing OpenCode skills or write custom ones; an agent can only use the skills assigned to it
+- Memory: one file per agent, loaded automatically; the agent can extend it with the `agent_sidebar_memory` tool
+- One permanent chat per agent; **New chat** starts a fresh session and keeps the earlier ones
+- **Run now** sends the agent its stored task
+- Notifications when a run finishes, fails or needs your approval
 
-### Agenten
+### Permissions
 
-- Agenten anlegen, bearbeiten, duplizieren, löschen, exportieren und importieren (JSON)
-- **Vorlagen** beim Erstellen, nach Gruppen sortiert (14 Stück):
-  - **Allgemein:** Leerer Agent
-  - **Entwicklung:** Repo-Reviewer (prüft Code/Änderungen, ändert nichts), Test-Schreiber (ergänzt fehlende Tests und führt sie aus), Bug-Jäger (reproduziert Fehler, findet Ursache und behebt sie), Code-Aufräumer (refaktoriert in kleinen, sicheren Schritten), Sicherheitsprüfer (prüft auf Secrets/Injection/unsichere Konfiguration)
-  - **Recherche & Analyse:** Recherche-Bote (Web-Recherche mit Quellen, Nur-Lesen), Beobachter (überwacht Webseite/Preis/Thema über Memory, Routine vorbereitet), Daten-Analyst (analysiert CSV/JSON/Tabellen im Arbeitsordner)
-  - **Projekt & Planung:** Projekt-Bericht (Statusbericht, Routine für Montag vorbereitet), Release-Planer (Versionsvorschlag, Release Notes, Veröffentlichungs-Checkliste), Team-Lead (koordiniert Teams, delegiert Teilaufgaben und führt Ergebnisse zusammen)
-  - **Doku & Kommunikation:** Doku-Pfleger (hält README & Doku aktuell), Code-Erklärer (erklärt Aufbau, Dateien und Abläufe verständlich)
-- **Animierte SVG-Avatare:** 18 eigene Motive unter `icons/avatar-*.svg` (jeweils mit eigener SMIL-Bewegungsart: schweben, kreisen, pulsieren, aufsteigen, rotieren, wirbeln, scannen; bei `prefers-reduced-motion` hält der Host sie am Anfangsframe an). Im Editor frei wählbar, Emoji bleibt als Alternative/Fallback erhalten. Die Oberfläche nutzt die semantischen Theme-Tokens und `ui.*`-Bausteine der OpenCode-Desktop-Plugin-API (Psychoscript).
-- **Agenten-Ansicht:** Karten mit Avatar, Name, Status-Badge, Kurzbeschreibung sowie Status/Routine/Skill-Anzahl. **Details** öffnet den vollständigen Editor, **Neuer Chat** startet eine frische Session, der Blitz startet „Jetzt ausführen“, **Mehr** öffnet das Aktionsmenü; Klick auf Avatar/Name öffnet den Chat.
-- **Modell pro Agent:** erben oder fest wählen (inkl. Denk-Variante)
-- **Arbeitsordner** pro Agent (mit Ordner-Auswahl auf dem Desktop)
-- **Skillset:** vorhandene OpenCode-Skills auswählen und eigene Skills direkt im Editor anlegen (Name, ID, Beschreibung, Inhalt). Pro Agent sind ausschließlich die zugewiesenen Skill-IDs nutzbar; nicht zugewiesene Skills werden auch bei benutzerdefinierten Rechten nicht freigeschaltet.
-- **Memory:** eigene Memory-Datei pro Agent unter `memory/<agent-id>.md`, wird automatisch in seine Anweisungen geladen. Der Agent kann sie über das Tool `agent_sidebar_memory` lesen und ergänzen (`read`, `append`, `replace`). Strukturierte Einträge, Browser und Hindsight-Schalter sind für Phase 3 geplant.
-- **Chat:** Klick auf einen Agenten öffnet den bestehenden dauerhaften Chat-Tab. **Neuer Chat** legt eine frische Session an und bewahrt den alten Verlauf; über **Frühere Chats** im `⋯`-Menü lassen sich alte Sessions wieder öffnen.
-- **Jetzt ausführen:** Blitz-Button sendet den hinterlegten Auftrag („Auftrag für Jetzt ausführen“) an den Agenten und öffnet den Chat.
-- **Status:** Bereit / Arbeitet … / Braucht dich (offene Freigabe oder Formular) / Fertig / Fehler; Benachrichtigungen über OpenCodes Notification-System, wenn ein Lauf fertig ist oder eine Freigabe wartet.
-
-### Rechte
-
-Presets:
-
-| Preset | Verhalten |
+| Preset | Behavior |
 | --- | --- |
-| 📖 Nur Lesen | Lesen/Suchen/Web erlaubt. Shell hat die Grundregel `ask` (fail-closed ohne Hook); der Permission-Hook erlaubt nur geprüfte Lese-Befehle (`git status`, metadata-only `git log/diff` ohne Pfadauswahl sowie `git show` ausschließlich ohne Objektargumente und ohne inhaltsliefernde Flags, `ls`, `pwd`, `wc`, `date`) und verbietet alles andere. Schreiben ist gesperrt. **Secret-Schutz:** Lesen von `.env`, Schlüsseldateien, Credentials und geschützten Ordnern fragt nach (Groß-/Kleinschreibung egal, `.env.example` bleibt lesbar), ebenso eine gezielte Suche darin; bei Suchen über ganze Ordner werden Treffer aus geschützten Dateien ausgeblendet. Am echten Host geprüft (OpenCode 2.6.7). Gilt für alle Voreinstellungen außer „Benutzerdefiniert“; Shell-Befehle in „Vorsichtig“, „Ausgewogen“ und „Autonom“ sowie Dateinamen in Glob-Ergebnissen sind davon nicht erfasst. Git-Auswahlen mit explizitem Objekt-/Pfadargument und inhaltsliefernde Diff-/Patch-/`--check`-Optionen sind nie automatisch erlaubt, weil sich aus dem Text allein nicht sicher ableiten lässt, ob eine Datei oder ein Verzeichnis gemeint ist. |
-| 🔎 Review (Git & GitHub) | Wie „Nur Lesen“, zusätzlich ohne Nachfrage: geprüfte lesende `gh`-Befehle (`pr view`, `issue list`, `run view`, … – ohne `auth`, ohne Token-Optionen; `gh api` nur GET mit vollständiger Options-Allowlist) und Projekt-Tests/-Prüfungen (exakt `npm test`, `npm run test/check/lint/typecheck/check:whitespace`, `npx tsc --noEmit`, `npx vitest run` mit erlaubten Reportern, `npx oxlint` mit erlaubten Formaten; ohne `--fix` oder Snapshot-Updates). Git-Argumente werden pro Unterbefehl positiv geprüft (keine externen Dateivergleiche, keine Secret-Pfade, keine Glob-/Verzeichnisauswahlen, keine expliziten Pfad-/Objektauswahlen und keine inhaltsliefernden Diff-/Patch-/`--check`-Optionen; automatisch erlaubt sind nur reine Metadaten-Diffs ohne Pfadauswahl, `git show` ohne Objektargumente und ohne Referenzgruppen-Optionen (`--all`, `--branches`, `--tags`, `--remotes`; implizites HEAD) sowie Metadaten-Logs). Alle anderen Shell-Befehle – auch harmlos wirkende Schreiboperationen wie `mv`, `cp`, `touch`, `git restore` – fragen nach. Standard für Repo-Reviewer und den Projekt-Reviewer-Bot. |
-| 🛡️ Vorsichtig | Lesen erlaubt, Schreiben/Shell/Web fragen nach |
-| ⚖️ Ausgewogen (Standard) | Lesen + Web frei, Schreiben/Shell/Subagents fragen nach |
-| 🚀 Autonom | Arbeitet im Arbeitsordner ohne Rückfragen; Schutzregeln: Secrets (`.env`, Keys), Zugriff außerhalb des Ordners, destruktive Befehle (`rm`, `sudo`, `dd`, `git reset --hard`, Force-Push, Pipe zu Shell …) und Außenwirkungen (posten/senden/veröffentlichen/kaufen) fragen weiterhin nach |
-| 🧰 Benutzerdefiniert | Rechte pro Bereich (Lesen, Bearbeiten, Shell, Web, Subagents, Skills) selbst setzen |
+| 📖 Read only | Reading, searching and web are allowed. The shell only runs vetted read commands; writing is blocked. |
+| 🔎 Review (Git & GitHub) | Like Read only, plus vetted read-only `gh` commands and project tests/checks. Other shell commands ask first. |
+| 🛡️ Cautious | Reading is allowed; writing, shell and web ask first. |
+| ⚖️ Balanced (default) | Reading and web are free; writing, shell and subagents ask first. |
+| 🚀 Autonomous | Works in its folder without asking. Known risky commands (e.g. `rm`, `sudo`, `git push`, `npm publish`) and file access outside the folder still ask first; other shell commands do not. |
+| 🧰 Custom | Set each area yourself. |
 
-### Routinen
+In every preset except Custom, reading `.env` files, keys and credentials asks first, and matches from such files are hidden in searches across folders. **Limits:** this does not cover shell commands such as `cat .env` in Cautious, Balanced and Autonomous, or file names in glob results.
 
-- Pro Agent optional: Zeitplan (Cron-Ausdruck oder Intervall) + Auftrag
-- Nutzt OpenCodes eingebaute Automations; läuft, solange OpenCode läuft
-- Vorbereitete Vorlagen sind standardmäßig deaktiviert und werden mit einem Schalter aktiviert
-- Routine in der Agenten-Liste pausieren/fortsetzen über das `⋯`-Menü (clientseitige Automation-Schnittstelle der GUI)
-- „Nächster Lauf“ wird aus der Automation angezeigt
-- **Grenze der installierten Server-SDK (`@opencode/plugin@2.6.7`):** Der Server-Adapter stellt nur `automation.create`, `automation.list` und `automation.delete` bereit – kein `pause`, `resume` oder `get`. Der Server kann deshalb den Pausenzustand einer bestehenden Automation nur über `list` ermitteln (dreiwertig: aktiv, pausiert, unbestimmt). Ist eine bestehende Routine pausiert oder ihr Zustand nicht bestimmbar, blockiert das Speichern von Routineänderungen und „Neuer Chat“ mit einer verständlichen Meldung, statt die Pause versehentlich aufzuheben oder zu verlieren. Unverwandte Felder eines Agenten mit unveränderter pausierter Routine lassen sich weiterhin speichern; aktive Routinen funktionieren normal.
+### Routines
 
-### Teams (Gruppen)
+Give an agent a schedule (cron or interval) and a task. Routines use OpenCode's automations and only run while OpenCode is running. A paused routine must be resumed before you can change its schedule or start a new chat for that agent.
 
-- Tab **Teams** im Panel: Teams anlegen/bearbeiten/löschen, Mitglieder auswählen, Lead bestimmen, Teamziel und Arbeitsordner festlegen
-- Ein Team ist eine Gruppe von Agenten, die gemeinsam an einer Aufgabe arbeiten:
-  - Der **Lead** nutzt seine eigenen Skills/Rechte/Modell und bekommt für Team-Läufe zusätzliche Werkzeuge:
-    - `agent_sidebar_team_board` – gemeinsames Team-Board lesen/ergänzen/ersetzen
-    - `agent_sidebar_team_delegate` – Teilaufgabe an ein Mitglied delegieren und auf das Ergebnis warten (max. 8 Delegationen pro Team-Chat; Zähler wird bei `runTeam` und `stopTeam` zurückgesetzt)
-    - `agent_sidebar_team_message` – Nachricht an Mitglied/Team im Team-Protokoll hinterlassen
-  - **Mitglieder** arbeiten pro Delegation in einer isolierten temporären Session mit ihren Skills und Rechten; die Session wird nach der Teilaufgabe aufgeräumt, ihre Ergebnisse landen auf dem Team-Board und beim Lead
-  - Team-Board und Team-Nachrichten sind im Team-Editor einsehbar; das Board kann dort auch bearbeitet werden
-- Klick auf ein Team öffnet den Team-Chat (Session mit dem Lead); der Blitz-Button startet einen Lauf mit dem Teamziel
-- Während eines Team-Laufs werden „Fertig“-Benachrichtigungen der Mitglieder unterdrückt; nur das finale Team-Ergebnis meldet sich
+### Teams
 
-## Daten & Datenschutz
+- Choose members, a lead, a goal and a working folder
+- The lead splits the task, delegates subtasks (at most 8 per team run) and combines the results
+- Members work in isolated temporary sessions that are cleaned up afterwards
+- The team board and team messages are visible in the team editor
 
-Plugin-Datenhaltung bleibt lokal im Plugin-Datenordner:
+## Data & privacy
 
-```text
-~/.config/opencode/agent-sidebar/
-├── agents.json          Agent-Definitionen inkl. Session-Referenzen (sessionID, previousSessions)
-├── teams.json           Team-Definitionen inkl. Team-Chat-Referenz (sessionID)
-├── memory/<agent-id>.md Memory-Dateien
-├── skills/<agent-id>/   Eigene Skills (SKILL.md)
-├── teams/<team-id>/     BOARD.md und MESSAGES.md
-├── routine-journals/<txId>.json  transaktionale Routine-Journale (werden nach erfolgreichem Abschluss bzw. Wiederherstellung entfernt)
-├── deletion-intents/<txId>.json  Löschjournale (Dateischritte, Session-/Übergabe-/Automationsschritte, Snapshots, Reparaturfälle)
-├── deletion-trash/<txId>/        gesicherte Dateien bis zur bestätigten Löschung
-├── skill-repairs.json            offene Skill-Sicherungen bei fehlgeschlagener Rücknahme
-├── delegation-cleanups.json      vorgemerkte temporäre Delegationssessions zur späteren Bereinigung
-├── restored-host-titles.json     Markierungen für aus Löschjournalen wiederhergestellte Individualtitel
-├── team-lead-journals.json       dauerhafte Vormerkungen unklarer Team-Lead-Wechsel
-├── session-owners.json           dauerhafte Eigentumsnachweise für vom Plugin erzeugte Agenten-Sessions
-├── session-creations.json        dauerhafte Erstellungsmarker vor der Host-Session-Anlage
-└── session-repairs.json          offene Session-Eigentumsreparaturfälle bei fehlgeschlagener Kompensation
+The plugin keeps its data in `~/.config/opencode/agent-sidebar/`: agents, teams, memory, custom skills, team boards, and journals used to recover after a crash. Chats are stored by OpenCode itself; the plugin only keeps references to them, so a backup of this folder does not include chat contents.
+
+The plugin needs no external service or account of its own. Your agents use the models configured in OpenCode, so content can be sent to those model providers.
+
+Only one OpenCode process manages the bots at a time; in a second process they are locked until the first one quits. The recovery files are described in detail in the [German README](README.de.md#daten--datenschutz).
+
+## Development
+
+```bash
+npm run check      # lint, type check and tests
+npm run test:host  # test against an isolated real OpenCode server, no model calls
+git config core.hooksPath scripts/githooks  # secret scan before every commit
 ```
 
-Die Routine-Journale (`routine-journals/<txId>.json`) halten pro Vorgang die Agenten-ID, den alten und neuen Agenten-Record inklusive Session-Snapshot (`sessionID`, `sessionDirectory`, `previousSessions`), Name und Routine (inklusive bestätigtem `automationName`), die alte/neue Automation-ID, den neu erzeugten Record, bei der Wiederherstellung eine neu erzeugte Alt-Automations-ID sowie optional `completed` und einen verifizierbaren Endzustand (`finalState` mit Record-Snapshot und Memory-Hash) fest. Sie dienen der Wiederherstellung nach einem Absturz oder Persistenzfehler zwischen Automation- und Dateiänderungen; mehrdeutige Automationszuordnungen oder unbestätigte Anlageausgänge werden nicht übernommen oder in einen deaktivierten Zustand überführt, sondern bleiben mit Zielsession/Signatur als offener Reparaturfall sichtbar. Scheitern Abschlussmarkierung und Entfernung gemeinsam, wird der Fehler sichtbar gemeldet; beim nächsten Laden kann ein abgeschlossener Vorgang anhand von tatsächlichem Record, Memory, Skill-Dateien (vor jeder regulären Skill-Synchronisation geprüft) und Host-Automation verifiziert und bereinigt werden. Skill-Dateien werden beim Start erst nach erfolgreicher Lösch-/Routine-Recovery synchronisiert, damit eine offene Löschung keine Sicherungskonflikte erzeugt. Ein altes Einzeljournal `routine-journal.json` wird beim Start validiert migriert; bei beschädigtem/abweichendem vorhandenem Ziel – einschließlich `completed`, `recoveredOldAutomationId`, `incompleteConfig` oder `finalState` – bleiben beide Dateien erhalten. Offene Routine-Journale blockieren Session- oder Datensatzänderungen des betroffenen Agenten; kombinierte Journal- und Bereinigungsfehler bleiben als offener Routine-Reparaturfall mit tatsächlicher Session-/Automations-ID erhalten und werden im Rahmen der getesteten Pfade ohne Doppelanlage abgeglichen. Für die im Vierzehnt- und Fünfzehntreview beanstandeten Pfade (Skill-Synchronisation erst nach Recovery, unabhängige Skill-Prüfung vor Completion, Rohdarstellung der Teamdatei, beidseitige Datenabhängigkeiten, verschärfte Routinen-/Snapshot-Bindung, Vorprüfung vor Datei-/Host-Änderungen, `finalState`-Bindung, rohe Lead-Felder inklusive `null`/fehlend, Ersatzroutinenbindung auch bei fehlendem Snapshot, bestätigte Automationslöschung bei vorhandener/pausierter Originalautomation, Erhalt des Journals bei aktiver Routine auf gelöschter Session, Eigentumsnachweise und strenge Parser-/Automationslistenfelder, Mitgliedschafts-Snapshots in Lead-Journalen, typgeprüfter Status und Zielsession-Prüfung vor Handoff-Rücknahme) sind Korrekturen umgesetzt und in Review-15- bzw. Review-16-Tests abgesichert; die Aussagen sind auf diese getesteten Fälle begrenzt. Das Fünfzehnt- und das Sechzehntreview sind als durchgeführt dokumentiert und haben die Korrekturen nur teilweise bestätigt; das Siebzehntreview hat Review-17-Kernfälle bestätigt und weitere Findings (K94–K97, W123–W128, H62–H64) gemeldet. Die Reviews 18–31 bestätigten jeweils Kerne der vorherigen Punkte und meldeten neue Findings; die Bestätigung der Review-32-Punkte durch das Zweiunddreißigstreview steht aus.
+Tests never touch your real plugin data. `main` is protected: changes go through a pull request with green CI. After changing the interface, reload the plugin in OpenCode's plugin settings; changes to the server part need a restart.
 
-Agenten- und Teamlöschungen erfassen ihre Absicht, Datensatz-Snapshots und geplante externe Schritte (Session-Entfernung mit Eigentümerzuordnung, Lead-Übergabe, Automationslöschung/-ersatz) in `deletion-intents/` und verschieben lokale Dateien (Memory, Skills, Team-Board/-Nachrichten) in `deletion-trash/`; erst nach bestätigter Persistierung werden Sicherung und Journal entfernt. Vor jedem externen Schritt wird der geplante Zustand journalisiert und bei fehlgeschlagener Journalaktualisierung auf weitere destruktive Schritte verzichtet. Der Startabgleich prüft den tatsächlichen Host- und Dateizustand anhand einer unveränderten, validierten Dateidarstellung (Team-Bereinigung/Ersatz-Lead erst nach Transaktionsabgleich): fehlende, unlesbare oder teilweise ungültige `agents.json`/`teams.json` sowie nicht bestätigte abhängige Datenbestände in beide Richtungen (Team-Snapshots bei Agentenlöschung, Agentenbasis bei Team-Session-Schritten) gelten als unbestimmt und führen nicht zum Entfernen von Sicherung oder Journal; solange ein Bestand unklar ist, sind Neuanlage, Schreiben, `newChat`, Delegationsbereinigung, Startup-Routine-Recovery und Sicherungsentsorgung gesperrt. Konflikte, fehlgeschlagene Wiederherstellungen oder offene Teiländerungen bleiben mit Sicherung und Journal als Reparaturfall erhalten; die Vorprüfung umfasst Dateipaare, Session-/Handoff-Eigentum, Automationskonflikte und Team-Snapshots vor Dateiwiederherstellung und vor destruktiven Host-Schritten; beschädigte Originaljournale und widersprüchliche Snapshots bleiben bytegenau erhalten. Offene Löschjournale blockieren relevante Mutationen des betroffenen Agenten bzw. Teams; eine direkte Lösch-Wiederholung stellt zuerst offene Dateieinträge wieder her, bricht bei Konflikt ab und bereinigt das Journal erst nach bestätigter Wiederherstellung und Persistierung. Journal-Schritte einschließlich synthetischer Legacy-Schritte werden an Team-Snapshots, Session-IDs, ursprünglichen Lead/Nachfolger und bekannte Automations-IDs gebunden; Agenten-ID sowie alte/neue Automations-Snapshots werden auf Konsistenz geprüft. Automationslöschungen prüfen vor der Host-Löschung Zielsession, Eigentümer, Prompt, Name, Trigger, Status (`active`) und Snapshot-Konsistenz; fehlende Zielsessions gelten nur mit eindeutigem dauerhaftem Eigentumsnachweis in `session-owners.json` (ohne widersprüchliche Einträge oder konkurrierende Agenten-/Team-Referenzen) als bestätigt; ein explizit bestätigter, nicht-inferierter journalisierter Löschschritt ergänzt nur einen unbekannten Nachweis, überschreibt aber niemals einen Konflikt. Reguläre Löschungen nutzen dieselben Kriterien. Automationsanlagen erfassen vor dem Create die vorhandenen IDs als Baseline und einen Erstellungsmarker (`state.agentSidebarCreateId`) und speichern beides vor der Host-Mutation durabel im Routine- bzw. Löschjournal; eine fehlgeschlagene Journalaktualisierung verhindert die Anlage. Nur nachweislich neu hinzugekommene, vollständig passende aktive Automationen mit genau diesem Marker werden übernommen; vorhandene oder konkurrierende unmarkierte Automationen bleiben unberührt und werden als offene Mehrdeutigkeit behandelt, ebenso mehrere neue Treffer mit demselben Marker auch bei vorhandener direkter Create-ID. Create-Antworten mit ungültigen, nicht unterstützten oder widersprüchlichen IDs werden weder übernommen noch kompensierend gelöscht; eine leere Post-Liste bestätigt keine Anlage. Routine- und Lösch-Recovery-Signatursuchen verlangen Marker und bestätigte Baseline und schließen Baseline-IDs aus; Legacy-Journale ohne Herkunftsnachweis übernehmen keine fremde Automation. Bei direkt journalisierten neuen IDs wird ein abweichender Marker als Konflikt behandelt; unvollständige oder widersprüchliche Herkunftsfelder bleiben als offener Reparaturfall erhalten, Legacy-Migrationsziele mit zusätzlichen Herkunftsfeldern werden als abweichend bewahrt. Widersprüchliche Eigentümerzuordnungen werden als Reparaturfall angezeigt und nicht als Nachweis verwendet; Fehler beim Schreiben des Nachweises kompensieren die neu erstellte Session und stellen den Agentendatensatz wieder her, bei fehlgeschlagener Host-Bereinigung bleibt ein dauerhafter `session-repairs.json`-Fall mit der tatsächlichen Session-ID erhalten. Legacy-Lead-Journale ohne Mitgliedschaftslisten schließen nur bei eindeutig übereinstimmendem gespeichertem Lead und Host-Session-Agent; mehrdeutige Altfälle bleiben offen und können nach Herstellen der Übereinstimmung (Team-Lead und Host-Session-Agent) oder nach Sicherung und manuellem Entfernen des zugehörigen Journal-Eintrags bereinigt werden. Offene Lead-Journale und fehlende/ungültige Datenbestände stellen automatische Titelabgleiche zurück. Offene Lead-Journale werden von der automatischen Team-Normalisierung ausgenommen; beim Speichern eines unabhängigen Teams werden die zugehörigen Team-Rohdaten strukturell (geparst, ohne Anspruch auf bytegenaue Dateiformatierung) erhalten. Ein regulärer eigener Lead-Wechsel schreibt den neuen Stand ausdrücklich, aktualisiert den Rohdaten-Cache erst nach erfolgreicher Persistierung und entfernt das eigene Journal erst danach. Widersprüchliche Einträge in `session-owners.json` werden mit ihren ursprünglichen Zuordnungen erhalten, als Reparaturfall angezeigt und nie als Nachweis verwendet; ein unabhängiger Schreibvorgang entfernt sie nicht. Neue Agenten- und Team-Sessions erhalten vor der Host-Anlage einen dauerhaft in `session-creations.json` vorgemerkten Erstellungsmarker; Create-IDs und Marker-Kandidaten werden nur über `session.get()` samt an die angefragte ID gebundener Antwort-ID, Marker, erwartetem Agenten/Team und ohne konkurrierende Referenzen bestätigt, fremde IDs werden weder übernommen noch gelöscht. Mehrdeutige Marker-Treffer blockieren auch bei vorhandener direkter Antwort-ID. Der Marker bleibt bis zu einem dauerhaft bestätigten Abschluss erhalten (erfolgreiche Datensatzpersistierung, bestätigte Host-Entfernung oder persistierter Reparaturfall); nur eine validierte vollständige Host-Liste ohne Markertreffer (und ohne widersprechendes `foundSessionID`/Get-Ergebnis) schließt den Fall als nachweislich erfolglos, unklare, fehlerhafte oder mehrdeutige Listen sowie widersprüchliche Get-Antworten halten ihn offen. Fehlgeschlagene Eigentums- oder Datensatzpersistierungen kompensieren die neue Session über einen gemeinsamen Pfad für `ensureSession`, `newChat`, Routine-Save und Wiederherstellung (inklusive der vor der Routinenwiederherstellung kompensierten neuen Chat-Session); eine unbestätigte Session-Bereinigung hält den Reparaturfall offen und deaktiviert die alte Routine nicht dauerhaft. Scheitert die Host-Bereinigung, bleibt ein `session-repairs.json`-Fall mit tatsächlicher Session-ID. Für unklare Marker ohne automatische Auflösung kann nach Prüfung der Host-Sessions und Sicherung von `session-creations.json` der Marker-Eintrag manuell entfernt und neu gestartet werden; ein vollständiger Host-Listenlauf ohne Treffer erledigt dies automatisch. Erledigte Session-Reparaturen werden beim Start entfernt, sobald die referenzierte Host-Session nicht mehr existiert; zur manuellen Klärung kann die verwaiste Session in OpenCode entfernt und der Start abgewartet werden. Abgeschlossene Agentenlöschungen prüfen den tatsächlichen gespeicherten Team-Endzustand und journalisieren bereits fehlende Team-Sessions separat. Verlorene Antworten bei Automationslöschung und Lead-Wechsel werden durch Nachlesen des Hostzustands geprüft; unklare Team-Lead-Wechsel erhalten eine dauerhafte Vormerkung (`team-lead-journals.json`) mit bestätigter Eigentümerschaft vor jeder Kompensation. Legacy-Ersatzautomationen erhalten fehlende Historien aus dem bestätigten Agentendatensatz; unvollständige Legacy-Snapshots werden von bestätigt leerer Historie unterschieden; unvollständige oder explizit leere Ersatz-Snapshots (auch `{}`, fehlendes `previousSessions` oder nur ein Verzeichnis) werden nicht als Ziel-Snapshot gewertet, sondern fallen in Vorprüfung und Ausführung gemeinsam auf den bestätigten alten Snapshot zurück; ein bereits persistierter Ersatzstand ohne `agentSnapshot` wird nach einem Absturz vor der Journalbereinigung wiederaufgenommen, auch mit bestätigten ursprünglichen Session-Schritten und bereinigter früherer Historie. Legacy-Migrationen vergleichen Agent, Routinen, Automation-IDs, Session-Snapshots, Namen sowie `recoveredOldAutomationId`, `incompleteConfig`, `completed` und `finalState === undefined`. Die Automationslistenvalidierung folgt dem installierten Host-Vertrag (u. a. `code.args` und Automations-`state` als tatsächlich JSON-kompatible Werte ohne Map/Set/Date/Zyklen, `event.args` als JSON-Objekt, Prompt-Ziel als exakt eine Session- oder Subagent-Variante mit ausdrücklich abwesendem anderen Feld, Modellformat `provider/model[#variante]` nur beim Subagent sowie unterstützte `aut_*`/`ses_*`-IDs; bestehende `aut-*`/`automation-*`/`session-*`-IDs werden als ausdrückliche Legacy-Kompatibilität akzeptiert). Teamchat-Titel, -Berechtigungen und -Anweisungen werden vor der ersten Mutation aus dem tatsächlichen Host gelesen; JSON-`null`-Anweisungswerte und die Abwesenheit eines Eintrags werden unterschieden (Wiederherstellung per `entry.put`/`entry.remove`), fehlende Session-Berechtigungen werden beim Rückrollen als leeres Regelwerk gesetzt (der Host-Vertrag erlaubt kein Entfernen der optionalen Eigenschaft), und wiederhergestellte Individualtitel werden dauerhaft in `restored-host-titles.json` markiert, damit spätere Start-Titelabgleiche sie nicht überschreiben. Wiederhergestelltes Memory wird vor Laufzeitregistrierung und Export frisch vom Dateibestand gelesen. Legacy-Datensätze ohne `automationName` übernehmen den tatsächlich bestätigten Hostnamen ihrer bestehenden aktiven/pausierten Automation vor späteren Umbenennungen. Offene Delegations-Bereinigungen werden in `delegation-cleanups.json` festgehalten; vor Session-Erstellung wird eine stabile Vormerk-ID persistiert und die spätere Session über technische Metadaten wiedergefunden, einschließlich verlorener Create-Antwort mit anschließend falscher Wiedergabe (bleibt als Vormerkung offen). Bereinigungskandidaten werden getrennt von aktiven Delegationen geführt, nur nach Eigentumsprüfung gelöscht oder unterbrochen und beim Start bzw. bei `stopTeam` erneut versucht. Für die im Vierzehnt- und Fünfzehntreview zusätzlich beanstandeten Pfade sind Korrekturen umgesetzt und in Review-15- und Review-16-Tests abgesichert (u. a. unnormalisierte Team-Endzustände mit Duplikat-/Lead-/Verzeichnisprüfung, verschärfter Routinenkonfigurationsvergleich, Klassifikation geplanter/fehlgeschlagener Automationsschritte in der Vorprüfung, Dateikonfliktprüfung auch beim entfernten Ziel, Schutz negativer `finalState`-Nachweise vor regulärer Recovery und Skill-Synchronisation, stärkere Bindung der Lead-Journale inklusive Überschneidungssperren, erneute gemeinsame Automationsprüfung unmittelbar vor Löschung, zusätzliche Datenbestandssperren, Status ohne Fallback auf `active`, Memory-Lesefehler als offener Reparaturfall, verschwindende Team-Sessions, strukturelle Validierung der Automationsliste, Eigentumsregister mit Kompensation und Konflikterkennung, dauerhafte Session-Reparaturfälle, Mitgliedschafts-Snapshots und Legacy-Abschluss, typgeprüfte Prompt-/Triggerwerte und strikte Create-Antworten). Auch diese Aussagen sind auf die implementierten/getesteten Fälle begrenzt; die Bestätigung durch das Zweiunddreißigstreview steht aus. Die tatsächliche Read/Grep-Matcher-Semantik des Hosts bleibt ungeprüft (siehe Rechte-Tabelle).
+## Removing it
 
-**Mehrere offene Projekte:** OpenCode startet das Plugin je geöffnetem Ordner; alle Ordner teilen sich einen gemeinsamen Datenstand (`src/shared-instance.ts`). Je Datenordner verwaltet genau ein OpenCode-Prozess die Bots (`instance-<Nummer>.lock`, `src/data-owner.ts`); in einem zweiten Prozess sind sie gesperrt, bis der erste beendet ist. Nach einem Absturz ist nichts zu tun. Von außen geänderte Dateien `agents.json` oder `teams.json` werden nicht überschrieben, sondern als Konflikt gemeldet.
+Remove the plugin from `~/.config/opencode/opencode.jsonc`, delete the link and restart OpenCode:
 
-**Phasen im Routine-Journal:** `abortGuard` bedeutet „noch nichts geändert“, zusammen mit `deleteStarted` „Löschung der bisherigen Automation angefordert“. In beiden Phasen wird nach einem Abbruch ausschließlich der alte Stand wiederhergestellt. Während einer Memory-Rücknahme enthält das Journal vorübergehend vollständige Kopien des Memory-Inhalts (`memoryBefore`, `memoryAfter`).
-
-**Reviewstand 24.12.2026:** Die Reviews 1–36 sind durchgeführt; das Sechsunddreißigstreview hat den Bootstrap-Commit freigegeben. Bekannte Warnungen sind als Folgearbeit in STATUS.md aufgeführt. Der manuelle Klicktest der Oberfläche ist offen. Einzelheiten: [STATUS.md](STATUS.md).
-
-Wichtig zur Abgrenzung: Das Plugin speichert in `agents.json` und `teams.json` nur **Verweise** auf Chats (Session-IDs). Die eigentlichen Sessions, Nachrichten und Läufe verwaltet OpenCode selbst über `ctx.session` (Session-Store von OpenCode). Ein Backup oder eine Migration des Plugin-Datenordners sichert daher Konfiguration, Memory, Skills, Boards und die Zuordnung zu Sessions – nicht die Session-Inhalte selbst; diese liegen im OpenCode-Datenbestand.
-
-Es werden keine externen Dienste oder Konten benötigt, um das Plugin zu betreiben. Die Agenten nutzen die in OpenCode konfigurierten Modelle und Provider; dabei können Inhalte an den jeweiligen Modellprovider übertragen werden. Das separate Hindsight-Plugin speichert Langzeiterinnerungen in eigenen Banken pro Bot (`opencode-<agent-id>`).
-
-## Aufbau des Repos
-
-```text
-index.ts                 Plugin-Einstieg → src/index.ts (Server-Teil via package.json exports ".")
-package.json             exports: "." → src/index.ts, "./gui-experimental" → plugin.toml
-plugin.toml              Psychoscript-GUI-Manifest (OpenCode Desktop, Vertrag 1.23, Capabilities)
-gui/init.ts              GUI-Einstieg (Fenster-Hälfte, Panel/Commands/Menü/Dialog, Zero-Build)
-icons/                   eigene animierte SVG-Avatare (avatar-*.svg)
-src/index.ts             Server-Teil (Storage, Skills/Tools, RPC, Automations, Sessions)
-src/rpc.ts               RPC-Vertrag zwischen Server und GUI
-src/types.ts             Datentypen
-src/permissions.ts       Rechte-Presets und Guardrails
-src/templates.ts         Agentenvorlagen
-src/avatars.ts           Avatar-Katalog (SVG + Partikel-Motive, Quelle der GUI-Icons)
-src/gui/                 gemeinsame GUI-Helfer, Zustand/Reconciliation, Benachrichtigungen
-tests/                   Vitest-Tests (Rechte, Vorlagen, Avatare, Helper, State, Server/RPC/Tools, Isolation, GUI-Manifest/Smoke)
-.github/workflows/ci.yml CI (Quality-Chain, Audit, Secret-Scan)
-PLAN.md / STATUS.md      Roadmap und Fortschritt
+```bash
+rm ~/.config/opencode/plugins/agent-sidebar
 ```
 
-## Tests & Isolation
+This only removes the link. The cloned repository stays, and your data in `~/.config/opencode/agent-sidebar/` is kept.
 
-- `tests/setup.ts` setzt für jeden Vitest-Lauf ein eigenes temporäres `XDG_CONFIG_HOME` als Guard; der Harness legt zusätzlich pro Test ein eigenes temporäres Basisverzeichnis an und bindet es beim Plugin-Setup fest an die Instanz.
-- `tests/isolation.test.ts` prüft diese Isolation selbst (synthetisches Basiskonfigurationsverzeichnis, Unempfindlichkeit gegen spätere Env-Änderungen, sauberes Cleanup und Wiederherstellung sowie fehlgeschlagenes Setup).
-- `tests/gui-plugin.test.ts` prüft Manifest/Exports/Entry, die 18 animierten Avatar-Icons und führt die GUI mit gestubbten Host-Services aus (Panel, Command, Menü, Dialog, Listen-/Vorlagen-/Editor-Render).
-- `npm run typecheck` prüft Server/Tests (`tsconfig.json`) und die GUI gegen die von `@opencode/plugin` mitgelieferten Contract-Typen (`gui/tsconfig.json`).
-- Tests greifen nie auf das echte `~/.config/opencode/agent-sidebar/` zu.
-
-## Review- und Merge-Regeln
-
-- Vor jedem Push: `npm run check` + Review durch den Reviewer-Bot `bot-repo-reviewer-0sxab` (Modell `openai/gpt-6.3-astra`, Variante `high`, Preset `review`), Bericht unter `docs/reviews/`.
-- Der allgemeine Whitespace-Check `git diff --staged --check` und pfadbezogene Varianten sind in den restriktiven Presets nicht automatisch erlaubt, weil Diff-Zeilen ausgegeben werden können. Stattdessen prüft der erlaubte, inhaltsfreie Projektbefehl `npm run check:whitespace` alle gestagten Textdateien – einschließlich versteckter Dateien (`.github/...`, `.gitignore`, `.gitleaks.toml`) und des endungslosen `scripts/githooks/pre-commit` – und meldet nur Datei/Zeile/Problem; Lesefehler gestagter Blobs brechen den Check mit Exit-Code 1 ab, Binärdateien werden separat gezählt. Der Hauptagent führt zusätzlich vor jedem Review `git diff --staged --check` mit vollständiger Ausgabe aus und dokumentiert das Ergebnis; der Reviewer kann diesen Check mit ausdrücklicher Freigabe ausführen.
-- Details: [AGENTS.md](AGENTS.md) und [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
-
-## Plugin deaktivieren
-
-In `~/.config/opencode/opencode.jsonc` den Plugin-Eintrag entfernen oder `plugins` leeren. Die Daten unter `~/.config/opencode/agent-sidebar/` bleiben erhalten.
-
-## Lizenz
+## License
 
 [MIT](LICENSE)

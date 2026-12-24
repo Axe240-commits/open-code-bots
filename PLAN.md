@@ -388,6 +388,13 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 ---
 
+## Mehrsprachigkeit
+
+- [x] Oberfläche, Vorlagen und Avatarnamen folgen der OpenCode-Sprache (Deutsch, sonst Englisch).
+- [ ] Meldungen des Server-Teils und interne Agenten-Anweisungen übersetzen.
+
+---
+
 ## Offene Entscheidungen
 
 - [ ] Soll `main` zusätzlich eine menschliche Approval verlangen oder genügen Reviewer-Bot + grüne CI?

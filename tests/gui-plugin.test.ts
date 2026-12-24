@@ -1,3 +1,4 @@
+import { hostI18n } from "./i18n.js";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -126,6 +127,7 @@ function makeEditor(initial = "", editors?: FakeEditor[]): FakeEditor {
 
 type FakeRpcHandler = (input: any) => any | Promise<any>;
 type FakeHostOptions = {
+  locale?: string;
   agents?: AgentView[];
   teams?: TeamView[];
   skills?: Array<{ id: string; name: string; description: string }>;
@@ -152,6 +154,7 @@ function installTaskStub() {
 }
 
 function setupFakeHost(options: FakeHostOptions = {}) {
+  const i18n = hostI18n(options.locale ?? "de");
   let version = 0;
   const data = {
     agents: options.agents ?? [agent("agent-alpha", "Alpha")],
@@ -226,6 +229,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     CreateEditor: (initial = "") => makeEditor(initial, editors),
     BindHotState: () => undefined,
     GetService: (name: string) => {
+      if (name === "I18n") return i18n;
       if (name === "Server") {
         return {
           RpcAsync: async (_rpc: string, method: string, input: any = {}) => {
@@ -342,11 +346,11 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     },
     AddDialog: (spec: any) => {
       dialogs.push(spec);
-      return { Withdraw: () => undefined, Refresh: () => undefined };
+      return { Withdraw: () => void dialogs.splice(dialogs.indexOf(spec), 1), Refresh: () => undefined };
     },
     AddCommand: (spec: any) => {
       commands.push(spec);
-      return { Withdraw: () => undefined, Refresh: () => undefined };
+      return { Withdraw: () => void commands.splice(commands.indexOf(spec), 1), Refresh: () => undefined };
     },
     AddMenuItem: (spec: any) => {
       menuItems.push(spec);
@@ -374,6 +378,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
   };
   return {
     ctx,
+    i18n,
     view,
     props,
     data,
@@ -1203,5 +1208,65 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(JSON.stringify(workspaceHost.panels[0].render(workspaceHost.view, workspaceHost.props))).toContain(
       "Capability workspace-write verweigert",
     );
+  });
+});
+
+describe("GUI language", () => {
+  it("shows English for an unknown language and follows a language change", async () => {
+    const host = setupFakeHost({ locale: "fr" });
+    const gui = await loadGui();
+    gui.setup(host.ctx);
+    await flushPromises();
+    expect(findButton(host, "New agent")).toBeTruthy();
+    expect(host.commands.map((command) => command.title)).toEqual(["Open agents panel"]);
+
+    host.i18n.change("de");
+    expect(findButton(host, "Neuer Agent")).toBeTruthy();
+    expect(host.commands.map((command) => command.title)).toEqual(["Agents-Panel öffnen"]);
+    expect(host.dialogs.filter((dialog) => dialog.id === "skill-editor").map((dialog) => dialog.title)).toEqual(["Eigener Skill"]);
+  });
+
+  it("translates a visible validation error after a language change (W186)", async () => {
+    const host = setupFakeHost({ locale: "en" });
+    const gui = await loadGui();
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "teams" });
+    findButton(host, "New team").onPress();
+    await flushPromises();
+    findButton(host, "Save").onPress();
+    await flushPromises();
+    const panel = () => JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(panel()).toMatch(/Please give the team a name\.|Choose at least one member for the team\./);
+    host.i18n.change("de");
+    expect(panel()).toMatch(/Bitte gib dem Team einen Namen\.|Wähle mindestens ein Mitglied für das Team aus\./);
+  });
+
+  it.each([
+    ["en", "More", ["another member takes over as lead", "are deleted with their chat and board: Solo", "This cannot be undone."], "Alpha (copy)"],
+    ["de", "Mehr", ["übernimmt ein anderes Mitglied die Team-Leitung", "samt Team-Chat und Board gelöscht: Solo", "Das lässt sich nicht rückgängig machen."], "Alpha (Kopie)"],
+  ])("warns about all consequences and names copies in %s", async (locale, more, warnings, copyName) => {
+    const pair = { ...team("team-pair", "Pair", "agent-alpha"), memberIDs: ["agent-alpha", "agent-beta"] };
+    const host = setupFakeHost({
+      locale,
+      agents: [agent("agent-alpha", "Alpha")],
+      teams: [pair, { ...team("team-solo", "Solo", "agent-alpha"), memberIDs: ["agent-alpha"] }],
+      confirm: async () => false,
+      rpc: { duplicate: () => agent("agent-copy", copyName) },
+    });
+    const gui = await loadGui();
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    host.setMenuHandler(async () => "delete");
+    findButton(host, more).onPress();
+    await flushPromises();
+    const dialog = JSON.stringify(host.dialogCalls.find((call: any) => call.method === "ConfirmAsync"));
+    for (const warning of warnings) expect(dialog).toContain(warning);
+    host.setMenuHandler(async () => "duplicate");
+    findButton(host, more).onPress();
+    await flushPromises();
+    expect(host.rpcCalls.find((call: any) => call.method === "duplicate")?.input.name).toBe(copyName);
   });
 });

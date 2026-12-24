@@ -2746,3 +2746,18 @@ describe("stale editors and custom skill IDs (W46/W47)", () => {
     }
   });
 });
+
+describe("duplicate", () => {
+  it("uses the name in the interface language and falls back without one", async () => {
+    const h = await createHarness();
+    harness = h;
+    const source = (await h.rpc("save", { input: { ...makeAgent(), name: "Alpha" } })) as unknown as AgentView;
+
+    const named = (await h.rpc("duplicate", { id: source.id, name: "Alpha (copy)" })) as unknown as AgentView;
+    const unnamed = (await h.rpc("duplicate", { id: source.id })) as unknown as AgentView;
+
+    expect(named.name).toBe("Alpha (copy)");
+    expect(unnamed.name).toBe("Alpha (Kopie)");
+    expect(new Set([source.id, named.id, unnamed.id]).size).toBe(3);
+  });
+});
