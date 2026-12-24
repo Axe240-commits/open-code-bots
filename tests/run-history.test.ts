@@ -275,7 +275,7 @@ describe("catching up", () => {
 const T = 1_000_000;
 const MEMBER = { kind: "member" as const, agentId: "a", teamId: "t", name: "A" };
 /** A history whose host answers can be held back. */
-async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns?: boolean; routine?: boolean; since?: number } = {}) {
+async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns?: boolean; routine?: boolean; since?: number; processStarted?: number } = {}) {
   let session: Record<string, unknown> | Error | undefined = { ...total(100), time: { busy: T - 20, idle: T - 10 } };
   let gate: Promise<void> | null = null;
   let conflict = false;
@@ -302,7 +302,7 @@ async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns
     isConflict: () => true,
     sessions: () => ["s"],
     changed: () => undefined,
-    processStarted: 0,
+    processStarted: options.processStarted ?? 0,
     now: () => T,
   });
   return {
@@ -934,6 +934,43 @@ describe("review 52", () => {
   });
 });
 
+describe("review 53", () => {
+  const lost = { ...total(110), outcome: "succeeded" };
+  it("W211 does not take a button for the chat when the end before it was missed", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 100);
+    // Interrupted: the end of the run and the next start are missed.
+    h.history.expect("s");
+    h.set({ ...lost, time: { busy: T + 300, idle: T + 200 } });
+    await h.history.sync();
+    expect(await h.runs()).toMatchObject([{ started: T + 300, trigger: null }, { started: T + 100, trigger: "chat" }]);
+  });
+
+  it("W211 does not take the chat for a button whose run was missed", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.history.expect("s");
+    h.set({ ...lost, time: { busy: T + 100, idle: T + 200 } });
+    await h.history.sync();
+    h.set({ ...lost, time: { busy: T + 300, idle: T + 200 } });
+    await h.event("started", T + 300);
+    expect(await h.runs()).toMatchObject([{ started: T + 300, trigger: null }, { started: T + 100, trigger: null }]);
+  });
+
+  it("H122 does not count the usage of a crashed first run again", async () => {
+    const h = await unit({ runs: [{ id: "r", sessionID: "s", kind: "agent", agentId: "a", teamId: null, name: "A", trigger: "chat", started: T - 500, ended: null, outcome: "running", usage: null, base: usage(0) }], processStarted: T - 100 });
+    h.set({ ...total(100), time: { busy: T - 500 } });
+    await h.history.load();
+    h.set({ ...total(130), time: { busy: T + 100 } });
+    await h.event("started", T + 100);
+    h.set({ ...total(130), outcome: "succeeded", time: { busy: T + 100, idle: T + 200 } });
+    void h.event("succeeded", T + 200);
+    expect(await h.runs()).toMatchObject([{ usage: usage(30) }, { outcome: "interrupted", usage: usage(100) }]);
+  });
+});
+
 /**
  * Plays random orders of runs, usage, interruptions of the stream, slow answers and changes of ownership against a
  * simulated host. Whatever the order, the history may miss something but must never claim anything wrong.
@@ -1036,6 +1073,12 @@ describe("any order of events", () => {
     const steps = 12 + Math.floor(random() * 20);
     for (let step = 0; step < steps; step++) {
       if (active) {
+        // Joins the active run and starts none of its own.
+        if (mode !== "member" && chance(0.1)) {
+          tick(20);
+          history.expect("s");
+          note("button joins");
+        }
         if (chance(0.6)) spend();
         else finishRun();
       } else if (mode !== "member" || truth.length === 0) begin();
@@ -1086,8 +1129,7 @@ describe("any order of events", () => {
       expect([real!.outcome, "unknown"], `outcome: ${context}`).toContain(run.outcome);
       if (run.ended !== null) expect(run.ended - real!.idle!, `end: ${context}`).toSatisfy((late: number) => late >= 0 && late <= 3);
       if (run.usage) expect(run.usage, `usage: ${context}`).toEqual(real!.used);
-      // Between the button and the chat only an unbroken connection can tell.
-      if (run.trigger === "routine" || real!.trigger === "routine" || mode === "connected") expect([real!.trigger, null], `trigger: ${context}`).toContain(run.trigger);
+      expect([real!.trigger, null], `trigger: ${context}`).toContain(run.trigger);
     }
     if (stored) expect(JSON.parse(stored).runs.map(({ base: _base, ...run }: any) => run), `stored: ${context}`).toEqual(runs);
     // Without the final comparison, which would hide what was missed before.

@@ -35,6 +35,7 @@ Sicherungen werden nicht automatisch gelöscht.
 - Ist der Event-Strom unterbrochen, wird je Session höchstens der letzte Lauf nachgetragen, ohne Verbrauch. Ausnahme: Bei Teilaufgaben ist der Verbrauch bekannt, weil jede eine eigene Session hat, die vor dem Löschen abgelesen wird. Frühere Läufe in dieser Lücke fehlen. Für harte Limits reicht die Historie allein deshalb nicht.
 - Teilaufgaben von Teammitgliedern sind eigene Läufe (`kind: "member"`). Der Verbrauch eines Teamlaufs enthält sie nicht.
 - `usage: null` heißt „nicht bekannt“, etwa wenn der Beginn verpasst wurde. `cost: 0` heißt nicht „kostenlos“: OpenCode meldet bei vielen Modellen keinen Preis.
+- `trigger: null` heißt „nicht sicher bekannt“, etwa bei einem Start während einer Unterbrechung. Routinen werden auch dann erkannt.
 - `ended: null` bei einem beendeten Lauf heißt, dass das Ende nicht beobachtet wurde, etwa nach einem Absturz.
 - Ist die Datei beschädigt, zu neu oder von außen geändert, arbeiten die Bots weiter. Dasselbe gilt für Dateien über 20 MB. Die Datei bleibt, wie sie ist; neue Läufe stehen bis zum nächsten Start nur im Arbeitsspeicher. Zum Neuanfang OpenCode beenden und die Datei verschieben; wird sie im Betrieb gelöscht, legt der nächste Lauf sie mit dem bekannten Stand neu an.
 

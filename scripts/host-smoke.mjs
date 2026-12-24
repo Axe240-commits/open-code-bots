@@ -391,6 +391,11 @@ try {
   await step("Absturz im Lauf: Historie bleibt, der Lauf gilt als abgebrochen", async () => {
     await rpc("run", { id: runner.id, prompt: "LANGSAM" });
     await waitForRun(runner.id, 6, "running");
+    // Auch im allerersten Lauf eines Chats: Der automatische Titel hat dabei schon etwas verbraucht.
+    const fresh = await rpc("save", { input: agentInput("Absturz") });
+    const { sessionID: freshSession } = await rpc("run", { id: fresh.id, prompt: "LANGSAM" });
+    await waitForRun(fresh.id, 1, "running");
+    await new Promise((resolve) => setTimeout(resolve, 1000));
     const before = await runsOf(runner.id);
     await stop("SIGKILL");
     await start();
@@ -398,7 +403,15 @@ try {
     assert.deepEqual([last.id, last.reason, last.ended], [before[0].id, "shutdown", null]);
     assert.deepEqual((await runsOf(runner.id)).slice(1), before.slice(1));
     await rpc("run", { id: runner.id });
-    await waitForRun(runner.id, 7, "succeeded");
+    assert.equal((await waitForRun(runner.id, 7, "succeeded")).usage.input, 100);
+    const crashed = await waitForRun(fresh.id, 1, "interrupted");
+    await rpc("run", { id: fresh.id });
+    const next = await waitForRun(fresh.id, 2, "succeeded");
+    const { data } = await request("GET", `/api/session/${freshSession}`);
+    const all = (data.data ?? data).tokens.input;
+    console.log(`  Erster Lauf ${crashed.usage?.input}, danach ${next.usage?.input}, Session ${all}`);
+    assert.ok(next.usage === null || next.usage.input + (crashed.usage?.input ?? 0) === all);
+    await rpc("remove", { id: fresh.id });
     await rpc("remove", { id: runner.id });
   });
   console.log("Host-Smoke-Test bestanden.");
