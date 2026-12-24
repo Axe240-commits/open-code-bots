@@ -28,10 +28,8 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
   const asked = new Set<string>();
   let started = false;
   const toldAt = new Map<string, number>();
-  /** `error` is what the run was counted as; null while its kind is awaited. */
-  const knownRuns = new Map<string, { since: number; error: string | null; told: boolean }>();
-  /** Per agent or team: the kinds of errors since its last success, with the time of the latest one. */
-  const groups = new Map<string, { errors: Map<string, number>; success: number }>();
+  /** `settled` is the kind of error the run was decided with; null while that is open. */
+  const knownRuns = new Map<string, { since: number; settled: string | null; told: boolean }>();
   const unseen = new Set<string>();
 
   return {
@@ -72,34 +70,35 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
     },
     /** The same error of an agent or team is announced once, until a run succeeds. */
     runs(runs: RunInfo[]): void {
+      // An unreadable history is empty as well; its runs come back later and are not new then.
+      if (runs.length === 0) return;
       const listed = new Set(runs.map((run) => run.id));
-      // An unreadable history is empty; its runs come back later and are not new then.
-      if (runs.length > 0) for (const id of knownRuns.keys()) if (!listed.has(id)) knownRuns.delete(id);
+      for (const id of knownRuns.keys()) if (!listed.has(id)) knownRuns.delete(id);
       for (const id of unseen) if (!listed.has(id)) unseen.delete(id);
       const finished = runs.filter((run) => run.outcome === "succeeded" || run.outcome === "failed").sort((a, b) => finishedAt(a) - finishedAt(b));
+      /** Per agent or team: its failed runs since the last success before the current run. */
+      const series = new Map<string, RunInfo[]>();
+      const failures: Array<{ run: RunInfo; together: RunInfo[] }> = [];
       for (const run of finished) {
         const old = finishedAt(run) < startedAt;
-        let known = knownRuns.get(run.id);
-        const first = !known;
-        if (!known) knownRuns.set(run.id, (known = { since: now(), error: null, told: old }));
-        if (first && run.outcome === "failed" && !old) unseen.add(run.id);
+        if (!knownRuns.has(run.id)) {
+          knownRuns.set(run.id, { since: now(), settled: null, told: old });
+          if (run.outcome === "failed" && !old) unseen.add(run.id);
+        }
         // The lead deals with a failed subtask; if the team fails as well, that is a run of its own.
         if (run.kind === "member") continue;
-        const group = groups.get(groupKey(run)) ?? { errors: new Map<string, number>(), success: -Infinity };
-        groups.set(groupKey(run), group);
-        if (run.outcome === "succeeded") {
-          if (!first) continue;
-          group.success = Math.max(group.success, finishedAt(run));
-          for (const [error, at] of group.errors) if (at <= group.success) group.errors.delete(error);
-          continue;
-        }
+        const together = (run.outcome === "failed" && series.get(groupKey(run))) || [];
+        series.set(groupKey(run), together);
+        if (run.outcome === "succeeded") continue;
+        together.push(run);
+        failures.push({ run, together });
+      }
+      for (const { run, together } of failures) {
+        const known = knownRuns.get(run.id)!;
         const error = run.error ?? "";
-        if (known.error === error || (!error && !old && now() - known.since < KIND_DELAY)) continue;
-        // Counted as unknown so far.
-        if (known.error === "" && group.errors.get("") === finishedAt(run)) group.errors.delete("");
-        known.error = error;
-        const repeated = group.errors.has(error);
-        if (finishedAt(run) > group.success) group.errors.set(error, Math.max(group.errors.get(error) ?? 0, finishedAt(run)));
+        if (known.settled === error || (!error && !known.told && now() - known.since < KIND_DELAY)) continue;
+        const repeated = together.some((other) => (other.error ?? "") === error && knownRuns.get(other.id)!.settled === error);
+        known.settled = error;
         if (repeated || known.told) continue;
         known.told = true;
         const { emoji, name, team } = options.label(run);

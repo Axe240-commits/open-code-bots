@@ -177,6 +177,19 @@ describe("notices about errors", () => {
     expect(ids()).toHaveLength(2);
   });
 
+  it("does not repeat an error whose kind is added only after a success (W223)", () => {
+    const first = run("r1", "failed", { error: "a" });
+    time += 1000;
+    const second = run("r2", "failed", { error: undefined });
+    notices.runs([second, first]);
+    time += 1000;
+    const succeeded = run("r3", "succeeded");
+    notices.runs([succeeded, second, first]);
+    second.error = "a";
+    notices.runs([succeeded, second, first]);
+    expect(ids()).toEqual(["as-fail-r1"]);
+  });
+
   it("does not hold an error against a later success, and keeps quiet after an unreadable history", () => {
     const failed = run("r1", "failed", { error: undefined });
     time += 1000;
@@ -190,7 +203,8 @@ describe("notices about errors", () => {
     notices.runs([]);
     notices.runs([again, succeeded, failed]);
     expect(ids()).toEqual(["as-fail-r1", "as-fail-r3"]);
-    expect(notices.unseen()).toBe(0);
+    // Not looked at yet, so they still count (W227).
+    expect(notices.unseen()).toBe(2);
   });
 
   it("leaves failed subtasks to the lead but counts them", () => {
