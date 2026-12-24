@@ -401,12 +401,12 @@ describe("the watchdog", () => {
     const member = { kind: "member" as const, agentId: "m", teamId: "t", name: "" };
     let owner: typeof member | null = member;
     const session: any = { ...total(0), time: { busy: 5 } };
-    const { limits, send } = make({ s: session }, { owner: () => owner, sessions: () => [] });
+    const { limits, send, state } = make({ s: session }, { owner: () => owner, sessions: () => [] });
     await limits.load();
     await limits.set("team:t", { dayTokens: 1_000 });
     await send("execution.started", 5);
     await send("usage.updated", undefined, total(120));
-    Object.assign(session, total(120), { time: { busy: 5, idle: 6 } });
+    Object.assign(session, total(120), { time: { busy: 5, idle: state.now } });
     const ended = send("execution.interrupted");
     limits.observe("s", member, session);
     owner = null;
