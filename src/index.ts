@@ -5,7 +5,7 @@ import path from "node:path";
 import { Plugin } from "@opencode/plugin";
 import { buildAgentPermissions, DEFAULT_CUSTOM_PERMISSIONS, isSafeSkillID, presetGuardsSecrets, redactSecretGrepResult, secretFilePathEffect, secretGrepSelectionEffect } from "./permissions.js";
 import { Agents, RPC_FAILURE } from "./rpc.js";
-import { currentVersion, type DataFileName, dataVersion, isDataFile, migrateData, unknownFields } from "./data-format.js";
+import { currentVersion, DATA_FILES, type DataFileName, dataVersion, isDataFile, migrateData, unknownFields } from "./data-format.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
@@ -5462,6 +5462,25 @@ export default Plugin.define({
     }
 
     /**
+     * Opens a data file for an unchanged copy. Check and reading use the same open file, so that it cannot
+     * be exchanged in between. Null for links, special files and files over 20 MB.
+     */
+    async function withRawFile<T>(label: DataFileName, use: (handle: fs.FileHandle) => Promise<T>): Promise<T | null> {
+      let handle: fs.FileHandle | null = null;
+      try {
+        const file = label === "agents.json" ? dataFile() : teamsFile();
+        await assertNoSymlinkEscape(dataDir(), file);
+        handle = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        const stat = await handle.stat();
+        return stat.isFile() && stat.nlink === 1 && stat.size <= 20 * 1024 * 1024 ? await use(handle) : null;
+      } catch {
+        return null;
+      } finally {
+        await handle?.close().catch(() => undefined);
+      }
+    }
+
+    /**
      * Checks the versions and migrates older files before anything else reads or writes them.
      * If one file is unreadable or damaged, neither is changed.
      */
@@ -5469,7 +5488,7 @@ export default Plugin.define({
       await ensureDirs();
       const outdated: Array<{ label: DataFileName; file: string; original: Buffer; from: number; migrated: unknown }> = [];
       let damaged: { error: Error; outdated: boolean } | null = null;
-      for (const label of ["agents.json", "teams.json"] as const) {
+      for (const label of DATA_FILES) {
         const file = label === "agents.json" ? dataFile() : teamsFile();
         await assertNoSymlinkEscape(dataDir(), file);
         let original: Buffer;
@@ -10015,16 +10034,20 @@ Regeln:
     let ownedElsewhere = false;
     /** Loading has ended with an error, in contrast to still running. */
     let loadFailed = false;
+    /** This process is confirmed as the one that manages the data folder. */
+    let ownsData = false;
     const blocked = (reason: string) => say("The agent data could not be loaded: {{reason}}", { reason });
     const loadState = async (): Promise<void> => {
     // K164: every action stays blocked until the state is loaded completely.
     loadError = () => blocked(say("The data is still loading."));
     loadFailed = false;
+    ownsData = false;
     let failure: (() => string) | null = null;
     let foreign = false;
     try {
       // K159/K160: a second process would act on an outdated copy, even on chats and automations.
-      foreign = !(await claimDataDirectory(dataDir()));
+      ownsData = await claimDataDirectory(dataDir());
+      foreign = !ownsData;
       if (foreign) {
         throw new Error(say("Another OpenCode process is already managing the bots. Please continue there, or quit it and try again."));
       }
@@ -12423,23 +12446,14 @@ Regeln für dich:
 
       rawFile: async (raw): Promise<Record<string, unknown>> => {
         // Without a load error the regular export applies; another process may be writing its files.
-        const allowed = !!loadError && loadFailed && !ownedElsewhere;
-        const read = async (file: string): Promise<Buffer | null> => {
-          try {
-            await assertNoSymlinkEscape(dataDir(), file);
-            return await fs.readFile(file);
-          } catch {
-            return null;
-          }
-        };
-        const sources: Record<DataFileName, string> = { "agents.json": dataFile(), "teams.json": teamsFile() };
+        const allowed = loadFailed && ownsData;
         const name = (raw as { file?: unknown }).file;
         if (name === undefined) {
           const files: string[] = [];
-          if (allowed) for (const [label, file] of Object.entries(sources)) if (await read(file)) files.push(label);
-          return { files };
+          if (allowed) for (const label of DATA_FILES) if (await withRawFile(label, async () => true)) files.push(label);
+          return { blocked: loadFailed, files };
         }
-        const content = allowed && typeof name === "string" && isDataFile(name) ? await read(sources[name]) : null;
+        const content = allowed && typeof name === "string" && isDataFile(name) ? await withRawFile(name, (handle) => handle.readFile()) : null;
         if (!content) throw new Error(say("This file cannot be exported right now."));
         return { filename: name, bytes: Array.from(content) };
       },
@@ -13150,8 +13164,11 @@ Regeln für dich:
         name,
         async (raw: unknown, callContext: { error: (type: string, message: string, data: unknown) => unknown }) => {
           try {
-            if (ownedElsewhere) await retryOwnership();
-            if (name !== "rawFile") assertLoaded();
+            // Saving a damaged file only reads: it neither takes over the data folder nor needs loaded data.
+            if (name !== "rawFile") {
+              if (ownedElsewhere) await retryOwnership();
+              assertLoaded();
+            }
             return await (handler as (raw: unknown, callContext: unknown) => Promise<Record<string, unknown>>)(
               raw,
               callContext,

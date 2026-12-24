@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -225,6 +226,43 @@ describe("saving damaged files", () => {
     await fs.symlink(target, path.join(harness!.dataDir, "teams.json"));
     expect((await raw()).files).toEqual(["agents.json"]);
     await expect(raw("teams.json")).rejects.toThrow("nicht exportiert");
+    await fs.rm(path.join(harness!.dataDir, "teams.json"));
+    await fs.link(target, path.join(harness!.dataDir, "teams.json"));
+    await expect(raw("teams.json")).rejects.toThrow("nicht exportiert");
+    await fs.rm(path.join(harness!.dataDir, "teams.json"));
+    await fs.mkdir(path.join(harness!.dataDir, "teams.json"));
+    expect((await raw()).files).toEqual(["agents.json"]);
+  });
+
+  it("neither takes over the data folder of another process nor reads there", async () => {
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    try {
+      const agents = await fixture("agents-v0.json");
+      await start({ "agents.json": agents, "instance-1.lock": JSON.stringify({ pid: other.pid, started: null, token: "fremd" }) });
+      const before = await fs.readdir(harness!.dataDir);
+      const write = vi.spyOn(fs, "writeFile");
+      expect(await raw()).toEqual({ blocked: true, files: [] });
+      await expect(raw("agents.json")).rejects.toThrow("nicht exportiert");
+      const ended = new Promise((resolve) => other.once("exit", resolve));
+      other.kill("SIGKILL");
+      await ended;
+      expect(await raw()).toEqual({ blocked: true, files: [] });
+      expect(write).not.toHaveBeenCalled();
+      expect(await fs.readdir(harness!.dataDir)).toEqual(before);
+      expect(await stored("agents.json")).toBe(agents);
+      // A regular call still takes over.
+      expect((await harness!.rpc("list")).agents).toHaveLength(1);
+      expect(await raw()).toEqual({ blocked: false, files: [] });
+    } finally {
+      other.kill("SIGKILL");
+    }
+  });
+
+  it("stays closed when the owner of the data folder could not be checked", async () => {
+    vi.spyOn(fs, "link").mockRejectedValue(Object.assign(new Error("EIO"), { code: "EIO" }));
+    await start({ "agents.json": "{kaputt" });
+    expect(await raw()).toEqual({ blocked: true, files: [] });
+    await expect(raw("agents.json")).rejects.toThrow("nicht exportiert");
   });
 
   it("is closed while the data is loaded", async () => {

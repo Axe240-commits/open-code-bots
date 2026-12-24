@@ -192,6 +192,7 @@
   "The automation could not be resumed.": "Automation konnte nicht fortgesetzt werden.",
   "The chat could not be opened.": "Chat konnte nicht geöffnet werden.",
   "The file could not be saved": "Die Datei konnte nicht gespeichert werden",
+  "The file was not saved": "Die Datei wurde nicht gespeichert",
   "The files stay as they are. Save a copy before you repair them. After the repair, restart OpenCode completely.": "Die Dateien bleiben, wie sie sind. Sichere eine Kopie, bevor du sie reparierst. Starte OpenCode nach der Reparatur vollständig neu.",
   "The lead uses its own skills, permissions and model, and gets the tools for delegating, the team board and team messages. Tip: the “👑 Team Lead” template is made for this.": "Der Lead nutzt seine eigenen Skills, Rechte und sein Modell und bekommt für Team-Läufe die Werkzeuge zum Delegieren, Team-Board und Team-Nachrichten. Tipp: Die Vorlage „👑 Team-Lead“ ist dafür vorbereitet.",
   "The model's default variant": "Standard-Variante des Modells",

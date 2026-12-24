@@ -167,6 +167,10 @@ export default plugin.defineWindow((ctx) => {
     panelDirectory: "",
     /** Data files that can be saved unchanged while loading them fails. */
     rawFiles: [] as string[],
+    /** Why there is no list to show; kept apart from the errors of single actions. */
+    loadError: null as string | null,
+    /** The server has confirmed that it blocks every action. */
+    blocked: false,
   };
 
   function notify() {
@@ -207,7 +211,12 @@ export default plugin.defineWindow((ctx) => {
     return output as T;
   }
 
+  let refreshes = 0;
+  /** Last refresh error shown while the list stayed usable. */
+  let refreshError: string | null = null;
+
   async function refresh(showError = false) {
+    const current = ++refreshes;
     try {
       const result = await refreshAgents({ list: async () => rpcCall("list", {}) });
       state.agents = result.agents as AgentView[];
@@ -216,14 +225,29 @@ export default plugin.defineWindow((ctx) => {
       state.repairs = Array.isArray((result as any).repairs) ? (result as any).repairs : [];
       state.loaded = true;
       state.rawFiles = [];
+      state.loadError = null;
+      state.blocked = false;
+      if (refreshError && state.error === refreshError) state.error = null;
+      refreshError = null;
       notify();
     } catch (err) {
-      if (!showError) return;
-      setError(err);
-      if (state.loaded) return;
-      const raw = await rpcCall<{ files?: string[] }>("rawFile").catch(() => null);
-      state.rawFiles = Array.isArray(raw?.files) ? raw.files : [];
-      notify();
+      // Only the server can tell a load failure from a short connection problem.
+      const raw = await rpcCall<{ blocked?: boolean; files?: string[] }>("rawFile").catch(() => null);
+      if (current !== refreshes) return;
+      const message = errorMessage(err);
+      if (raw?.blocked === true || !state.loaded) {
+        if (raw?.blocked !== true && !showError) return;
+        const known = state.loadError === message;
+        state.loaded = false;
+        state.loadError = message;
+        state.blocked = raw?.blocked === true;
+        state.rawFiles = Array.isArray(raw?.files) ? raw.files : [];
+        if (showError || !known) Toast.Show({ title: "Agents", description: message, variant: "error", duration: 6 });
+        notify();
+      } else if (showError) {
+        refreshError = message;
+        setError(err);
+      }
     }
   }
 
@@ -895,13 +919,14 @@ export default plugin.defineWindow((ctx) => {
 
   async function saveRawFile(file: string) {
     if (state.busyId) return;
-    // Not withBusy: it clears the load error, and with it this whole view.
+    // Not withBusy: its error message belongs to the list, which is not shown here.
     state.busyId = `raw:${file}`;
     notify();
     try {
       const res = await rpcCall<{ filename: string; bytes: number[] }>("rawFile", { file });
       const ok = await Workspace.SaveFileAsAsync(res.filename, Uint8Array.from(res.bytes));
       if (ok) toast(t("File saved"), res.filename, "success");
+      else toast(t("The file was not saved"), res.filename);
     } catch (err) {
       toast(t("The file could not be saved"), errorMessage(err), "error");
     } finally {
@@ -912,7 +937,7 @@ export default plugin.defineWindow((ctx) => {
 
   function loadErrorView(): UiNode {
     return ui.col({ w: "full", grow: 1, justify: "center", gap: 10, px: 16 }, [
-      errorBanner(),
+      errorBanner(state.loadError),
       ui.button({ text: t("Reload"), icon: "refresh", size: "small", variant: "neutral", onPress: () => void refresh(true) }),
       ...(state.rawFiles.length
         ? [
@@ -977,6 +1002,13 @@ export default plugin.defineWindow((ctx) => {
     if (!automationID) return;
     await withBusy(agent.id, async () => {
       const action = agent.routine?.status === "paused" ? "resume" : "pause";
+      // This request goes past the plugin server, which is asked first: it refuses while the bots are blocked.
+      try {
+        await rpcCall("get", { id: agent.id });
+      } catch (err) {
+        await refresh(false);
+        throw err;
+      }
       const res = await Server.RequestAsync(
         "POST",
         `/api/experimental/automation/${encodeURIComponent(automationID)}/${action}`,
@@ -1458,7 +1490,7 @@ export default plugin.defineWindow((ctx) => {
 
   function renderAgentsList(): UiNode {
     if (!state.loaded) {
-      if (state.error) {
+      if (state.loadError) {
         return loadErrorView();
       }
       return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading agents …"), { size: 12, color: "text-weak" })]);
@@ -1542,7 +1574,7 @@ export default plugin.defineWindow((ctx) => {
 
   function renderTeamsList(): UiNode {
     if (!state.loaded) {
-      if (state.error) {
+      if (state.loadError) {
         return loadErrorView();
       }
       return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading teams …"), { size: 12, color: "text-weak" })]);
@@ -1637,11 +1669,13 @@ export default plugin.defineWindow((ctx) => {
 
   function renderListBody(): UiNode {
     const headActions: UiNode[] = [];
-    if (state.tab === "agents") {
+    if (state.tab === "agents" && !state.blocked) {
       headActions.push(ui.iconButton({ icon: "cloud-upload", label: t("Import agent"), variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));
     }
     headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => void refresh(true) }));
-    if (state.tab === "agents") {
+    if (state.blocked) {
+      // Nothing can be created while the bots are blocked.
+    } else if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "plus", label: t("New agent"), variant: "neutral", size: "small", onPress: () => startNew() }));
     } else {
       headActions.push(ui.iconButton({ icon: "plus", label: t("New team"), variant: "neutral", size: "small", onPress: () => startNewTeam() }));

@@ -1077,6 +1077,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     const saved: Array<{ name: string; content: any }> = [];
     let broken = true;
     let saveError: Error | null = null;
+    let cancelled = false;
     const host = setupFakeHost({
       list: async () => {
         if (broken) throw new Error("agents.json enthält kein gültiges JSON");
@@ -1085,11 +1086,12 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
       workspace: {
         saveFile: async (name: string, content: any) => {
           if (saveError) throw saveError;
+          if (cancelled) return false;
           saved.push({ name, content });
           return true;
         },
       },
-      rpc: { rawFile: (input) => (input.file ? { filename: input.file, bytes: [0x7b, 0xff, 0xfe, 0x00] } : { files: ["agents.json"] }) },
+      rpc: { rawFile: (input) => (input.file ? { filename: input.file, bytes: [0x7b, 0xff, 0xfe, 0x00] } : { blocked: true, files: ["agents.json"] }) },
     });
     installTaskStub();
     gui.setup(host.ctx);
@@ -1111,10 +1113,77 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     await flushPromises();
     expect(host.toasts.some((toast: any) => toast.description === "Kein Platz" && toast.variant === "error")).toBe(true);
     expect(view()).toContain("kein gültiges JSON");
+    saveError = null;
+    cancelled = true;
+    findButton(host, "agents.json speichern …").onPress();
+    await flushPromises();
+    expect(host.toasts.some((toast: any) => toast.title === "Die Datei wurde nicht gespeichert")).toBe(true);
+    // Changing the tab keeps the view, and nothing can be created or imported.
+    const tabs = collect(host.panels[0].render(host.view, host.props)).find((item) => item.type === "tabs")!.args[0];
+    for (const tab of ["teams", "agents"]) {
+      tabs.onChange({ value: tab });
+      expect(view(), tab).toContain("kein gültiges JSON");
+      expect(view(), tab).toContain("Sichere eine Kopie");
+      for (const name of ["Agent importieren", "Neuer Agent", "Neues Team"]) expect(() => findButton(host, name), name).toThrow("control not found");
+    }
     broken = false;
     findButton(host, "Erneut laden").onPress();
     await flushPromises();
     expect(view()).not.toContain("Sichere eine Kopie");
+    expect(view()).not.toContain("kein gültiges JSON");
+    expect(view()).toContain("Alpha");
+    findButton(host, "Agent importieren");
+  });
+
+  it("replaces a loaded list when the bots are blocked later, but not after a connection problem", async () => {
+    const gui = await loadGui();
+    let failure: "none" | "connection" | "blocked" = "none";
+    const paused = agent("agent-alpha", "Alpha");
+    paused.routine = { enabled: true, trigger: { type: "cron", cron: "0 9 * * *" }, prompt: "Los", automationId: "aut-1", status: "active" };
+    const host = setupFakeHost({
+      agents: [paused],
+      list: async () => {
+        if (failure !== "none") throw new Error(failure === "blocked" ? "Daten gesperrt" : "Verbindung weg");
+        return undefined;
+      },
+      rpc: {
+        rawFile: () => {
+          if (failure === "connection") throw new Error("Verbindung weg");
+          return { blocked: failure === "blocked", files: failure === "blocked" ? ["agents.json"] : [] };
+        },
+        get: () => {
+          if (failure !== "none") throw new Error("Daten gesperrt");
+          return paused;
+        },
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    const view = () => JSON.stringify(host.panels[0].render(host.view, host.props));
+    host.setMenuHandler(async () => "toggle-routine");
+    findButton(host, "Mehr").onPress();
+    await flushPromises();
+    const posts = () => host.requestCalls.filter((call: any) => call.method === "POST").length;
+    expect(posts()).toBe(1);
+
+    failure = "connection";
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    expect(view()).toContain("Verbindung weg");
+    expect(view()).toContain("Alpha");
+    failure = "none";
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    expect(view()).not.toContain("Verbindung weg");
+
+    // The list is still the old one; the routine request must not get past the block.
+    failure = "blocked";
+    findButton(host, "Mehr").onPress();
+    await flushPromises(8);
+    expect(posts()).toBe(1);
+    expect(view()).toContain("agents.json speichern …");
+    expect(view()).not.toContain("Alpha");
   });
 
   it("exports and imports agents through workspace capabilities and handles cancellations and errors", async () => {
