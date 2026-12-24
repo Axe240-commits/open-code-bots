@@ -15,7 +15,7 @@ Beim Start prüft das Plugin beide Dateien, bevor es Bestandsdaten verändert:
 - **Ältere Version:** Zuerst werden alle betroffenen Dateien bytegenau nach `backups/` gesichert (`agents-v0-<Zeitpunkt>-<Zufall>.json`), dann umgestellt. Misslingt eine Sicherung, wird nichts verändert, und die Bots bleiben gesperrt.
 - **Neuere oder ungültige Version:** Die Bots bleiben mit einer Meldung gesperrt; keine der beiden Dateien wird geändert.
 - **Beschädigte oder unlesbare Datei:** Die Bots bleiben gesperrt, und keine der beiden Dateien wird geändert; die Meldung nennt Datei und Grund.
-- **Änderung von außen während der Umstellung:** Unmittelbar vor dem Ersetzen wird der Inhalt noch einmal verglichen; bei einer Abweichung bleibt die Datei, wie sie ist. Dasselbe gilt beim normalen Speichern. Zwischen Vergleich und Ersetzen bleibt ein winziges Zeitfenster, das sich ohne gemeinsame Dateisperre mit dem anderen Programm nicht schließen lässt. Die Dateien deshalb nur bei beendetem OpenCode von Hand ändern.
+- **Änderung von außen während der Umstellung:** Unmittelbar vor dem Ersetzen wird der Inhalt noch einmal verglichen; bei einer Abweichung bleibt die Datei, wie sie ist. Dasselbe gilt beim normalen Speichern, mit einer Ausnahme: Eine von außen gelöschte Datei wird dabei aus dem Arbeitsspeicher neu angelegt. Zwischen Vergleich und Ersetzen bleibt ein winziges Zeitfenster, das sich ohne gemeinsame Dateisperre mit dem anderen Programm nicht schließen lässt. Die Dateien deshalb nur bei beendetem OpenCode von Hand ändern.
 
 Sicherungen werden nicht automatisch gelöscht.
 
