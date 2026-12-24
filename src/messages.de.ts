@@ -901,4 +901,28 @@ export const MESSAGES_DE: Record<string, string> = {
     "Die Antwort des Hosts ist unbrauchbar.",
   "“{{name}}” has started this subagent and is not allowed to do this, so the subagent is not either.":
     "„{{name}}“ hat diesen Subagenten gestartet und darf das nicht, deshalb darf es auch der Subagent nicht.",
+  "routines.json contains invalid data. Nothing was changed.":
+    "routines.json enthält ungültige Daten. Es wurde nichts geändert.",
+  "The routines are not loaded yet.":
+    "Die Routinen sind noch nicht geladen.",
+  "The old automation could not be removed: {{error}}":
+    "Die alte Automation konnte nicht entfernt werden: {{error}}",
+  "There is no chat this routine could write to.":
+    "Es gibt keinen Chat, in den diese Routine schreiben könnte.",
+  "The automation was not created.":
+    "Die Automation wurde nicht angelegt.",
+  "The automations could not be compared: {{error}}":
+    "Die Automationen konnten nicht abgeglichen werden: {{error}}",
+  "The trigger of the routine is invalid.":
+    "Der Auslöser der Routine ist ungültig.",
+  "The routine has no task.":
+    "Die Routine hat keinen Auftrag.",
+  "This routine no longer exists.":
+    "Diese Routine gibt es nicht mehr.",
+  "There can be no more than {{count}} routines here.":
+    "Hier sind höchstens {{count}} Routinen möglich.",
+  "Routine":
+    "Routine",
+  "The routine contains invalid data and was not saved.":
+    "Die Routine enthält ungültige Daten und wurde nicht gespeichert.",
 };

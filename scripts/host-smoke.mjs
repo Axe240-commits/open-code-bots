@@ -253,7 +253,7 @@ try {
   });
 
   await step("Neustart erhält alles ohne Reparaturfall oder Doppelanlage", async () => {
-    const before = { bot: await view(bot.id), automations: (await automations()).map((item) => item.id) };
+    const before = { bot: await view(bot.id), automations: (await automations()).map((item) => [item.id, item.state]) };
     await stop();
     await start();
     const list = await rpc("list");
@@ -261,7 +261,8 @@ try {
     const after = list.agents.find((item) => item.id === bot.id);
     assert.equal(after.sessionID, before.bot.sessionID);
     assert.equal(after.routine.automationId, before.bot.routine.automationId);
-    assert.deepEqual((await automations()).map((item) => item.id), before.automations);
+    // Die Kennung im Zustand der Automation übersteht den Neustart.
+    assert.deepEqual((await automations()).map((item) => [item.id, item.state]), before.automations);
     assert.equal((await rpc("teamSession", { id: team.id })).sessionID, teamSession);
   });
 
@@ -549,6 +550,11 @@ try {
     const { status } = await request("POST", `/api/experimental/automation/${automation.id}/run`, {});
     assert.equal(status, 200);
     assert.equal((await waitForRun(runner.id, 3, "succeeded")).trigger, "routine");
+    // Auch ein Lauf ändert die Kennung nicht; daran erkennt das Plugin seine Automationen wieder.
+    const ran = (await automations()).find((item) => item.id === automation.id);
+    assert.ok(ran.lastRunAt, JSON.stringify(ran));
+    assert.match(ran.state.agentSidebarCreateId, /^aut-create-/);
+    assert.deepEqual(ran.state, automation.state);
     await rpc("run", { id: runner.id, prompt: "FEHLER" });
     const { error } = await waitForRun(runner.id, 4, "failed");
     assert.ok(error && !error.includes("Ersatz-Modell"), String(error));

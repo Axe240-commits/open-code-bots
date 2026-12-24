@@ -3,7 +3,7 @@ import { say } from "./server-i18n.js";
 export const DATA_FILES = ["agents.json", "teams.json"] as const;
 export type DataFileName = (typeof DATA_FILES)[number];
 /** Further files with a version; damage to them does not block the bots. */
-export type VersionedFile = DataFileName | "runs.json" | "limits.json";
+export type VersionedFile = DataFileName | "runs.json" | "limits.json" | "routines.json";
 type Data = Record<string, unknown>;
 /** Lifts data from the version of its index to the next one. */
 export type Migration = (raw: unknown) => Data;
@@ -22,6 +22,7 @@ export const MIGRATIONS: Record<VersionedFile, readonly Migration[]> = {
   "teams.json": [addVersion("teams")],
   "runs.json": [addVersion("runs")],
   "limits.json": [addVersion("limits")],
+  "routines.json": [addVersion("routines")],
 };
 
 export const isDataFile = (label: string): label is DataFileName => (DATA_FILES as readonly string[]).includes(label);

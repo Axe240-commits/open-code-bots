@@ -39,6 +39,16 @@ Sicherungen werden nicht automatisch gelöscht.
 - `ended: null` bei einem beendeten Lauf heißt, dass das Ende nicht beobachtet wurde, etwa nach einem Absturz.
 - Ist die Datei beschädigt, zu neu oder von außen geändert, arbeiten die Bots weiter. Dasselbe gilt für Dateien über 20 MB. Die Datei bleibt, wie sie ist; neue Läufe stehen bis zum nächsten Start nur im Arbeitsspeicher. Zum Neuanfang OpenCode beenden und die Datei verschieben; wird sie im Betrieb gelöscht, legt der nächste Lauf sie mit dem bekannten Stand neu an.
 
+## Routinen `routines.json` (vorbereitet, noch nicht angeschlossen)
+
+Das Plugin liest und schreibt diese Datei noch nicht; bis dahin gilt die einzelne Routine in `agents.json`. Der Code liegt in `src/routines.ts`.
+
+- `routines`: je Routine `id`, genau ein Besitzer (`agentId` oder `teamId`, das andere `null`), `name`, `enabled`, `trigger`, `prompt`, `created` und die zuletzt bekannte `automationId`.
+- `removed`: gelöschte Routinen, deren Automation der Host noch hat. Der Abgleich versucht es erneut, bis sie weg ist.
+- `migrated`: Agenten, deren einzelne Routine schon übernommen wurde. So geschieht das genau einmal, und eine danach gelöschte Routine kommt nicht zurück.
+- Erst wird die Datei geschrieben, dann werden die Automationen angeglichen. Jede neue Automation trägt die `id` ihrer Routine im Feld `state`; übernommene werden an ihrer `automationId` erkannt und laufen unverändert weiter.
+- Ungültige Daten oder eine neuere Version bleiben unangetastet und sperren nur die Routinen.
+
 ## Limits `limits.json`
 
 `{ "version": 1, "limits": {…}, "day": "2026-01-31", "used": {…}, "sessions": {…}, "runs": {…} }`; Schlüssel sind `agent:<id>` und `team:<id>`. Die Datei entsteht erst mit dem ersten Limit. Umsetzung: `src/limits.ts`.

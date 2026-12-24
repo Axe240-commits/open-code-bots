@@ -60,6 +60,7 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 - **MCP-Event:** Laut Schnittstelle verlangt das Anlegen das Werkzeug `automation_create` in einer lokalen Session; eine Session-ID über HTTP genügt nicht. Ob `ctx.experimental.automation.create` denselben Beschränkungen unterliegt, ist offen.
 - `PATCH` ändert eine Automation am Ort und behält ID, Session und Zähler. Das wäre deutlich einfacher als das heutige Löschen und Neuanlegen, steht dem Server-Teil aber nicht zur Verfügung.
 - `Automation.Info` enthält `lastRunAt`, `lastOutcome` (`fired`, `late`, `skipped`, `disabled`, `failed`, `expired`), `lastOutput`, `nextDueAt`, `runCount` und `running`. Damit lässt sich „letzter Lauf“ und „nächster Termin“ ohne eigene Buchführung anzeigen.
+- Das Feld `state` bleibt über Läufe (Aktion `prompt`) und Neustarts unverändert, gemessen im Host-Smoke-Test. Das Plugin legt dort die Kennung der Routine ab.
 - Jede Automation hat höchstens einen Auslöser. Mehrere Routinen je Bot sind also mehrere Automationen.
 
 ## Integrationen und MCP (Goal 5)
