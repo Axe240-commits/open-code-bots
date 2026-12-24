@@ -313,7 +313,7 @@ export function createRoutines(options: RoutineOptions) {
 
   const foreignError = (id: string) => new Error(say("Automation {{id}} belongs to something else and was left alone. Save the routine to create a new one.", { id }));
 
-  /** Deletes all automations of a routine except `kept`. Returns only when it is certain that none is left. `taken` collects those deleted here. */
+  /** Deletes all automations of a routine except `kept`. Returns only when it is certain that none is left. `taken` collects those deleted here that were running. */
   async function vacate(id: string, kept?: Automation, taken = new Set<string>()): Promise<void> {
     // It may still turn up, and then there would be two, or one that nobody knows.
     if (!kept && creating.has(id)) throw new Error(say("OpenCode is still creating the automation of this routine."));
@@ -332,7 +332,8 @@ export function createRoutines(options: RoutineOptions) {
       const isTaken = await ask(() => options.automations.delete(item.id)).catch((error: unknown) => {
         throw failed(error);
       });
-      if (isTaken) taken.add(item.id);
+      // One that is not listed may have been paused.
+      if (isTaken && "status" in item && item.status === "active") taken.add(item.id);
     }
     // An answer alone is no proof.
     const after = await survey(id);

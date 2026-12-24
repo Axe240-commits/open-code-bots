@@ -869,6 +869,26 @@ describe("findings of review 100", () => {
     expect(w.items).toEqual([]);
   });
 
+  it.each(["unlisted", "just now"])("does not start again what was paused: %s (K197)", async (what) => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unprepared = true;
+    if (what === "unlisted") {
+      w.items[0]!.status = "paused";
+      w.unlisted = ["auto-1"];
+    } else {
+      let looks = 0;
+      w.beforeList = () => {
+        if (++looks === 3) w.items[0]!.status = "paused";
+      };
+    }
+    await r.reconcile();
+    Object.assign(w, { unprepared: false, beforeList: null, unlisted: [] });
+    await r.reconcile();
+    expect([w.items, r.list()[0]!.status]).toEqual([[], "missing"]);
+  });
+
   it("leaves a paused automation alone, which does not run anyway", async () => {
     const w = world();
     const r = await w.start();
