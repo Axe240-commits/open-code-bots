@@ -230,17 +230,20 @@ export function createRunHistory(options: Options) {
   function ask<T>(question: () => Promise<T>): Promise<T> {
     if (gaveUp) return Promise.reject();
     return new Promise<T>((resolve, reject) => {
-      const giveUp = () => reject();
-      unanswered.add(giveUp);
+      // Tidied up when the waiting ends: the answer itself may never come.
+      const finish = () => {
+        clearTimeout(timer);
+        unanswered.delete(giveUp);
+      };
+      const giveUp = () => {
+        finish();
+        reject();
+      };
       // Everything else waits in the queue meanwhile.
       const timer = setTimeout(giveUp, options.answerWithin ?? ANSWER_WITHIN);
       timer.unref?.();
-      void question()
-        .then(resolve, reject)
-        .finally(() => {
-          clearTimeout(timer);
-          unanswered.delete(giveUp);
-        });
+      unanswered.add(giveUp);
+      void question().then(resolve, reject).finally(finish);
     });
   }
 
@@ -350,6 +353,11 @@ export function createRunHistory(options: Options) {
         if (run.sessionID !== sessionID) continue;
         incomplete.delete(run.id);
         seenIn.delete(run.id);
+      }
+      // Without an answer the owner is not confirmed. The run is added as soon as the host tells.
+      if (session === null) {
+        unread.add(sessionID);
+        askAgain();
       }
       return;
     }
@@ -533,13 +541,17 @@ export function createRunHistory(options: Options) {
       for (const sessionID of totals.keys()) if (!openRun(sessionID)) totals.delete(sessionID);
       if (changed) await save();
       else if (before !== [...unread].sort().join()) options.changed();
-      if (unread.size === 0 || retry || closing) return;
-      retry = setTimeout(() => {
-        retry = null;
-        void compare(() => [...unread]).catch(() => undefined);
-      }, options.retryAfter ?? RETRY_AFTER);
-      retry.unref?.();
+      askAgain();
     });
+  }
+
+  function askAgain(): void {
+    if (unread.size === 0 || retry || closing) return;
+    retry = setTimeout(() => {
+      retry = null;
+      void compare(() => [...unread]).catch(() => undefined);
+    }, options.retryAfter ?? RETRY_AFTER);
+    retry.unref?.();
   }
 
   return {

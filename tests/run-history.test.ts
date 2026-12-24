@@ -340,11 +340,11 @@ describe("state of the connection", () => {
   });
 
   /** A history of two bots, `s` and `t`, with the answers of the host as given. */
-  async function pair(session: (id: string) => Promise<any>) {
+  async function pair(session: (id: string) => Promise<any>, answerWithin = 30) {
     const changes: boolean[] = [];
     const history = createRunHistory({
       retryAfter: 20,
-      answerWithin: 30,
+      answerWithin,
       read: async () => ({ version: 1, since: T - 5, runs: [] }),
       write: async () => undefined,
       session,
@@ -394,6 +394,71 @@ describe("state of the connection", () => {
     fails = false;
     await vi.waitFor(() => expect(changes).toEqual([true, false]));
     await history.close(100);
+  });
+
+  it.each(["hangs", "fails"])("records a run although the host gave no answer at its start (W242), %s", async (how) => {
+    let silent = true;
+    let owned = true;
+    const history = createRunHistory({
+      retryAfter: 20,
+      answerWithin: 30,
+      read: async () => ({ version: 1, since: T - 5, runs: [] }),
+      write: async () => undefined,
+      session: async (id) => {
+        if (silent) return how === "hangs" ? new Promise(() => {}) : Promise.reject(new Error("offline"));
+        return { ...total(10), id, time: { busy: T } } as any;
+      },
+      startedByRoutine: async () => false,
+      owner: (id) => ({ kind: "agent", agentId: id, teamId: null, name: id }),
+      owns: () => owned,
+      sessions: () => [],
+      isConflict: () => false,
+      changed: () => undefined,
+      processStarted: 0,
+    });
+    await history.load();
+    // The stream itself works all the time, so nothing connects again.
+    await history.handle({ type: "session.execution.started", created: T, data: { sessionID: "s" } });
+    expect(history.list().runs).toEqual([]);
+    silent = false;
+    await vi.waitFor(() => expect(history.list().runs).toMatchObject([{ sessionID: "s", started: T, outcome: "running" }]));
+    // Still only if the chat belongs to the bot.
+    silent = true;
+    owned = false;
+    await history.handle({ type: "session.execution.started", created: T, data: { sessionID: "fremd" } });
+    silent = false;
+    await vi.waitFor(() => expect(history.isUnread("fremd")).toBe(false));
+    expect(history.list().runs.map((run) => run.sessionID)).toEqual(["s"]);
+    await history.close(100);
+  });
+
+  it("waits for several silent chats at the same time and keeps nothing of them (W241, H153)", async () => {
+    let silent = false;
+    let reads = 0;
+    const { history } = await pair(async (id) => {
+      reads++;
+      return silent ? new Promise(() => {}) : { ...total(10), id, time: { busy: T } };
+    }, 200);
+    silent = true;
+    const waiting = new Set<unknown>();
+    const { add, delete: remove } = Set.prototype;
+    vi.spyOn(Set.prototype, "add").mockImplementation(function (this: Set<unknown>, value) {
+      if (this !== waiting && typeof value === "function") add.call(waiting, value);
+      return add.call(this, value);
+    });
+    vi.spyOn(Set.prototype, "delete").mockImplementation(function (this: Set<unknown>, value) {
+      if (this !== waiting) remove.call(waiting, value);
+      return remove.call(this, value);
+    });
+    const at = performance.now();
+    reads = 0;
+    await history.sync();
+    // Each one takes 200 ms.
+    expect(performance.now() - at).toBeLessThan(390);
+    await vi.waitFor(() => expect(reads).toBeGreaterThanOrEqual(8), { timeout: 3_000 });
+    await history.close(100);
+    vi.restoreAllMocks();
+    expect(waiting.size).toBe(0);
   });
 
   it.each([5, 100])("asks nothing more once it is closing, even in the middle of a comparison (W240), %i", async (patience) => {
