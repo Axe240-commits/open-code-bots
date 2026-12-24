@@ -869,10 +869,39 @@ describe("findings of review 100", () => {
     expect(w.items).toEqual([]);
   });
 
-  it.each(["unlisted", "just now"])("does not start again what was paused: %s (K197)", async (what) => {
+  it("switches a routine off that is paused while it is being replaced", async () => {
     const w = world();
     const r = await w.start();
-    await r.put(BOT, daily);
+    const id = await r.put(BOT, daily);
+    let looks = 0;
+    w.beforeList = () => {
+      if (++looks === 3) w.items[0]!.status = "paused";
+    };
+    await r.put(BOT, { ...daily, prompt: "Neu" }, id);
+    expect([w.items, r.list()[0]]).toMatchObject([[], { status: "off", enabled: false, prompt: "Neu" }]);
+  });
+
+  it("brings back what the user has deleted and then saved again", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    w.items = [];
+    w.unprepared = true;
+    await r.put(BOT, { ...daily, prompt: "Neu" }, id);
+    w.unprepared = false;
+    await r.reconcile();
+    expect([w.items.length, r.list()[0]!.status]).toEqual([1, "active"]);
+  });
+
+  it.each([
+    ["unlisted", false],
+    ["unlisted", true],
+    ["just now", false],
+    ["just now", true],
+  ])("does not start again what was paused: %s, while saving: %s (K197)", async (what, saving) => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
     w.unprepared = true;
     if (what === "unlisted") {
       w.items[0]!.status = "paused";
@@ -883,7 +912,8 @@ describe("findings of review 100", () => {
         if (++looks === 3) w.items[0]!.status = "paused";
       };
     }
-    await r.reconcile();
+    if (saving) await r.put(BOT, { ...daily, prompt: "Neu" }, id);
+    else await r.reconcile();
     Object.assign(w, { unprepared: false, beforeList: null, unlisted: [] });
     await r.reconcile();
     expect([w.items, r.list()[0]!.status]).toEqual([[], "missing"]);

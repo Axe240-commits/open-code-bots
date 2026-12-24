@@ -313,8 +313,8 @@ export function createRoutines(options: RoutineOptions) {
 
   const foreignError = (id: string) => new Error(say("Automation {{id}} belongs to something else and was left alone. Save the routine to create a new one.", { id }));
 
-  /** Deletes all automations of a routine except `kept`. Returns only when it is certain that none is left. `taken` collects those deleted here that were running. */
-  async function vacate(id: string, kept?: Automation, taken = new Set<string>()): Promise<void> {
+  /** Deletes all automations of a routine except `kept`. Returns only when it is certain that none is left. `taken` collects those deleted here, with their last known state. */
+  async function vacate(id: string, kept?: Automation, taken = new Map<string, unknown>()): Promise<void> {
     // It may still turn up, and then there would be two, or one that nobody knows.
     if (!kept && creating.has(id)) throw new Error(say("OpenCode is still creating the automation of this routine."));
     const { own, hidden, unlisted } = await survey(id);
@@ -332,8 +332,7 @@ export function createRoutines(options: RoutineOptions) {
       const isTaken = await ask(() => options.automations.delete(item.id)).catch((error: unknown) => {
         throw failed(error);
       });
-      // One that is not listed may have been paused.
-      if (isTaken && "status" in item && item.status === "active") taken.add(item.id);
+      if (isTaken) taken.set(item.id, "status" in item ? item.status : undefined);
     }
     // An answer alone is no proof.
     const after = await survey(id);
@@ -347,17 +346,25 @@ export function createRoutines(options: RoutineOptions) {
   async function suspend(id: string): Promise<void> {
     const { own } = await survey(id);
     if (own.length > 0 && own.every((item) => item.status === "paused")) return;
-    // It comes back only if it was taken away here, not if the user has deleted it or made it something else, even just now.
-    const taken = new Set<string>();
+    const taken = new Map<string, unknown>();
+    /**
+     * It comes back only if it was running and was taken away here, not if the user has deleted it or made it something
+     * else, even just now. One that was paused, or that is not listed and may have been, counts as missing instead, also
+     * when the user has just saved the routine.
+     */
+    const settle = async (gone: Partial<StoredRoutine>) => {
+      if ([...taken.values()].includes("active")) await change(id, { ...gone, pending: true });
+      else if (taken.size > 0) await change(id, { pending: false });
+    };
     try {
       // Also without one in the list: the host may leave out one that still runs.
       await vacate(id, undefined, taken);
     } catch (error) {
       // Only the proof may be missing.
-      if (taken.size > 0) await change(id, { pending: true });
+      await settle({});
       throw error;
     }
-    if (taken.size > 0) await change(id, { known: [], pending: true });
+    await settle({ known: [] });
   }
 
   type Target = Awaited<ReturnType<RoutineOptions["target"]>>;
@@ -411,7 +418,13 @@ export function createRoutines(options: RoutineOptions) {
         return;
       }
       // Removed first: the routine must never run twice.
-      await vacate(id);
+      const taken = new Map<string, unknown>();
+      await vacate(id, undefined, taken);
+      if (taken.size > 0 && [...taken.values()].every((status) => status === "paused")) {
+        // Paused just now, see above.
+        await change(id, { enabled: false, known: [], pending: false });
+        return bringInLine(id, targetFor);
+      }
       await change(id, { known: [{ id: null, sessions: [target.sessionID], directory: target.directory, verified: false, foreign: false }], pending: true });
       const { name, trigger, prompt } = get();
       let failure: unknown = null;
