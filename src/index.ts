@@ -7383,6 +7383,7 @@ export default Plugin.define({
         {
           sync: () => {
             void limits.sync().catch(() => undefined);
+            void subagents.sync();
             return runHistory.sync();
           },
           handle: (received) => {

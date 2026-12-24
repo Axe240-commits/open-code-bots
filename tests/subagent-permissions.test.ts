@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createSubagentGuard, type Evaluation } from "../src/subagent-permissions.js";
 import type { Effect } from "../src/types.js";
 
-type Sessions = Record<string, { parentID?: string; agent?: string }>;
+type Sessions = Record<string, { parentID?: string; agent?: string; time?: { busy?: number; idle?: number } }>;
 
 /** Behaves like the host as measured: a denying rule ends the call before the hook, everything else passes it. */
 function make(sessions: Sessions, rules: Record<string, Effect>, late: { session?: Promise<void>; assert?: Promise<void> } = {}) {
@@ -148,6 +148,76 @@ describe("subagents of a bot", () => {
     release();
     expect(await check).toEqual([{ sessionID: "s", agent: "bot" }]);
     expect(await guard.starters("k")).toEqual([{ sessionID: "s", agent: "bot" }]);
+  });
+
+  it.each(["late", "never", "fails"])("does not take the next agent of the chat after the time limit (K179), %s", async (how) => {
+    const sessions = structuredClone(CHAIN);
+    let release = () => {};
+    const held = new Promise<void>((resolve, reject) => (release = how === "fails" ? () => reject(new Error("offline")) : resolve));
+    held.catch(() => undefined);
+    let reads = 0;
+    const guard = createSubagentGuard({
+      patience: 20,
+      isBot: (agent) => agent.startsWith("bot"),
+      name: (agent) => agent,
+      session: async (id) => {
+        const seen = { ...sessions[id]! };
+        if (id === "s" && ++reads === 2) await held;
+        return seen;
+      },
+      // The first bot must not do anything, the second one everything.
+      assert: async (input) => {
+        if (input.agent === "bot") throw new Error("Permission denied");
+        guard.answer({ ...(input as any), effect: "allow" });
+      },
+    });
+    const decide = async () => {
+      const event: Evaluation = { sessionID: "k", agent: "general", action: "shell", resources: ["x"], effect: "allow" };
+      await guard.restrict(event);
+      return event.effect;
+    };
+    guard.began("k");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    sessions.s!.agent = "bot2";
+    expect(await decide()).toBe("ask");
+    if (how !== "never") release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await decide()).toBe(how === "late" ? "deny" : "ask");
+    // Its next run is started by the new agent.
+    if (how === "late") return;
+    guard.ended("k");
+    guard.ended("s");
+    guard.began("k");
+    expect(await decide()).toBe("allow");
+  });
+
+  it("asks the bot that has started the current run, not the one before", async () => {
+    const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "allow", bot2: "deny" });
+    guard.began("k");
+    expect((await decide("k")).effect).toBe("allow");
+    guard.ended("k");
+    sessions.s!.agent = "bot2";
+    guard.began("k");
+    expect((await decide("k")).effect).toBe("deny");
+  });
+
+  it("protects only sessions that are still at work after an interrupted stream (H147)", async () => {
+    const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" });
+    sessions.e!.parentID = "s";
+    for (const id of ["k", "e"]) {
+      sessions[id]!.time = { busy: 5 };
+      guard.began(id);
+      await guard.starters(id);
+    }
+    sessions.s!.agent = "bot2";
+    sessions.k!.time = { busy: 5, idle: 6 };
+    await guard.sync();
+    for (let i = 0; i < 5_100; i++) {
+      sessions[`x${i}`] = { parentID: "s" };
+      await guard.starters(`x${i}`);
+    }
+    expect((await decide("k")).effect).toBe("allow");
+    expect((await decide("e")).effect).toBe("deny");
   });
 
   it.each(["session", "assert"] as const)("asks instead of hanging when the host does not answer (W234), %s", async (which) => {
