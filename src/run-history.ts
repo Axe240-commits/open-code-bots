@@ -26,7 +26,14 @@ export const RUN_EVENTS = [
   "session.usage.updated",
 ] as const;
 
+/** How long to wait before asking again for sessions the host gave no answer for. */
+const RETRY_AFTER = 5_000;
+/** How long the host may take for one answer. */
+const ANSWER_WITHIN = 5_000;
+
 type Options = {
+  retryAfter?: number;
+  answerWithin?: number;
   /** Null when there is no file yet. Throws when it cannot be used. */
   read: () => Promise<unknown | null>;
   write: (content: string) => Promise<void>;
@@ -183,6 +190,9 @@ export function createRunHistory(options: Options) {
   const beganAs = new Map<string, "manual" | "chat" | null>();
   /** Per pending `sync` the sessions with a start or end event since its call; those know better than its answers. */
   const pendingSyncs = new Set<Set<string>>();
+  /** Sessions that could not be compared with the host; what is known about their runs may be outdated. */
+  const unread = new Set<string>();
+  let retry: ReturnType<typeof setTimeout> | null = null;
   /** Sessions whose final totals the cleanup has read; those from usage events may be from the middle of a run. */
   const observed = new Set<string>();
   /** Deleted by the cleanup before the history was loaded. */
@@ -214,16 +224,26 @@ export function createRunHistory(options: Options) {
 
   /** Set when closing: a host that is shutting down may not answer any more. */
   let gaveUp = false;
+  let closing = false;
   const unanswered = new Set<() => void>();
   /** Rejects when the host does not answer before the history gives up on it. */
   function ask<T>(question: () => Promise<T>): Promise<T> {
     if (gaveUp) return Promise.reject();
     return new Promise<T>((resolve, reject) => {
-      const giveUp = () => reject();
+      // Tidied up when the waiting ends: the answer itself may never come.
+      const finish = () => {
+        clearTimeout(timer);
+        unanswered.delete(giveUp);
+      };
+      const giveUp = () => {
+        finish();
+        reject();
+      };
+      // Everything else waits in the queue meanwhile.
+      const timer = setTimeout(giveUp, options.answerWithin ?? ANSWER_WITHIN);
+      timer.unref?.();
       unanswered.add(giveUp);
-      void question()
-        .then(resolve, reject)
-        .finally(() => unanswered.delete(giveUp));
+      void question().then(resolve, reject).finally(finish);
     });
   }
 
@@ -334,6 +354,11 @@ export function createRunHistory(options: Options) {
         incomplete.delete(run.id);
         seenIn.delete(run.id);
       }
+      // Without an answer the owner is not confirmed. The run is added as soon as the host tells.
+      if (session === null) {
+        unread.add(sessionID);
+        askAgain();
+      }
       return;
     }
     // `busy` is the start of the latest run. It is set before the event, so a later one belongs to another run.
@@ -432,15 +457,19 @@ export function createRunHistory(options: Options) {
   }
 
   /** Compares one session with the host. Returns whether something changed. */
-  async function syncSession(sessionID: string, touched: Set<string>, during: number): Promise<boolean> {
+  async function syncSession(sessionID: string, answer: ReturnType<typeof readSession>, touched: Set<string>, during: number): Promise<boolean> {
+    const session = await answer;
     let open = openRun(sessionID);
-    const session = await readSession(sessionID);
     // Before `settle`: a run that has begun since is based on the totals known so far.
     const base = baseOf(sessionID, session, number(session?.time?.busy) ?? NaN);
     // After a crash the host still shows the session as busy, although nothing runs any more.
     const crashed = (number(session?.time?.busy) ?? Infinity) < options.processStarted;
     settle(sessionID, session, crashed);
-    if (session === null) return false;
+    if (session === null) {
+      unread.add(sessionID);
+      return false;
+    }
+    unread.delete(sessionID);
     if (session === undefined) {
       active.delete(sessionID);
       if (!open) return false;
@@ -492,6 +521,37 @@ export function createRunHistory(options: Options) {
       changed = true;
     }
     return changed;
+  }
+
+  /** Compares sessions with the host, and tries again later with those it gave no answer for. */
+  function compare(sessions: () => string[]): Promise<void> {
+    const during = connection;
+    const touched = new Set<string>();
+    pendingSyncs.add(touched);
+    return enqueue(async () => {
+      let changed = false;
+      const before = [...unread].sort().join();
+      try {
+        // Asked all at once, so that several without an answer do not add up.
+        const answers = [...new Set(sessions())].map((sessionID) => [sessionID, readSession(sessionID)] as const);
+        for (const [sessionID, answer] of answers) changed = (await syncSession(sessionID, answer, touched, during)) || changed;
+      } finally {
+        pendingSyncs.delete(touched);
+      }
+      for (const sessionID of totals.keys()) if (!openRun(sessionID)) totals.delete(sessionID);
+      if (changed) await save();
+      else if (before !== [...unread].sort().join()) options.changed();
+      askAgain();
+    });
+  }
+
+  function askAgain(): void {
+    if (unread.size === 0 || retry || closing) return;
+    retry = setTimeout(() => {
+      retry = null;
+      void compare(() => [...unread]).catch(() => undefined);
+    }, options.retryAfter ?? RETRY_AFTER);
+    retry.unref?.();
   }
 
   return {
@@ -622,25 +682,17 @@ export function createRunHistory(options: Options) {
     },
     /** Catches up on what happened while no events arrived; to be called once for every new connection. */
     sync() {
-      const during = ++connection;
-      const touched = new Set<string>();
-      pendingSyncs.add(touched);
-      return enqueue(async () => {
-        const sessions = new Set([...runs.filter((run) => run.outcome === "running").map((run) => run.sessionID), ...active, ...options.sessions()]);
-        let changed = false;
-        try {
-          for (const sessionID of sessions) changed = (await syncSession(sessionID, touched, during)) || changed;
-        } finally {
-          pendingSyncs.delete(touched);
-        }
-        for (const sessionID of totals.keys()) if (!openRun(sessionID)) totals.delete(sessionID);
-        if (changed) await save();
-      });
+      connection++;
+      return compare(() => [...runs.filter((run) => run.outcome === "running").map((run) => run.sessionID), ...active, ...options.sessions()]);
     },
+    /** Whether the host has not told yet what became of this session since the last connection. */
+    isUnread: (sessionID: string) => unread.has(sessionID),
     /** Resolves when everything received so far has been recorded. */
     settled: () => enqueue(async () => undefined),
     /** Records what has been received; only answers of the host are not waited for longer than `patience`. */
     async close(patience: number): Promise<void> {
+      closing = true;
+      if (retry) clearTimeout(retry);
       const timer = setTimeout(() => {
         gaveUp = true;
         for (const giveUp of unanswered) giveUp();
@@ -659,15 +711,52 @@ export function createRunHistory(options: Options) {
   };
 }
 
-/** Feeds the history from the event stream and connects again whenever it ends, until `closed` aborts. */
+/** A new connection counts as working after its first event or this long without a failure. */
+const STEADY_AFTER = 2_000;
+/** Shorter interruptions are caught up on and not worth mentioning. */
+const NOTICEABLE_AFTER = 10_000;
+
+/** Whether the event stream has been down for so long that the user should know; `changed` when that begins or ends. */
+export function createStreamState(options: { changed: () => void }) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let interrupted = false;
+  return {
+    interrupted: () => interrupted,
+    report(works: boolean): void {
+      if (!works) {
+        // A failed attempt to connect does not begin the interruption anew.
+        timer ??= setTimeout(() => {
+          interrupted = true;
+          options.changed();
+        }, NOTICEABLE_AFTER);
+        timer.unref?.();
+        return;
+      }
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (!interrupted) return;
+      interrupted = false;
+      options.changed();
+    },
+  };
+}
+
+/**
+ * Feeds the history from the event stream and connects again whenever it ends, until `closed` aborts. `report` learns
+ * whether the stream works.
+ */
 export async function followRuns(
   history: Pick<ReturnType<typeof createRunHistory>, "handle" | "sync">,
   subscribe: (signal: AbortSignal) => AsyncIterable<RunEvent>,
   closed: AbortSignal,
   retryDelay = 1_000,
+  report: (works: boolean) => void = () => undefined,
+  steadyAfter = STEADY_AFTER,
 ): Promise<void> {
   let delay = retryDelay;
   while (!closed.aborted) {
+    const steady = setTimeout(() => report(true), steadyAfter);
+    steady.unref?.();
     try {
       const events = subscribe(closed)[Symbol.asyncIterator]();
       // Asking for the first event opens the stream; what happened before is caught up on afterwards.
@@ -678,6 +767,8 @@ export async function followRuns(
         // When closed, the stream ends by itself; what has already arrived is still recorded.
         if (done) break;
         delay = retryDelay;
+        clearTimeout(steady);
+        report(true);
         // Not awaited: a slow consumer would make the host drop the stream.
         void history.handle(value).catch(() => undefined);
         next = events.next();
@@ -685,7 +776,9 @@ export async function followRuns(
     } catch {
       // Connected again below.
     }
+    clearTimeout(steady);
     if (closed.aborted) return;
+    report(false);
     await new Promise<void>((resolve) => {
       const finish = () => {
         clearTimeout(timer);

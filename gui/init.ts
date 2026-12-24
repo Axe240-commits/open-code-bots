@@ -173,6 +173,10 @@ export default plugin.defineWindow((ctx) => {
     runsLoadError: null as string | null,
     /** The server cannot read or save its history file. */
     runsFileError: null as string | null,
+    /** The server has received no events for a while; what it knows about runs may be outdated. */
+    runsInterrupted: false,
+    /** Sessions of running runs that OpenCode gives no answer for. */
+    unreachable: [] as string[],
     runsShown: RUNS_PER_PAGE,
     openRunId: null as string | null,
     requests: [] as OpenRequest[],
@@ -331,14 +335,16 @@ export default plugin.defineWindow((ctx) => {
   async function loadRuns() {
     const current = ++runLoads;
     // Taken after the answer: another request may have changed what is shown in the meantime.
-    const shown = () => JSON.stringify([state.runs, state.runsLoaded, state.runsLoadError, state.runsFileError, notices.unseen()]);
+    const shown = () => JSON.stringify([state.runs, state.runsLoaded, state.runsLoadError, state.runsFileError, state.runsInterrupted, state.unreachable, notices.unseen()]);
     let before: string;
     try {
-      const result = await rpcCall<{ runs?: RunInfo[]; error?: string | null }>("listRuns");
+      const result = await rpcCall<{ runs?: RunInfo[]; error?: string | null; interrupted?: boolean; unreachable?: string[] }>("listRuns");
       if (current < shownRunLoad) return;
       before = shown();
       state.runs = Array.isArray(result?.runs) ? result.runs : [];
       state.runsFileError = result?.error ?? null;
+      state.runsInterrupted = result?.interrupted === true;
+      state.unreachable = Array.isArray(result?.unreachable) ? result.unreachable : [];
       state.runsLoadError = null;
       state.runsLoaded = true;
       notices.runs(state.runs);
@@ -1445,6 +1451,19 @@ export default plugin.defineWindow((ctx) => {
     })();
   });
 
+  // The server tells when it knows more about the runs, for example that its events are interrupted.
+  let reloading = false;
+  Server.OnEvent("rpc.agent-sidebar.changed", { server: "local" }).Connect((event) => {
+    if ((event.data as any)?.source !== "runs" || reloading) return;
+    // Every open folder reports the same change.
+    reloading = true;
+    void (async () => {
+      await task.wait(0.2);
+      reloading = false;
+      await loadRuns();
+    })();
+  });
+
   for (const prefix of ["permission.", "form."]) {
     Server.OnEvent(prefix, { server: "local" }).Connect((event) => {
       const data = event.data as any;
@@ -1875,6 +1894,7 @@ export default plugin.defineWindow((ctx) => {
   function renderRunDetails(run: RunInfo): UiNode {
     const running = run.outcome === "running";
     const usage = run.usage;
+    const unreachable = running && state.unreachable.includes(run.sessionID);
     // The chat of a subtask is deleted when the subtask is over.
     const hasChat = run.kind !== "member" || running;
     return ui.col({ w: "full", gap: 4 }, [
@@ -1883,6 +1903,7 @@ export default plugin.defineWindow((ctx) => {
       running ? null : runDetail(t("End"), run.ended === null ? t("Not observed") : formatTime(run.ended)),
       run.reason ? runDetail(t("Reason"), reasonLabel(run.reason)) : null,
       run.error ? runDetail(t("Kind of error"), run.error) : null,
+      unreachable ? ui.text(t("OpenCode gives no answer for this chat. Whether the run still goes on is unknown."), { size: 11, color: "status-warning", wrap: true }) : null,
       ...(running
         ? [ui.text(t("Usage is shown after the run ends, if it could be determined."), { size: 11, color: "text-weaker", wrap: true })]
         : [
@@ -1894,7 +1915,7 @@ export default plugin.defineWindow((ctx) => {
                   runDetail(t("Reasoning tokens"), formatNumber(usage.reasoning)),
                   runDetail(t("Cache tokens"), t("{{read}} read, {{write}} written", { read: formatNumber(usage.cacheRead), write: formatNumber(usage.cacheWrite) })),
                 ]
-              : []),
+              : [ui.text(t("The usage could not be determined for certain, for example because the connection to OpenCode was interrupted."), { size: 11, color: "text-weaker", wrap: true })]),
             run.kind === "team" ? ui.text(t("Without the members' subtasks; they are listed as runs of their own."), { size: 11, color: "text-weaker", wrap: true }) : null,
           ]),
       hasChat
@@ -1911,8 +1932,10 @@ export default plugin.defineWindow((ctx) => {
     const running = run.outcome === "running";
     const status =
       // First: with an outdated history the chat may already be waiting because of a later run.
-      running && state.runsLoadError
+      running && (state.runsLoadError || state.runsInterrupted)
         ? { kind: "idle", label: t("Not up to date") }
+        : running && state.unreachable.includes(run.sessionID)
+          ? { kind: "error", label: t("Chat not reachable") }
         : running && sessionState(run.sessionID).needsYou
           ? { kind: "needs", label: t("Needs you") }
           : outcomeStatus(run);
@@ -1971,9 +1994,6 @@ export default plugin.defineWindow((ctx) => {
       request.directory ? ui.text(t("Folder: {{directory}}", { directory: request.directory }), { size: 11, color: "text-weaker", wrap: true }) : null,
       request.type === "permission" && request.message ? ui.text(request.message, { size: 12, color: "text-weak", wrap: true }) : null,
       ...requestDetails(request).flatMap((item) => [ui.text(item.label, { size: 11, color: "text-weaker", wrap: true }), code(item.text || "–")]),
-      request.type === "permission" && request.action === "subagent"
-        ? ui.text(t("A subagent has its own permissions. It may do things without asking that this agent would have to ask for."), { size: 11, color: "status-warning", wrap: true })
-        : null,
       request.type === "permission" && !request.reviewable
         ? ui.text(t("Not everything can be shown here. Open the chat to allow this."), { size: 11, color: "status-warning", wrap: true })
         : null,
@@ -2024,12 +2044,13 @@ export default plugin.defineWindow((ctx) => {
     }
     const running = state.runs.filter((run) => run.outcome === "running");
     const finished = state.runs.filter((run) => run.outcome !== "running");
-    const stale = !!state.runsLoadError;
+    const stale = !!state.runsLoadError || state.runsInterrupted;
     const incomplete = stale || !!state.runsFileError;
     const title = (text: string) => ui.text(text, { weight: "semibold", size: 13 });
     const empty = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
     return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [
-      failed,
+      // If nothing can be loaded at all, that says enough.
+      failed ?? (state.runsInterrupted ? errorBanner(t("The connection to the events of OpenCode is interrupted. Runs may be missing or outdated, and limits may take effect later. It is being restored automatically.")) : null),
       state.runsFileError ? errorBanner(t("The run history file cannot be used right now: {{error}}", { error: state.runsFileError })) : null,
       title(stale ? t("Running at the last update") : t("Running now")),
       ...(running.length ? running.map(renderRun) : [empty(incomplete ? t("No running runs in the available history.") : t("Nothing is running."))]),
@@ -2053,7 +2074,7 @@ export default plugin.defineWindow((ctx) => {
 
   function renderListBody(): UiNode {
     // An outdated number would look current on the tab.
-    const running = state.runsLoadError ? 0 : state.runs.filter((run) => run.outcome === "running").length;
+    const running = state.runsLoadError || state.runsInterrupted ? 0 : state.runs.filter((run) => run.outcome === "running").length;
     const badge = attention() || (running > 0 ? String(running) : "");
     const headActions: UiNode[] = [];
     if (state.tab === "agents") {

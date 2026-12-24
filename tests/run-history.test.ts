@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRunHistory, followRuns, limitRuns, usageBetween, usageOf } from "../src/run-history.js";
+import { createRunHistory, createStreamState, followRuns, limitRuns, usageBetween, usageOf } from "../src/run-history.js";
 import { sharedSetup } from "../src/shared-instance.js";
 import type { RunInfo, RunUsage } from "../src/types.js";
 import { createHarness, type Harness, type HarnessOptions } from "./harness.js";
@@ -276,6 +276,242 @@ describe("catching up", () => {
   });
 });
 
+describe("state of the connection", () => {
+  it("reports a stream that fails, and one that works without any event", async () => {
+    const closed = new AbortController();
+    const reports: boolean[] = [];
+    let subscriptions = 0;
+    const done = followRuns(
+      { handle: async () => undefined, sync: async () => undefined },
+      async function* (signal) {
+        if (++subscriptions < 3) throw new Error("offline");
+        await new Promise((resolve) => signal.addEventListener("abort", resolve));
+        if (!signal.aborted) yield { type: "nie", data: {} };
+      },
+      closed.signal,
+      1,
+      (works) => void reports.push(works),
+      20,
+    );
+    await vi.waitFor(() => expect(reports).toEqual([false, false, true]));
+    closed.abort();
+    await done;
+    // Closing is no failure.
+    expect(reports).toEqual([false, false, true]);
+  });
+
+  it("tells when a longer interruption begins and when it is over (W238)", () => {
+    vi.useFakeTimers();
+    try {
+      const changes: boolean[] = [];
+      const state = createStreamState({ changed: () => changes.push(state.interrupted()) });
+      state.report(false);
+      vi.advanceTimersByTime(9_999);
+      state.report(false);
+      expect(state.interrupted()).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(changes).toEqual([true]);
+      state.report(true);
+      expect([state.interrupted(), changes]).toEqual([false, [true, false]]);
+      // A short one is not mentioned at all.
+      state.report(false);
+      vi.advanceTimersByTime(5_000);
+      state.report(true);
+      vi.advanceTimersByTime(60_000);
+      expect(changes).toEqual([true, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("catches up on an end it missed as soon as the host answers again (W239)", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(200), time: { busy: T, idle: T - 10 } });
+    void h.event("started", T);
+    expect(await h.runs()).toMatchObject([{ outcome: "running" }]);
+    // The run ends while the stream is down, and the comparison afterwards fails too.
+    h.set(new Error("offline"));
+    await h.history.sync();
+    expect([(await h.runs())[0].outcome, h.history.isUnread("s")]).toEqual(["running", true]);
+    h.set({ ...total(300), outcome: "succeeded", time: { busy: T, idle: T + 50 } });
+    await vi.waitFor(async () => expect((await h.runs())[0]).toMatchObject({ outcome: "succeeded", ended: T + 50 }));
+    expect(h.history.isUnread("s")).toBe(false);
+  });
+
+  /** A history of two bots, `s` and `t`, with the answers of the host as given. */
+  async function pair(session: (id: string) => Promise<any>, answerWithin = 30) {
+    const changes: boolean[] = [];
+    const history = createRunHistory({
+      retryAfter: 20,
+      answerWithin,
+      read: async () => ({ version: 1, since: T - 5, runs: [] }),
+      write: async () => undefined,
+      session,
+      startedByRoutine: async () => false,
+      owner: (id) => ({ kind: "agent", agentId: id, teamId: null, name: id }),
+      owns: () => true,
+      sessions: () => ["s", "t"],
+      isConflict: () => false,
+      changed: () => void changes.push(history.isUnread("s")),
+      processStarted: 0,
+    });
+    await history.load();
+    for (const sessionID of ["s", "t"]) await history.handle({ type: "session.execution.started", created: T, data: { sessionID } });
+    const outcomes = () => Object.fromEntries(history.list().runs.map((run) => [run.sessionID, run.outcome]));
+    return { history, changes, outcomes };
+  }
+
+  it("catches up although an answer never comes, and says so at once (W239, H152)", async () => {
+    let state: "running" | "hangs" | "over" = "running";
+    const { history, changes, outcomes } = await pair(async (id) => {
+      if (id === "s" && state === "hangs") return new Promise(() => {});
+      return { ...total(10), id, outcome: "succeeded", time: state === "running" ? { busy: T } : { busy: T, idle: T + 50 } };
+    });
+    expect(outcomes()).toEqual({ s: "running", t: "running" });
+    state = "hangs";
+    changes.length = 0;
+    await history.sync();
+    // The other chat is not held up.
+    expect(outcomes()).toEqual({ s: "running", t: "succeeded" });
+    expect([history.isUnread("s"), changes.at(-1)]).toEqual([true, true]);
+    state = "over";
+    await vi.waitFor(() => expect(outcomes()).toEqual({ s: "succeeded", t: "succeeded" }));
+    expect([history.isUnread("s"), changes.at(-1)]).toEqual([false, false]);
+    await history.close(100);
+  });
+
+  it("reports a chat that can be reached again even if its run still goes on (H152)", async () => {
+    let fails = false;
+    const { history, changes } = await pair(async (id) => {
+      if (fails) throw new Error("offline");
+      return { ...total(10), id, time: { busy: T } };
+    });
+    fails = true;
+    changes.length = 0;
+    await history.sync();
+    expect(changes).toEqual([true]);
+    fails = false;
+    await vi.waitFor(() => expect(changes).toEqual([true, false]));
+    await history.close(100);
+  });
+
+  it.each(["hangs", "fails"])("records a run although the host gave no answer at its start (W242), %s", async (how) => {
+    let silent = true;
+    let owned = true;
+    const history = createRunHistory({
+      retryAfter: 20,
+      answerWithin: 30,
+      read: async () => ({ version: 1, since: T - 5, runs: [] }),
+      write: async () => undefined,
+      session: async (id) => {
+        if (silent) return how === "hangs" ? new Promise(() => {}) : Promise.reject(new Error("offline"));
+        return { ...total(10), id, time: { busy: T } } as any;
+      },
+      startedByRoutine: async () => false,
+      owner: (id) => ({ kind: "agent", agentId: id, teamId: null, name: id }),
+      owns: () => owned,
+      sessions: () => [],
+      isConflict: () => false,
+      changed: () => undefined,
+      processStarted: 0,
+    });
+    await history.load();
+    // The stream itself works all the time, so nothing connects again.
+    await history.handle({ type: "session.execution.started", created: T, data: { sessionID: "s" } });
+    expect(history.list().runs).toEqual([]);
+    silent = false;
+    await vi.waitFor(() => expect(history.list().runs).toMatchObject([{ sessionID: "s", started: T, outcome: "running" }]));
+    // Still only if the chat belongs to the bot.
+    silent = true;
+    owned = false;
+    await history.handle({ type: "session.execution.started", created: T, data: { sessionID: "fremd" } });
+    silent = false;
+    await vi.waitFor(() => expect(history.isUnread("fremd")).toBe(false));
+    expect(history.list().runs.map((run) => run.sessionID)).toEqual(["s"]);
+    await history.close(100);
+  });
+
+  it("waits for several silent chats at the same time and keeps nothing of them (W241, H153)", async () => {
+    let silent = false;
+    let reads = 0;
+    const { history } = await pair(async (id) => {
+      reads++;
+      return silent ? new Promise(() => {}) : { ...total(10), id, time: { busy: T } };
+    }, 200);
+    silent = true;
+    const waiting = new Set<unknown>();
+    const { add, delete: remove } = Set.prototype;
+    vi.spyOn(Set.prototype, "add").mockImplementation(function (this: Set<unknown>, value) {
+      if (this !== waiting && typeof value === "function") add.call(waiting, value);
+      return add.call(this, value);
+    });
+    vi.spyOn(Set.prototype, "delete").mockImplementation(function (this: Set<unknown>, value) {
+      if (this !== waiting) remove.call(waiting, value);
+      return remove.call(this, value);
+    });
+    const at = performance.now();
+    reads = 0;
+    await history.sync();
+    // Each one takes 200 ms.
+    expect(performance.now() - at).toBeLessThan(390);
+    await vi.waitFor(() => expect(reads).toBeGreaterThanOrEqual(8), { timeout: 3_000 });
+    await history.close(100);
+    vi.restoreAllMocks();
+    expect(waiting.size).toBe(0);
+  });
+
+  it.each([5, 100])("asks nothing more once it is closing, even in the middle of a comparison (W240), %i", async (patience) => {
+    let fails = false;
+    let reads = 0;
+    const { history } = await pair(async (id) => {
+      reads++;
+      if (!fails) return { ...total(10), id, time: { busy: T } };
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      throw new Error("offline");
+    });
+    fails = true;
+    const sync = history.sync();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await history.close(patience);
+    await sync;
+    const before = reads;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(reads).toBe(before);
+  });
+
+  it("does not wait for a chat without an answer, nor ask for it again and again (H150, H151)", async () => {
+    await start();
+    begin("ses-lead");
+    begin("ses-team");
+    await until((runs) => expect(runs).toHaveLength(2));
+    let asked = 0;
+    const get = harness!.ctx.session.get;
+    harness!.ctx.session.get = async (input: { sessionID: string }) => {
+      if (input.sessionID !== "ses-lead") return get(input);
+      asked++;
+      return new Promise(() => {});
+    };
+    const at = performance.now();
+    const answers = await Promise.all([1, 2, 3].map(() => harness!.rpc("listRuns", {}))) as Array<{ runs: unknown[]; unreachable: string[] }>;
+    expect(performance.now() - at).toBeLessThan(3_000);
+    for (const answer of answers) expect([answer.runs.length, answer.unreachable]).toEqual([2, ["ses-lead"]]);
+    expect(asked).toBe(1);
+    harness!.ctx.session.get = get;
+  });
+
+  it("names the chats of running runs that cannot be reached", async () => {
+    await start();
+    begin("ses-lead");
+    begin("ses-team");
+    await until((runs) => expect(runs).toHaveLength(2));
+    const answer = async () => (await harness!.rpc("listRuns", {})) as { interrupted: boolean; unreachable: string[] };
+    expect(await answer()).toMatchObject({ interrupted: false, unreachable: [] });
+    harness!.sessions.delete("ses-lead");
+    expect((await answer()).unreachable).toEqual(["ses-lead"]);
+  });
+});
+
 const T = 1_000_000;
 const MEMBER = { kind: "member" as const, agentId: "a", teamId: "t", name: "A" };
 /** A history whose host answers can be held back. */
@@ -288,6 +524,7 @@ async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns
   let owned = true;
   const written: string[] = [];
   const history = createRunHistory({
+    retryAfter: 20,
     read: async () => ({ version: 1, since: options.since ?? T - 5, runs: options.runs ?? [] }),
     write: async (content) => {
       if (conflict) throw new Error("fremd");

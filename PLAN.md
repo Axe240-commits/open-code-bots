@@ -291,7 +291,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [x] Kosten/Tokens nach Abschluss aus der Session lesen und speichern; bei Delegationen vor dem Löschen der temporären Session.
 - [x] Limits pro Agent und Team: max. Kosten/Lauf, max. Kosten/Tag, max. Läufe/Tag, dazu max. Tokens/Lauf und Tokens/Tag, weil OpenCode bei vielen Modellen den Preis 0 meldet.
 - [x] Limits vor dem Start prüfen, während des Laufs per Watchdog überwachen, bei Überschreitung abbrechen; bei Teams Lead- und Mitglieder-Sessions gemeinsam zählen.
-- [ ] Fehlerzustände: Session nicht erreichbar, Event-Stream abgebrochen, Kosten nicht verfügbar.
+- [x] Fehlerzustände: Session nicht erreichbar, Event-Stream abgebrochen, Kosten nicht verfügbar. Die Zentrale nennt jeden dieser Fälle, ohne zusätzliche Benachrichtigung.
 - [x] Rechte von Subagenten: Ein Subagent darf höchstens so viel wie der Bot, der ihn gestartet hat; „Immer“-Freigaben gelten für beide, damit keine unnötigen Fragen entstehen (`src/subagent-permissions.ts`, im Host-Smoke-Test geprüft).
 
 **Fertig, wenn:** Ein Lauf erscheint vollständig in der Historie, ein Limit stoppt ihn nachweislich, und eine offene Freigabe ist ohne Sitzungswechsel erteilbar.
@@ -394,6 +394,14 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [x] Oberfläche, Vorlagen und Avatarnamen folgen der OpenCode-Sprache (Deutsch, sonst Englisch).
 - [x] Meldungen des Server-Teils folgen der Sprache der Oberfläche (`src/server-i18n.ts`, `src/messages.de.ts`).
 - [ ] Interne Agenten-Anweisungen, Werkzeugbeschreibungen und Standardaufträge übersetzen (Automationsnamen bleiben fest, weil sie der Zuordnung dienen).
+
+---
+
+## Ideen für später
+
+Bewusst zurückgestellt; kein Goal und nicht begonnen.
+
+- **Ungestört arbeiten:** Agenten arbeiten ohne ständige Rückfragen in einer abgeschotteten Umgebung, etwa einem OpenCode-Server in einem Container auf einem Linux-Rechner. Dazu ein Rechte-Preset „Sandbox“ und eine Auswahl, wo ein Agent arbeitet. Danach Computer Use mit einem virtuellen Bildschirm. Die Limits aus Goal 2 sind die Voraussetzung dafür.
 
 ---
 

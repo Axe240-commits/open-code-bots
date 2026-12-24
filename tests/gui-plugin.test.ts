@@ -1618,6 +1618,59 @@ describe("control center", () => {
     expect(shown).not.toContain("Kein Preis gemeldet");
   });
 
+  it("says when events are missing, and shows nothing outdated as current", async () => {
+    let answer: any = { runs: [running("a"), run("b")], error: null, interrupted: true, unreachable: ["session-a"] };
+    const host = await open({ rpc: { listRuns: () => answer } });
+    const shown = texts(host);
+    expect(shown.filter((text) => text.startsWith("Die Verbindung zu den Ereignissen von OpenCode ist unterbrochen."))).toHaveLength(1);
+    for (const text of ["Nicht aktuell", "Beim letzten Stand aktiv", "Lauf b"]) expect(shown).toContain(text);
+    expect(shown).not.toContain("Arbeitet …");
+    expect(tabs(host).items.find((item: any) => item.id === "control").badge).toBeFalsy();
+    answer = { runs: [running("a"), run("b")], error: null, interrupted: false, unreachable: [] };
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    expect(texts(host).join("|")).not.toContain("unterbrochen");
+    expect(texts(host)).toContain("Arbeitet …");
+  });
+
+  it("updates on its own when the server reports a change (W238)", async () => {
+    let interrupted = false;
+    let loads = 0;
+    const host = await open({ rpc: { listRuns: () => (loads++, { runs: [run("a")], error: null, interrupted, unreachable: [] }) } });
+    const waits: Array<() => void> = [];
+    (globalThis as any).task.wait = () => new Promise<void>((resolve) => waits.push(resolve));
+    const before = loads;
+    interrupted = true;
+    // Two open folders report it; other changes are none of the history.
+    for (const source of ["limits", "runs", "runs"]) host.emitEvent("rpc.agent-sidebar.changed", { type: "rpc.agent-sidebar.changed", serverId: "local", data: { source } });
+    for (const go of waits.splice(0)) go();
+    await flushPromises();
+    expect(loads).toBe(before + 1);
+    expect(texts(host).join("|")).toContain("Die Verbindung zu den Ereignissen von OpenCode ist unterbrochen.");
+  });
+
+  it("marks only the running run whose chat cannot be reached", async () => {
+    const host = await open({ rpc: { listRuns: () => ({ runs: [running("a"), running("b"), run("c")], error: null, unreachable: ["session-a", "session-c"] }) } });
+    expect(texts(host).filter((text) => text === "Chat nicht erreichbar")).toHaveLength(1);
+    expect(texts(host).filter((text) => text === "Arbeitet …")).toHaveLength(1);
+    const hint = "OpenCode gibt zu diesem Chat keine Auskunft. Ob der Lauf noch arbeitet, ist unbekannt.";
+    findButton(host, "Details zu Lauf b anzeigen").onPress();
+    expect(texts(host)).not.toContain(hint);
+    findButton(host, "Details zu Lauf a anzeigen").onPress();
+    expect(texts(host)).toContain(hint);
+    // Not worth a notice: it may be over in a moment.
+    expect(host.notifications ?? []).toEqual([]);
+  });
+
+  it("explains a missing usage, but not a missing price", async () => {
+    const host = await open({ rpc: { listRuns: () => ({ runs: [run("a"), run("b", { usage: null })], error: null }) } });
+    const hint = "Der Verbrauch ließ sich nicht sicher ermitteln, etwa weil die Verbindung zu OpenCode unterbrochen war.";
+    findButton(host, "Details zu Lauf a anzeigen").onPress();
+    expect(texts(host)).not.toContain(hint);
+    findButton(host, "Details zu Lauf b anzeigen").onPress();
+    expect(texts(host)).toContain(hint);
+  });
+
   it("shows reason and kind of error, and that a run waits for the user", async () => {
     const host = await open({
       rpc: {
@@ -1865,14 +1918,14 @@ describe("control center", () => {
     expect(replies()).toMatchObject([{ input: { id: "p1", decision: "always" } }]);
   });
 
-  it("names every changed file and warns before a subagent starts", async () => {
+  it("names every changed file and warns no longer that a subagent may do more than its bot", async () => {
     const files = [{ file: "a.txt", patch: "+neu" }, { file: "b.txt", patch: "-alt" }];
     const requests = [approval("p1", { action: "edit", resources: ["a.txt"], input: undefined, files }), approval("p2", { action: "subagent", save: [] })];
     const host = await open({ rpc: { listRequests: () => ({ requests, incomplete: false }) } });
     const shown = texts(host);
     expect(shown.slice(shown.indexOf("a.txt"), shown.indexOf("a.txt") + 4)).toEqual(["a.txt", "+neu", "b.txt", "-alt"]);
     expect(shown).toEqual(expect.arrayContaining(["Ordner: /tmp/work", "OpenCode fragt an für", "a.txt"]));
-    expect(shown.some((text) => text.startsWith("Ein Subagent hat eigene Rechte."))).toBe(true);
+    expect(shown.join("|")).not.toContain("Ein Subagent hat eigene Rechte");
   });
 
   it("does not allow anything while the list is outdated, and marks partial numbers (H136)", async () => {

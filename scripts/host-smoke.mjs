@@ -355,8 +355,8 @@ try {
   });
 
   const runsOf = async (agentId) => {
-    const { runs, error } = await rpc("listRuns", { agentId });
-    assert.equal(error, null);
+    const { runs, error, interrupted, unreachable } = await rpc("listRuns", { agentId });
+    assert.deepEqual([error, interrupted, unreachable], [null, false, []]);
     return runs;
   };
   const waitForRun = async (agentId, count, outcome) => {
