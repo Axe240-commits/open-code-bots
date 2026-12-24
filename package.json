@@ -27,6 +27,6 @@
     "test:host": "node scripts/host-smoke.mjs",
     "check:whitespace": "node scripts/check-staged-whitespace.mjs"
   },
-  "description": "Lokale Agenten- und Team-Leiste für OpenCode Desktop – Bots, Skills, Memory, Routinen und Teams.",
+  "description": "Local agents and teams sidebar for OpenCode Desktop – bots, skills, memory, routines and teams.",
   "license": "MIT"
 }

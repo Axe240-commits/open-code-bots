@@ -1,12 +1,12 @@
 # Projektstatus – OpenCode Bots
 
-Stand: 23.12.2026
+Stand: 24.12.2026
 
 ## Kurzüberblick
 
 Das Agent-Sidebar-Plugin ist funktionsfähig und aktiv in OpenCode Desktop geladen. Der Code liegt im Git-Repo `~/Projekte/open-code-bots`; der bisherige Plugin-Pfad `~/.config/opencode/plugins/agent-sidebar` ist ein Symlink darauf. Laufende Daten (Agenten, Teams, Memory, Skills) bleiben unverändert unter `~/.config/opencode/agent-sidebar/`.
 
-GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich, noch ohne ersten Push – erst nach Review und grüner Quality-Chain).
+GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich).
 
 ## Was fertig ist
 
@@ -24,10 +24,12 @@ GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich, noch oh
 - **Chats:** „Chat öffnen“, „Neuer Chat“ (alte Session bleibt in `previousSessions`, frische Session mit gleichem Modell/Ordner/Agent; Routine wird auf die neue Session umgestellt), „Frühere Chats (n)“ über `listChats`
 - **Hindsight:** separates, produktives Plugin unter `~/.config/opencode/plugins/hindsight` (nicht in diesem Repo); Banken pro Bot `opencode-<agent-id>` mit `per_agent_pattern: "^bot-"`; **keine** zweite Bridge in diesem Plugin
 
+- **Sprache:** Oberfläche, Vorlagen und Avatarnamen folgen der OpenCode-Sprache (Deutsch, sonst Englisch; `locales/`, `src/templates.en.ts`). Offen: Meldungen des Server-Teils (`src/index.ts` u. a.) und die internen Anweisungen an Agenten sind noch deutsch; Klicktest der englischen Oberfläche in OpenCode Desktop
+
 ### Projektinfrastruktur
 
-- Git-Repo mit vorbereitetem Erststand (noch nicht gepusht, bis Review und CI-Gate erfüllt sind)
-- Tests: 456 Vitest-Tests in 37 Dateien (`tests/`), alle grün; davon 72 Server-/RPC-/Tool-Tests in `tests/server.test.ts`, 24 Review-7-Tests, 19 Review-8-Tests, 19 Review-9-Tests, 19 Review-10-Tests, 17 Review-11-Tests, 11 Review-12-Tests, 16 Review-13-Tests, 13 Review-14-Tests, 11 Review-15-Tests, 11 Review-16-Tests, 13 Review-17-Tests, 10 Review-18-Tests, 12 Review-19-Tests, 9 Review-20-Tests, 12 Review-21-Tests, 9 Review-22-Tests und 8 Review-23-Tests und 8 Review-24-Tests und 8 Review-25-Tests und 6 Review-26-Tests und 4 Review-27-Tests und 4 Review-28-Tests und 4 Review-29-Tests und 2 Review-30-Tests und 2 Review-31-Tests und 2 Review-32-Tests 23 Review-33-Tests und 22 Tests zu Review 33–35 mit isoliertem Mock-Kontext (Vertrag `create/list/delete` des echten Adapters) und temporärem Datenverzeichnis; `tests/isolation.test.ts` prüft die Testisolation selbst; `tests/gui-plugin.test.ts` prüft Manifest/Exports/Icons und 18 GUI-Aktionen inklusive verspäteter Erfolgs-/Fehlerantworten, Skill-Dialogvalidierung, Import/Export inklusive Workspace-Fehler, Bestätigungsdialoge und abgelehnter Host-Capabilities
+- Git-Repo veröffentlicht; `main` ist geschützt, Änderungen nur per Pull Request mit grüner CI
+- Tests: 462 Vitest-Tests in 38 Dateien (`tests/`), alle grün; davon 72 Server-/RPC-/Tool-Tests in `tests/server.test.ts`, 24 Review-7-Tests, 19 Review-8-Tests, 19 Review-9-Tests, 19 Review-10-Tests, 17 Review-11-Tests, 11 Review-12-Tests, 16 Review-13-Tests, 13 Review-14-Tests, 11 Review-15-Tests, 11 Review-16-Tests, 13 Review-17-Tests, 10 Review-18-Tests, 12 Review-19-Tests, 9 Review-20-Tests, 12 Review-21-Tests, 9 Review-22-Tests und 8 Review-23-Tests und 8 Review-24-Tests und 8 Review-25-Tests und 6 Review-26-Tests und 4 Review-27-Tests und 4 Review-28-Tests und 4 Review-29-Tests und 2 Review-30-Tests und 2 Review-31-Tests und 2 Review-32-Tests 23 Review-33-Tests und 22 Tests zu Review 33–35 mit isoliertem Mock-Kontext (Vertrag `create/list/delete` des echten Adapters) und temporärem Datenverzeichnis; `tests/isolation.test.ts` prüft die Testisolation selbst; `tests/gui-plugin.test.ts` prüft Manifest/Exports/Icons und 18 GUI-Aktionen inklusive verspäteter Erfolgs-/Fehlerantworten, Skill-Dialogvalidierung, Import/Export inklusive Workspace-Fehler, Bestätigungsdialoge und abgelehnter Host-Capabilities
 - `npm run check`: `oxlint src tests gui` + `tsc --noEmit` (Server/Tests) + `tsc -p gui/tsconfig.json --noEmit` (Psychoscript-GUI) + `vitest run` grün
 - `.github/workflows/ci.yml`: Quality-Chain (Lint, Typecheck inkl. GUI, Tests), `npm audit --omit=dev --audit-level=high`, gitleaks-CLI mit voller Historie
 - `.gitleaks.toml`, fail-closed pre-commit-Hook (`scripts/githooks/pre-commit`), `core.hooksPath` lokal gesetzt

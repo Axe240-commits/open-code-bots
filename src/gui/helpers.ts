@@ -1,3 +1,4 @@
+import { localeTag, t } from "./i18n.js";
 import type { AgentView, CustomPermissions, Effect, PresetId, RoutineInput, Trigger } from "../types.js";
 
 export function errorMessage(error: unknown): string {
@@ -21,16 +22,16 @@ export type CronPreset = {
 };
 
 export const CRON_PRESETS: CronPreset[] = [
-  { id: "daily-9", label: "Jeden Tag um 09:00", trigger: { type: "cron", cron: "0 9 * * *" } },
-  { id: "weekdays-9", label: "Werktags um 09:00", trigger: { type: "cron", cron: "0 9 * * 1-5" } },
-  { id: "weekly-mon-9", label: "Jeden Montag um 09:00", trigger: { type: "cron", cron: "0 9 * * 1" } },
-  { id: "weekly-fri-16", label: "Jeden Freitag um 16:00", trigger: { type: "cron", cron: "0 16 * * 5" } },
-  { id: "every-15m", label: "Alle 15 Minuten", trigger: { type: "every", every: "15 minutes" } },
-  { id: "every-30m", label: "Alle 30 Minuten", trigger: { type: "every", every: "30 minutes" } },
-  { id: "hourly", label: "Stündlich", trigger: { type: "every", every: "1 hour" } },
-  { id: "every-6h", label: "Alle 6 Stunden", trigger: { type: "every", every: "6 hours" } },
-  { id: "every-24h", label: "Einmal am Tag (alle 24 Stunden)", trigger: { type: "every", every: "24 hours" } },
-  { id: "custom-cron", label: "Benutzerdefinierter Cron-Ausdruck", trigger: { type: "cron", cron: "0 9 * * *" } },
+  { id: "daily-9", label: "Every day at 09:00", trigger: { type: "cron", cron: "0 9 * * *" } },
+  { id: "weekdays-9", label: "Weekdays at 09:00", trigger: { type: "cron", cron: "0 9 * * 1-5" } },
+  { id: "weekly-mon-9", label: "Every Monday at 09:00", trigger: { type: "cron", cron: "0 9 * * 1" } },
+  { id: "weekly-fri-16", label: "Every Friday at 16:00", trigger: { type: "cron", cron: "0 16 * * 5" } },
+  { id: "every-15m", label: "Every 15 minutes", trigger: { type: "every", every: "15 minutes" } },
+  { id: "every-30m", label: "Every 30 minutes", trigger: { type: "every", every: "30 minutes" } },
+  { id: "hourly", label: "Hourly", trigger: { type: "every", every: "1 hour" } },
+  { id: "every-6h", label: "Every 6 hours", trigger: { type: "every", every: "6 hours" } },
+  { id: "every-24h", label: "Once a day (every 24 hours)", trigger: { type: "every", every: "24 hours" } },
+  { id: "custom-cron", label: "Custom cron expression", trigger: { type: "cron", cron: "0 9 * * *" } },
 ];
 
 export function triggerPresetId(trigger: Trigger | undefined): string {
@@ -46,15 +47,15 @@ export function triggerPresetId(trigger: Trigger | undefined): string {
 }
 
 export function describeTrigger(trigger: Trigger | undefined): string {
-  if (!trigger) return "Kein Zeitplan";
+  if (!trigger) return t("No schedule");
   if (trigger.type === "every") {
     const preset = CRON_PRESETS.find((item) => item.trigger.type === "every" && item.trigger.every === trigger.every);
-    return preset ? preset.label : `Alle ${trigger.every}`;
+    return preset ? t(preset.label) : t("Every {{interval}}", { interval: trigger.every });
   }
   const preset = CRON_PRESETS.find(
     (item) => item.trigger.type === "cron" && item.trigger.cron === trigger.cron && item.id !== "custom-cron",
   );
-  if (preset) return preset.label;
+  if (preset) return t(preset.label);
   return `Cron: ${trigger.cron}`;
 }
 
@@ -63,7 +64,7 @@ export function formatDateTime(iso: string | undefined, timeZone?: string): stri
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   try {
-    return new Intl.DateTimeFormat("de-DE", {
+    return new Intl.DateTimeFormat(localeTag(), {
       weekday: "short",
       day: "2-digit",
       month: "2-digit",
@@ -80,42 +81,52 @@ export function defaultRoutine(agent: { runPrompt: string }): RoutineInput {
   return {
     enabled: true,
     trigger: { type: "cron", cron: "0 9 * * 1" },
-    prompt: agent.runPrompt || "Führe deine Aufgabe aus und berichte das Ergebnis.",
+    prompt: agent.runPrompt || t("Carry out your task and report the result."),
   };
 }
 
+// The texts in these tables are message keys; pass them through `t` where they are shown.
+export const PRESET_NAMES: Record<PresetId, string> = {
+  readonly: "Read only",
+  review: "Review (Git & GitHub)",
+  cautious: "Cautious",
+  balanced: "Balanced",
+  autonomous: "Autonomous",
+  custom: "Custom",
+};
+
 export const PRESET_DESCRIPTIONS: Record<PresetId, string> = {
   readonly:
-    "Darf lesen, suchen und im Web nachsehen. Dateien ändern ist gesperrt; Shell erlaubt nur geprüfte Lese-Befehle (git status/diff/log …, ls, pwd, wc, date).",
+    "May read, search and look things up on the web. Changing files is blocked; the shell only allows vetted read commands (git status/diff/log …, ls, pwd, wc, date).",
   review:
-    "Nur Lesen wie „Nur Lesen“, zusätzlich ohne Nachfrage: geprüfte Lese-Befehle (git status/diff/log …, gh lesend) und Projekt-Tests/-Prüfungen (npm test, npm run check, …; können Build-Artefakte schreiben). Alle anderen Shell-Befehle einschließlich Schreiboperationen fragen nach. Ideal für Repo-Reviewer.",
-  cautious: "Lesen erlaubt. Schreiben, Shell und Web fragen jedes Mal nach.",
-  balanced: "Lesen und Web-Recherche frei. Schreiben, Shell und Subagents fragen nach. Guter Standard.",
+    "Like “Read only”, plus without asking: vetted read commands (git status/diff/log …, gh for reading) and project tests/checks (npm test, npm run check, …; may write build artifacts). All other shell commands, including writes, ask first. Ideal for repo reviewers.",
+  cautious: "Reading is allowed. Writing, shell and web ask every time.",
+  balanced: "Reading and web research are free. Writing, shell and subagents ask first. A good default.",
   autonomous:
-    "Arbeitet im Arbeitsordner selbstständig ohne Rückfragen. Schutzregeln bleiben aktiv: destruktive Befehle, Zugriff außerhalb des Ordners und Secrets fragen weiterhin nach.",
-  custom: "Rechte pro Bereich selbst festlegen.",
+    "Works in the working folder on its own without asking. Guard rails stay on: destructive commands, access outside the folder and secrets still ask first.",
+  custom: "Set the permissions for each area yourself.",
 };
 
 export const CUSTOM_LABELS: Record<keyof CustomPermissions, string> = {
-  read: "Lesen & Suchen",
-  edit: "Dateien ändern",
-  shell: "Shell-Befehle",
-  web: "Web (Suchen & Abrufen)",
-  subagent: "Subagenten starten",
-  skill: "Skills laden",
+  read: "Read & search",
+  edit: "Change files",
+  shell: "Shell commands",
+  web: "Web (search & fetch)",
+  subagent: "Start subagents",
+  skill: "Load skills",
 };
 
 export const EFFECT_OPTIONS: { value: Effect; label: string }[] = [
-  { value: "allow", label: "Erlaubt" },
-  { value: "ask", label: "Fragen" },
-  { value: "deny", label: "Verboten" },
+  { value: "allow", label: "Allowed" },
+  { value: "ask", label: "Ask" },
+  { value: "deny", label: "Denied" },
 ];
 
 export function routineSummary(agent: AgentView): string | undefined {
   if (!agent.routine) return undefined;
   const status = agent.routine.status;
-  if (!agent.routine.enabled) return "Routine aus";
-  if (status === "paused") return "Routine pausiert";
-  if (status === "missing") return "Routine fehlt";
+  if (!agent.routine.enabled) return t("Routine off");
+  if (status === "paused") return t("Routine paused");
+  if (status === "missing") return t("Routine missing");
   return describeTrigger(agent.routine.trigger);
 }

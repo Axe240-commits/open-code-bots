@@ -9,7 +9,11 @@ import {
   routineSummary,
   triggerPresetId,
 } from "../src/gui/helpers.js";
+import { useI18n } from "../src/gui/i18n.js";
 import type { AgentView } from "../src/types.js";
+import { hostI18n } from "./i18n.js";
+
+useI18n(hostI18n("de"));
 
 function agent(overrides: Partial<AgentView> = {}): AgentView {
   return {

@@ -6,6 +6,7 @@ import {
   CUSTOM_LABELS,
   EFFECT_OPTIONS,
   PRESET_DESCRIPTIONS,
+  PRESET_NAMES,
   clone,
   defaultRoutine,
   errorMessage,
@@ -13,10 +14,11 @@ import {
   routineSummary,
   triggerPresetId,
 } from "../src/gui/helpers.js";
+import { localeId, t, useI18n } from "../src/gui/i18n.js";
 import { handlePermissionAsked, type PermissionNotification } from "../src/gui/notifications.js";
 import { EMPTY_META, refreshAgents } from "../src/gui/state.js";
 import { PRESETS } from "../src/permissions.js";
-import { TEMPLATE_GROUPS, type AgentTemplate } from "../src/templates.js";
+import { templateGroups, type AgentTemplate } from "../src/templates.js";
 import type {
   AgentInput,
   AgentView,
@@ -43,7 +45,7 @@ const COLORS = ["#7aa2ff", "#4fb3ff", "#34d399", "#f59e0b", "#fb7185", "#a78bfa"
 
 function emptyTeamInput(directory: string): TeamInput {
   return {
-    name: "Neues Team",
+    name: t("New team"),
     emoji: "👥",
     color: "#a78bfa",
     description: "",
@@ -102,6 +104,8 @@ function hexColor(color: string | undefined, alpha = ""): HexColor {
 
 export default plugin.defineWindow((ctx) => {
   const changed = ctx.CreateSignal();
+  const I18n = ctx.GetService("I18n");
+  useI18n(I18n);
   const Server = ctx.GetService("Server");
   const Sessions = ctx.GetService("Sessions");
   const Tabs = ctx.GetService("Tabs");
@@ -181,7 +185,7 @@ export default plugin.defineWindow((ctx) => {
   function setBoardError(err: unknown) {
     const message = errorMessage(err);
     state.boardError = message;
-    Toast.Show({ title: "Team-Board", description: message, variant: "error", duration: 6 });
+    Toast.Show({ title: t("Team board"), description: message, variant: "error", duration: 6 });
     notify();
   }
 
@@ -195,7 +199,7 @@ export default plugin.defineWindow((ctx) => {
         output?.message ||
         res.error ||
         res.text ||
-        `Anfrage fehlgeschlagen (${res.status})`;
+        t("Request failed ({{status}})", { status: res.status });
       throw new Error(typeof message === "string" ? message : JSON.stringify(message));
     }
     return output as T;
@@ -241,24 +245,24 @@ export default plugin.defineWindow((ctx) => {
 
   function statusOf(agent: AgentView): { kind: string; label: string } {
     const session = sessionState(agent.sessionID);
-    if (session.needsYou) return { kind: "needs", label: "Braucht dich" };
-    if (session.running) return { kind: "working", label: "Arbeitet …" };
+    if (session.needsYou) return { kind: "needs", label: t("Needs you") };
+    if (session.running) return { kind: "working", label: t("Working …") };
     const mark = state.marks[agent.id];
-    if (mark === "error") return { kind: "error", label: "Fehler" };
-    if (mark === "done") return { kind: "done", label: "Fertig" };
-    return { kind: "idle", label: "Bereit" };
+    if (mark === "error") return { kind: "error", label: t("Error") };
+    if (mark === "done") return { kind: "done", label: t("Done") };
+    return { kind: "idle", label: t("Ready") };
   }
 
   function teamStatusOf(team: TeamView): { kind: string; label: string } {
     const states = [team.sessionID, ...(team.delegationSessions ?? []).map((item) => item.sessionID)].map((id) =>
       sessionState(id),
     );
-    if (states.some((item) => item.needsYou)) return { kind: "needs", label: "Braucht dich" };
-    if (states.some((item) => item.running)) return { kind: "working", label: "Arbeitet …" };
+    if (states.some((item) => item.needsYou)) return { kind: "needs", label: t("Needs you") };
+    if (states.some((item) => item.running)) return { kind: "working", label: t("Working …") };
     const mark = state.marks[`team:${team.id}`];
-    if (mark === "error") return { kind: "error", label: "Fehler" };
-    if (mark === "done") return { kind: "done", label: "Fertig" };
-    return { kind: "idle", label: "Bereit" };
+    if (mark === "error") return { kind: "error", label: t("Error") };
+    if (mark === "done") return { kind: "done", label: t("Done") };
+    return { kind: "idle", label: t("Ready") };
   }
 
   // ---------- editor sync ----------
@@ -499,7 +503,7 @@ export default plugin.defineWindow((ctx) => {
 
   async function pickAgentDirectory() {
     try {
-      const picked = await Workspace.PickDirectoryAsync({ title: "Arbeitsordner wählen" });
+      const picked = await Workspace.PickDirectoryAsync({ title: t("Choose working folder") });
       if (picked) {
         agentDirectoryEd.SetText(picked);
         updateDraft({ directory: picked });
@@ -511,7 +515,7 @@ export default plugin.defineWindow((ctx) => {
 
   async function pickTeamDirectory() {
     try {
-      const picked = await Workspace.PickDirectoryAsync({ title: "Arbeitsordner für das Team wählen" });
+      const picked = await Workspace.PickDirectoryAsync({ title: t("Choose the team's working folder") });
       if (picked) {
         teamDirectoryEd.SetText(picked);
         updateTeamDraft({ directory: picked });
@@ -529,7 +533,7 @@ export default plugin.defineWindow((ctx) => {
 
   function startNewTeam() {
     if (state.agents.length === 0) {
-      toast("Teams", "Erstelle zuerst mindestens einen Agenten, den du ins Team aufnehmen kannst.");
+      toast("Teams", t("First create at least one agent that can join the team."));
       return;
     }
     invalidateBoardLoad();
@@ -631,11 +635,11 @@ export default plugin.defineWindow((ctx) => {
       content: skillContentEd.Text().trim(),
     };
     if (!skill.name) {
-      Toast.Show({ title: "Eigener Skill", description: "Bitte gib einen Namen für den Skill an.", variant: "error" });
+      Toast.Show({ title: t("Custom skill"), description: t("Please enter a name for the skill."), variant: "error" });
       return;
     }
     if (!skill.content) {
-      Toast.Show({ title: "Eigener Skill", description: "Bitte gib den Inhalt des Skills an.", variant: "error" });
+      Toast.Show({ title: t("Custom skill"), description: t("Please enter the skill's content."), variant: "error" });
       return;
     }
     const next = [...draft.customSkills];
@@ -656,7 +660,7 @@ export default plugin.defineWindow((ctx) => {
       const current = readAgentDraft();
       if (!current) return;
       if (!current.name.trim()) {
-        state.error = "Bitte gib dem Agenten einen Namen.";
+        state.error = t("Please give the agent a name.");
         notify();
         return;
       }
@@ -681,7 +685,7 @@ export default plugin.defineWindow((ctx) => {
         state.editingId = null;
         state.view = { mode: "list" };
         notify();
-        toast("Agent gespeichert", saved.name, "success");
+        toast(t("Agent saved"), saved.name, "success");
       } catch (err) {
         await refresh(false);
         if (state.editorGeneration !== generation || state.editingId !== editingId || state.view.mode !== "edit") {
@@ -699,12 +703,12 @@ export default plugin.defineWindow((ctx) => {
       const current = readTeamDraft();
       if (!current) return;
       if (!current.name.trim()) {
-        state.error = "Bitte gib dem Team einen Namen.";
+        state.error = t("Please give the team a name.");
         notify();
         return;
       }
       if (current.memberIDs.length === 0) {
-        state.error = "Wähle mindestens ein Mitglied für das Team aus.";
+        state.error = t("Choose at least one member for the team.");
         notify();
         return;
       }
@@ -730,7 +734,7 @@ export default plugin.defineWindow((ctx) => {
         state.tab = "teams";
         state.view = { mode: "list" };
         notify();
-        toast("Team gespeichert", saved.name, "success");
+        toast(t("Team saved"), saved.name, "success");
       } catch (err) {
         await refresh(false);
         if (
@@ -775,7 +779,7 @@ export default plugin.defineWindow((ctx) => {
           return;
         }
         state.boardError = null;
-        toast("Team-Board gespeichert", undefined, "success");
+        toast(t("Team board saved"), undefined, "success");
       } catch (err) {
         if (
           state.editingTeamId !== id ||
@@ -817,7 +821,7 @@ export default plugin.defineWindow((ctx) => {
 
   function openTab(sessionID: string) {
     const opened = Tabs.Open({ sessionId: sessionID, server: "local", focus: true });
-    if (!opened) throw new Error("Chat konnte nicht geöffnet werden.");
+    if (!opened) throw new Error(t("The chat could not be opened."));
   }
 
   async function openChat(agent: AgentView) {
@@ -835,7 +839,7 @@ export default plugin.defineWindow((ctx) => {
       openTab(res.sessionID);
       clearMark(agent.id);
       await refresh(false);
-      toast("Neuer Chat", `${agent.name} – der alte Verlauf bleibt erhalten.`, "success");
+      toast(t("New chat"), t("{{name}} – the old history is kept.", { name: agent.name }), "success");
     });
   }
 
@@ -844,16 +848,16 @@ export default plugin.defineWindow((ctx) => {
       const res = await rpcCall<{ chats?: Array<{ id: string; title: string; created: number | null }> }>("listChats", { id: agent.id });
       const chats = res?.chats ?? [];
       if (chats.length === 0) {
-        toast(agent.name, "Keine früheren Chats mehr vorhanden.");
+        toast(agent.name, t("There are no earlier chats left."));
         return;
       }
       const picked = await Dialog.SelectAsync({
-        title: `Frühere Chats – ${agent.name}`,
-        placeholder: "Chat auswählen …",
+        title: t("Earlier chats – {{name}}", { name: agent.name }),
+        placeholder: t("Choose a chat …"),
         options: chats.map((chat, index) => ({
           value: chat.id,
           label: chat.title || `${agent.name} – Chat ${index + 1}`,
-          description: chat.created ? `Erstellt: ${formatDateTime(new Date(chat.created).toISOString())}` : `Chat ${index + 1}`,
+          description: chat.created ? t("Created: {{date}}", { date: formatDateTime(new Date(chat.created).toISOString()) ?? "" }) : `Chat ${index + 1}`,
         })),
       });
       if (!picked) return;
@@ -869,7 +873,7 @@ export default plugin.defineWindow((ctx) => {
       openTab(res.sessionID);
       clearMark(agent.id);
       await refresh(false);
-      toast(`${agent.emoji} ${agent.name}`, "Auftrag gestartet.");
+      toast(`${agent.emoji} ${agent.name}`, t("Task started."));
     });
   }
 
@@ -877,7 +881,7 @@ export default plugin.defineWindow((ctx) => {
     await withBusy(agent.id, async () => {
       const copy = await rpcCall<AgentView>("duplicate", { id: agent.id });
       await refresh(false);
-      toast("Agent dupliziert", copy.name, "success");
+      toast(t("Agent duplicated"), copy.name, "success");
     });
   }
 
@@ -885,7 +889,7 @@ export default plugin.defineWindow((ctx) => {
     await withBusy(agent.id, async () => {
       const res = await rpcCall<{ filename: string; data: string }>("exportAgent", { id: agent.id });
       const ok = await Workspace.SaveFileAsAsync(res.filename, res.data);
-      if (ok) toast("Agent exportiert", res.filename, "success");
+      if (ok) toast(t("Agent exported"), res.filename, "success");
     });
   }
 
@@ -894,21 +898,21 @@ export default plugin.defineWindow((ctx) => {
       const affected = state.teams.filter((team) => team.memberIDs.includes(agent.id));
       const dissolved = affected.filter((team) => team.memberIDs.filter((id) => id !== agent.id).length === 0);
       const survivingLeadTeams = affected.filter((team) => team.leadID === agent.id && !dissolved.some((item) => item.id === team.id));
-      let description = "Der Agent wird entfernt. Chat-Verlauf, Memory und Routine werden dabei gelöscht.";
+      let description = t("The agent will be removed, including its chat history, memory and routine.");
       if (affected.length > 0) {
-        description += ` Betroffene Teams: ${affected.map((team) => team.name).join(", ")}.`;
+        description += " " + t("Affected teams: {{names}}.", { names: affected.map((team) => team.name).join(", ") });
         if (survivingLeadTeams.length > 0) {
-          description += ` In ${survivingLeadTeams.map((team) => team.name).join(", ")} übernimmt ein anderes Mitglied die Team-Leitung; Team-Chat und Board bleiben möglichst erhalten.`;
+          description += " " + t("In {{names}} another member takes over as lead; the team chat and board are kept where possible.", { names: survivingLeadTeams.map((team) => team.name).join(", ") });
         }
         if (dissolved.length > 0) {
-          description += ` Teams ohne weitere Mitglieder werden samt Team-Chat und Board gelöscht: ${dissolved.map((team) => team.name).join(", ")}.`;
+          description += " " + t("Teams without other members are deleted with their chat and board: {{names}}.", { names: dissolved.map((team) => team.name).join(", ") });
         }
       }
-      description += " Das lässt sich nicht rückgängig machen.";
+      description += " " + t("This cannot be undone.");
       const confirmed = await Dialog.ConfirmAsync({
-        title: `„${agent.name}“ löschen?`,
+        title: t("Delete “{{name}}”?", { name: agent.name }),
         body: description,
-        confirmLabel: "Löschen",
+        confirmLabel: t("Delete"),
         destructive: true,
       });
       if (!confirmed) return;
@@ -916,7 +920,7 @@ export default plugin.defineWindow((ctx) => {
       clearMark(agent.id);
       await refresh(false);
       onDeleted?.();
-      toast("Agent gelöscht", agent.name, "success");
+      toast(t("Agent deleted"), agent.name, "success");
     });
   }
 
@@ -933,7 +937,7 @@ export default plugin.defineWindow((ctx) => {
       );
       if (!res.ok) {
         const body = res.json as any;
-        const message = body?.message || body?.error || res.error || res.text || `Automation konnte nicht ${action === "pause" ? "pausiert" : "fortgesetzt"} werden.`;
+        const message = body?.message || body?.error || res.error || res.text || (action === "pause" ? t("The automation could not be paused.") : t("The automation could not be resumed."));
         throw new Error(typeof message === "string" ? message : JSON.stringify(message));
       }
       await refresh(false);
@@ -943,11 +947,11 @@ export default plugin.defineWindow((ctx) => {
   async function importAgent() {
     state.error = null;
     try {
-      const picked = await Workspace.PickFileAsync({ title: "Agent-Datei importieren", extensions: ["json"] });
+      const picked = await Workspace.PickFileAsync({ title: t("Import agent file"), extensions: ["json"] });
       if (!picked || picked.length === 0) return;
       const created = await rpcCall<AgentView>("importFile", { path: picked[0] });
       await refresh(false);
-      toast("Agent importiert", created.name, "success");
+      toast(t("Agent imported"), created.name, "success");
     } catch (err) {
       setError(err);
     }
@@ -964,19 +968,19 @@ export default plugin.defineWindow((ctx) => {
 
   async function runTeamNow(team: TeamView) {
     await withBusy(`team:${team.id}`, async () => {
-      const prompt = team.goal?.trim() || `Arbeite als Team „${team.name}“ an eurem gemeinsamen Ziel und liefere ein Gesamtergebnis.`;
+      const prompt = team.goal?.trim() || t("Work as team “{{name}}” on your shared goal and deliver one combined result.", { name: team.name });
       const res = await rpcCall<{ sessionID: string; directory: string }>("runTeam", { id: team.id, prompt });
       openTab(res.sessionID);
       clearMark(`team:${team.id}`);
       await refresh(false);
-      toast(`${team.emoji} Team „${team.name}“`, "Team-Lauf gestartet.");
+      toast(t("{{emoji}} Team “{{name}}”", { emoji: team.emoji, name: team.name }), t("Team run started."));
     });
   }
 
   async function stopTeamNow(team: TeamView) {
     try {
       await rpcCall("stopTeam", { id: team.id });
-      toast(`${team.emoji} Team „${team.name}“`, "Team-Lauf gestoppt.");
+      toast(t("{{emoji}} Team “{{name}}”", { emoji: team.emoji, name: team.name }), t("Team run stopped."));
       await refresh(false);
     } catch (err) {
       setError(err);
@@ -986,9 +990,9 @@ export default plugin.defineWindow((ctx) => {
   async function removeTeam(team: TeamView, onDeleted?: () => void) {
     await withBusy(`team:${team.id}`, async () => {
       const confirmed = await Dialog.ConfirmAsync({
-        title: `Team „${team.name}“ löschen?`,
-        body: "Das Team, sein Team-Board und sein Team-Chat werden gelöscht. Die Mitglieder-Agenten bleiben bestehen. Das lässt sich nicht rückgängig machen.",
-        confirmLabel: "Löschen",
+        title: t("Delete team “{{name}}”?", { name: team.name }),
+        body: t("The team, its board and its chat will be deleted. The member agents are kept. This cannot be undone."),
+        confirmLabel: t("Delete"),
         destructive: true,
       });
       if (!confirmed) return;
@@ -996,7 +1000,7 @@ export default plugin.defineWindow((ctx) => {
       clearMark(`team:${team.id}`);
       await refresh(false);
       onDeleted?.();
-      toast("Team gelöscht", team.name, "success");
+      toast(t("Team deleted"), team.name, "success");
     });
   }
 
@@ -1004,30 +1008,30 @@ export default plugin.defineWindow((ctx) => {
 
   async function openAgentMenu(agent: AgentView, anchorKey: string) {
     const items: MenuEntry[] = [
-      { id: "open", title: "Chat öffnen", icon: "comment" },
-      { id: "new-chat", title: "Neuer Chat", icon: "new-session" },
+      { id: "open", title: t("Open chat"), icon: "comment" },
+      { id: "new-chat", title: t("New chat"), icon: "new-session" },
     ];
     if ((agent.previousSessions?.length ?? 0) > 0) {
-      items.push({ id: "old-chats", title: `Frühere Chats (${agent.previousSessions.length})`, icon: "clock" });
+      items.push({ id: "old-chats", title: t("Earlier chats ({{total}})", { total: agent.previousSessions.length }), icon: "clock" });
     }
     items.push(
       { id: "details", title: "Details", icon: "info" },
-      { id: "run", title: "Jetzt ausführen", icon: "bolt" },
+      { id: "run", title: t("Run now"), icon: "bolt" },
     );
     if (agent.routine?.automationId && agent.routine.status !== "missing") {
       items.push({
         id: "toggle-routine",
-        title: agent.routine.status === "paused" ? "Routine fortsetzen" : "Routine pausieren",
+        title: agent.routine.status === "paused" ? t("Resume routine") : t("Pause routine"),
         icon: agent.routine.status === "paused" ? "repeat" : "stop",
       });
     }
     items.push(
-      { id: "duplicate", title: "Duplizieren", icon: "copy" },
-      { id: "export", title: "Exportieren", icon: "download" },
+      { id: "duplicate", title: t("Duplicate"), icon: "copy" },
+      { id: "export", title: t("Export"), icon: "download" },
       { kind: "separator" },
-      { id: "delete", title: "Löschen", icon: "trash", danger: true },
+      { id: "delete", title: t("Delete"), icon: "trash", danger: true },
     );
-    const picked = await Menu.OpenAsync({ anchorKey, label: `Weitere Aktionen für ${agent.name}`, items });
+    const picked = await Menu.OpenAsync({ anchorKey, label: t("More actions for {{name}}", { name: agent.name }), items });
     if (!picked) return;
     if (picked === "open") await openChat(agent);
     else if (picked === "new-chat") await newChat(agent);
@@ -1042,14 +1046,14 @@ export default plugin.defineWindow((ctx) => {
 
   async function openTeamMenu(team: TeamView, anchorKey: string) {
     const items: MenuEntry[] = [
-      { id: "open", title: "Team-Chat öffnen", icon: "comment" },
-      { id: "edit", title: "Bearbeiten & Team-Board", icon: "pencil-line" },
-      { id: "run", title: "Jetzt ausführen", icon: "bolt" },
-      { id: "stop", title: "Team stoppen", icon: "stop" },
+      { id: "open", title: t("Open team chat"), icon: "comment" },
+      { id: "edit", title: t("Edit & team board"), icon: "pencil-line" },
+      { id: "run", title: t("Run now"), icon: "bolt" },
+      { id: "stop", title: t("Stop team"), icon: "stop" },
       { kind: "separator" },
-      { id: "delete", title: "Team löschen", icon: "trash", danger: true },
+      { id: "delete", title: t("Delete team"), icon: "trash", danger: true },
     ];
-    const picked = await Menu.OpenAsync({ anchorKey, label: `Weitere Aktionen für Team ${team.name}`, items });
+    const picked = await Menu.OpenAsync({ anchorKey, label: t("More actions for team {{name}}", { name: team.name }), items });
     if (!picked) return;
     if (picked === "open") await openTeamChat(team);
     else if (picked === "edit") await editTeam(team);
@@ -1089,8 +1093,8 @@ export default plugin.defineWindow((ctx) => {
     if (team) {
       markAgent(`team:${team.id}`, "done");
       Notifications.Notify({
-        title: `${team.emoji} Team „${team.name}“ ist fertig`,
-        body: "Das Team hat seinen Lauf abgeschlossen.",
+        title: t("{{emoji}} Team “{{name}}” is done", { emoji: team.emoji, name: team.name }),
+        body: t("The team has finished its run."),
         sessionId: sessionID,
         server: event.serverId,
         id: `as-team-done-${eventKey(event)}`,
@@ -1107,8 +1111,8 @@ export default plugin.defineWindow((ctx) => {
     if (activeTeamForMember(agent.id)) return;
     markAgent(agent.id, "done");
     Notifications.Notify({
-      title: `${agent.emoji} ${agent.name} ist fertig`,
-      body: "Der Agent hat seinen Lauf abgeschlossen.",
+      title: t("{{emoji}} {{name}} is done", { emoji: agent.emoji, name: agent.name }),
+      body: t("The agent has finished its run."),
       sessionId: sessionID,
       server: event.serverId,
       id: `as-done-${eventKey(event)}`,
@@ -1125,8 +1129,8 @@ export default plugin.defineWindow((ctx) => {
     if (team) {
       markAgent(`team:${team.id}`, "error");
       Notifications.Notify({
-        title: `${team.emoji} Team „${team.name}“: Fehler`,
-        body: String(data?.error?.message ?? "Der Team-Lauf ist fehlgeschlagen."),
+        title: t("{{emoji}} Team “{{name}}”: error", { emoji: team.emoji, name: team.name }),
+        body: String(data?.error?.message ?? t("The team run failed.")),
         sessionId: sessionID,
         server: event.serverId,
         variant: "error",
@@ -1143,8 +1147,8 @@ export default plugin.defineWindow((ctx) => {
     }
     markAgent(agent.id, "error");
     Notifications.Notify({
-      title: `${agent.emoji} ${agent.name}: Fehler`,
-      body: String(data?.error?.message ?? "Der Lauf ist fehlgeschlagen."),
+      title: t("{{emoji}} {{name}}: error", { emoji: agent.emoji, name: agent.name }),
+      body: String(data?.error?.message ?? t("The run failed.")),
       sessionId: sessionID,
       server: event.serverId,
       variant: "error",
@@ -1199,30 +1203,30 @@ export default plugin.defineWindow((ctx) => {
 
   ctx.AddDialog({
     id: "skill-editor",
-    title: "Eigener Skill",
+    title: t("Custom skill"),
     size: "normal",
     render: () =>
       ui.col({ w: "full", gap: 10, pad: 16 }, [
-        ui.text("Eigener Skill", { weight: "semibold", size: 15 }),
+        ui.text(t("Custom skill"), { weight: "semibold", size: 15 }),
         ui.col({ gap: 4 }, [
           ui.text("Name", { size: 12, color: "text-weak" }),
-          ui.field({ editor: skillNameEd, placeholder: "z. B. Quellen-Check", w: "full" }),
+          ui.field({ editor: skillNameEd, placeholder: t("e.g. Source check"), w: "full" }),
         ]),
         ui.col({ gap: 4 }, [
           ui.text("ID (optional)", { size: 12, color: "text-weak" }),
-          ui.field({ editor: skillIdEd, placeholder: "z. B. quellen-check", w: "full" }),
+          ui.field({ editor: skillIdEd, placeholder: t("e.g. source-check"), w: "full" }),
         ]),
         ui.col({ gap: 4 }, [
-          ui.text("Beschreibung", { size: 12, color: "text-weak" }),
-          ui.field({ editor: skillDescEd, placeholder: "Wann soll der Agent diesen Skill nutzen?", w: "full" }),
+          ui.text(t("Description"), { size: 12, color: "text-weak" }),
+          ui.field({ editor: skillDescEd, placeholder: t("When should the agent use this skill?"), w: "full" }),
         ]),
         ui.col({ gap: 4 }, [
-          ui.text("Inhalt", { size: 12, color: "text-weak" }),
-          ui.field({ editor: skillContentEd, placeholder: "Anleitung, Checkliste oder Regeln …", multiline: true, w: "full" }),
+          ui.text(t("Content"), { size: 12, color: "text-weak" }),
+          ui.field({ editor: skillContentEd, placeholder: t("Instructions, checklist or rules …"), multiline: true, w: "full" }),
         ]),
         ui.row({ w: "full", gap: 8, justify: "end" }, [
-          ui.button({ text: "Abbrechen", variant: "neutral", onPress: () => Dialog.Close() }),
-          ui.button({ text: "Übernehmen", variant: "contrast", onPress: () => saveSkillDialog() }),
+          ui.button({ text: t("Cancel"), variant: "neutral", onPress: () => Dialog.Close() }),
+          ui.button({ text: t("Apply"), variant: "contrast", onPress: () => saveSkillDialog() }),
         ]),
       ]),
   });
@@ -1315,7 +1319,7 @@ export default plugin.defineWindow((ctx) => {
   function header(title: string, count: number | undefined, actions: UiNode[], back?: () => void): UiNode {
     const left: UiNode[] = [];
     if (back) {
-      left.push(ui.iconButton({ icon: "arrow-left", label: "Zurück", variant: "ghost-muted", size: "small", onPress: back }));
+      left.push(ui.iconButton({ icon: "arrow-left", label: t("Back"), variant: "ghost-muted", size: "small", onPress: back }));
     } else {
       left.push(ui.icon(state.tab === "agents" && state.view.mode === "list" ? "brain" : "sessions-stack", { size: 18 }));
     }
@@ -1338,7 +1342,7 @@ export default plugin.defineWindow((ctx) => {
           border: selected === color ? "text-strong" : "border-base",
           borderWidth: selected === color ? 2 : 1,
           role: "button",
-          label: `Farbe ${color}`,
+          label: t("Color {{color}}", { color }),
           help: color,
           hover: "surface-hover",
           onPress: () => onPick(color),
@@ -1360,8 +1364,8 @@ export default plugin.defineWindow((ctx) => {
           border: selected ? "border-weak" : "accent",
           borderWidth: selected ? 1 : 2,
           role: "button",
-          label: "Emoji verwenden",
-          help: "Emoji verwenden",
+          label: t("Use emoji"),
+          help: t("Use emoji"),
           onPress: () => onPick(null),
         },
         [ui.text(emoji || "🤖", { size: 22 })],
@@ -1381,8 +1385,8 @@ export default plugin.defineWindow((ctx) => {
             border: active ? "accent" : "border-weak",
             borderWidth: active ? 2 : 1,
             role: "button",
-            label: `Avatar ${avatar.name}`,
-            help: avatar.name,
+            label: t(`Avatar: ${avatar.name}`),
+            help: t(`Avatar: ${avatar.name}`),
             hover: "surface-hover",
             onPress: () => onPick(avatar.id),
           },
@@ -1406,21 +1410,21 @@ export default plugin.defineWindow((ctx) => {
       if (state.error) {
         return ui.col({ w: "full", grow: 1, justify: "center", gap: 10, px: 16 }, [
           errorBanner(),
-          ui.button({ text: "Erneut laden", icon: "refresh", size: "small", variant: "neutral", onPress: () => void refresh(true) }),
+          ui.button({ text: t("Reload"), icon: "refresh", size: "small", variant: "neutral", onPress: () => void refresh(true) }),
         ]);
       }
-      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text("Lade Agenten …", { size: 12, color: "text-weak" })]);
+      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading agents …"), { size: 12, color: "text-weak" })]);
     }
     if (state.agents.length === 0) {
       return ui.col({ w: "full", grow: 1, center: true, gap: 10, pad: 24 }, [
         ui.text("🧩", { size: 32 }),
-        ui.text("Noch keine Agenten", { weight: "semibold", size: 14 }),
-        ui.text("Erstelle deinen ersten Agenten aus einer durchdachten Vorlage oder ganz frei.", {
+        ui.text(t("No agents yet"), { weight: "semibold", size: 14 }),
+        ui.text(t("Create your first agent from a ready-made template or from scratch."), {
           size: 12,
           color: "text-weak",
           textAlign: "center",
         }),
-        ui.button({ text: "Neuer Agent", icon: "plus", variant: "contrast", onPress: () => startNew() }),
+        ui.button({ text: t("New agent"), icon: "plus", variant: "contrast", onPress: () => startNew() }),
       ]);
     }
     const cards = state.agents.map((agent) => {
@@ -1428,9 +1432,9 @@ export default plugin.defineWindow((ctx) => {
       const routine = routineSummary(agent);
       const skillCount = (agent.customSkills?.length ?? 0) + agent.skills.length;
       const metaParts = [status.label];
-      if (agent.repairTxId) metaParts.push(`Reparatur nötig (${agent.repairTxId})`);
+      if (agent.repairTxId) metaParts.push(t("Repair needed ({{id}})", { id: agent.repairTxId }));
       if (routine) metaParts.push(routine);
-      if (skillCount > 0) metaParts.push(`${skillCount} Skill${skillCount === 1 ? "" : "s"}`);
+      if (skillCount > 0) metaParts.push(t("{{count}} skills", { count: skillCount }));
       return ui.frame(
         {
           key: agent.id,
@@ -1445,7 +1449,7 @@ export default plugin.defineWindow((ctx) => {
         },
         [
           ui.row({ w: "full", gap: 10, align: "center" }, [
-            ui.box({ role: "button", label: `${agent.name} öffnen`, onPress: () => void openChat(agent), shrink: false }, [
+            ui.box({ role: "button", label: t("Open {{name}}", { name: agent.name }), onPress: () => void openChat(agent), shrink: false }, [
               avatarNode(agent.emoji, agent.color, agent.avatar, 52),
             ]),
             ui.col({ gap: 2, grow: 1, minW: 0 }, [
@@ -1453,7 +1457,7 @@ export default plugin.defineWindow((ctx) => {
                 ui.text(agent.name, { weight: "semibold", size: 14, truncate: true, grow: 1 }),
                 statusBadge(status),
               ]),
-              ui.text(safeText(agent.description, "Kein Beschreibungstext hinterlegt."), {
+              ui.text(safeText(agent.description, t("No description.")), {
                 size: 12,
                 color: "text-weak",
                 maxLines: 2,
@@ -1463,10 +1467,10 @@ export default plugin.defineWindow((ctx) => {
           ]),
           ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
             ui.button({ text: "Details", icon: "info", size: "small", variant: "ghost-muted", onPress: () => editAgent(agent) }),
-            ui.button({ text: "Neuer Chat", icon: "new-session", size: "small", variant: "ghost-muted", onPress: () => void newChat(agent) }),
+            ui.button({ text: t("New chat"), icon: "new-session", size: "small", variant: "ghost-muted", onPress: () => void newChat(agent) }),
             ui.iconButton({
               icon: "bolt",
-              label: `${agent.name} jetzt ausführen`,
+              label: t("Run {{name}} now", { name: agent.name }),
               variant: "ghost-muted",
               size: "small",
               disabled: state.busyId === agent.id,
@@ -1475,7 +1479,7 @@ export default plugin.defineWindow((ctx) => {
             ui.spacer(),
             ui.button({
               key: `agent-menu-${agent.id}`,
-              text: "Mehr",
+              text: t("More"),
               size: "small",
               variant: "ghost-muted",
               menuTrigger: true,
@@ -1493,21 +1497,21 @@ export default plugin.defineWindow((ctx) => {
       if (state.error) {
         return ui.col({ w: "full", grow: 1, justify: "center", gap: 10, px: 16 }, [
           errorBanner(),
-          ui.button({ text: "Erneut laden", icon: "refresh", size: "small", variant: "neutral", onPress: () => void refresh(true) }),
+          ui.button({ text: t("Reload"), icon: "refresh", size: "small", variant: "neutral", onPress: () => void refresh(true) }),
         ]);
       }
-      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text("Lade Teams …", { size: 12, color: "text-weak" })]);
+      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading teams …"), { size: 12, color: "text-weak" })]);
     }
     if (state.teams.length === 0) {
       return ui.col({ w: "full", grow: 1, center: true, gap: 10, pad: 24 }, [
         ui.text("👥", { size: 32 }),
-        ui.text("Noch keine Teams", { weight: "semibold", size: 14 }),
-        ui.text("Gruppiere mehrere Agenten zu einem Team mit Lead, gemeinsamem Team-Board und Absprachen.", {
+        ui.text(t("No teams yet"), { weight: "semibold", size: 14 }),
+        ui.text(t("Group several agents into a team with a lead, a shared team board and messages."), {
           size: 12,
           color: "text-weak",
           textAlign: "center",
         }),
-        ui.button({ text: "Neues Team", icon: "plus", variant: "contrast", onPress: () => startNewTeam() }),
+        ui.button({ text: t("New team"), icon: "plus", variant: "contrast", onPress: () => startNewTeam() }),
       ]);
     }
     const rows = state.teams.map((team) => {
@@ -1530,7 +1534,7 @@ export default plugin.defineWindow((ctx) => {
         },
         [
           ui.row({ w: "full", gap: 10, align: "start" }, [
-            ui.box({ role: "button", label: `Team ${team.name} öffnen`, onPress: () => void openTeamChat(team), shrink: false }, [
+            ui.box({ role: "button", label: t("Open team {{name}}", { name: team.name }), onPress: () => void openTeamChat(team), shrink: false }, [
               ui.frame(
                 { w: 44, h: 44, center: true, radius: 10, fill: hexColor(team.color, "24"), border: hexColor(team.color, "55"), borderWidth: 1 },
                 [ui.text(team.emoji || "👥", { size: 21 })],
@@ -1543,7 +1547,7 @@ export default plugin.defineWindow((ctx) => {
                 : []),
               ui.row({ gap: 4, wrap: true }, [
                 ...(lead ? [ui.badge({ text: `👑 Lead: ${lead.name}`, variant: "accent" })] : []),
-                ui.badge({ text: `${members.length} Mitglied${members.length === 1 ? "" : "er"}`, variant: "neutral" }),
+                ui.badge({ text: t("{{count}} members", { count: members.length }), variant: "neutral" }),
               ]),
               ui.row({ gap: 8, wrap: true }, members.map((member) => ui.row({ key: member.id, gap: 4, align: "center" }, [avatarNode(member.emoji, member.color, member.avatar, 18), ui.text(member.name, { size: 11, color: "text-weak" })]))),
             ]),
@@ -1551,17 +1555,17 @@ export default plugin.defineWindow((ctx) => {
           ui.row({ w: "full", gap: 6, align: "center" }, [
             ui.iconButton({
               icon: "bolt",
-              label: `Team ${team.name} jetzt ausführen`,
+              label: t("Run team {{name}} now", { name: team.name }),
               variant: "ghost-muted",
               size: "small",
               disabled: state.busyId === `team:${team.id}`,
               onPress: () => void runTeamNow(team),
             }),
-            ui.iconButton({ icon: "pencil-line", label: `Team ${team.name} bearbeiten`, variant: "ghost-muted", size: "small", onPress: () => void editTeam(team) }),
+            ui.iconButton({ icon: "pencil-line", label: t("Edit team {{name}}", { name: team.name }), variant: "ghost-muted", size: "small", onPress: () => void editTeam(team) }),
             ui.spacer(),
             ui.button({
               key: `team-menu-${team.id}`,
-              text: "Mehr",
+              text: t("More"),
               size: "small",
               variant: "ghost-muted",
               menuTrigger: true,
@@ -1578,7 +1582,7 @@ export default plugin.defineWindow((ctx) => {
     if (state.repairs.length === 0) return null;
     return ui.box({ w: "full", fill: "status-warning-bg", border: "status-warning", borderWidth: 1, radius: 8, px: 10, py: 8, mb: 8 }, [
       ui.col({ gap: 4 }, [
-        ui.text("Offene Reparaturfälle", { size: 12, weight: "semibold", color: "status-warning" }),
+        ui.text(t("Open repair cases"), { size: 12, weight: "semibold", color: "status-warning" }),
         ...state.repairs.map((repair) =>
           ui.text(`• ${repair.label}`, { key: `repair-${repair.kind}-${repair.id}`, size: 11, color: "text-weak", wrap: true }),
         ),
@@ -1589,20 +1593,20 @@ export default plugin.defineWindow((ctx) => {
   function renderListBody(): UiNode {
     const headActions: UiNode[] = [];
     if (state.tab === "agents") {
-      headActions.push(ui.iconButton({ icon: "cloud-upload", label: "Agent importieren", variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));
+      headActions.push(ui.iconButton({ icon: "cloud-upload", label: t("Import agent"), variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));
     }
-    headActions.push(ui.iconButton({ icon: "refresh", label: "Aktualisieren", variant: "ghost-muted", size: "small", onPress: () => void refresh(true) }));
+    headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => void refresh(true) }));
     if (state.tab === "agents") {
-      headActions.push(ui.iconButton({ icon: "plus", label: "Neuer Agent", variant: "neutral", size: "small", onPress: () => startNew() }));
+      headActions.push(ui.iconButton({ icon: "plus", label: t("New agent"), variant: "neutral", size: "small", onPress: () => startNew() }));
     } else {
-      headActions.push(ui.iconButton({ icon: "plus", label: "Neues Team", variant: "neutral", size: "small", onPress: () => startNewTeam() }));
+      headActions.push(ui.iconButton({ icon: "plus", label: t("New team"), variant: "neutral", size: "small", onPress: () => startNewTeam() }));
     }
     return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [
       header(state.tab === "agents" ? "Agents" : "Teams", state.tab === "agents" ? state.agents.length : state.teams.length, headActions),
       ui.box({ w: "full", px: 12, pb: 6 }, [
         ui.tabs({
           items: [
-            { id: "agents", label: "Agenten", badge: String(state.agents.length) },
+            { id: "agents", label: t("Agents"), badge: String(state.agents.length) },
             { id: "teams", label: "Teams", badge: String(state.teams.length) },
           ],
           value: state.tab,
@@ -1623,15 +1627,19 @@ export default plugin.defineWindow((ctx) => {
   // ---------- templates view ----------
 
   function renderTemplates(): UiNode {
-    const groups = TEMPLATE_GROUPS.map((group) =>
+    const groups = templateGroups(localeId()).map((group) =>
       ui.col({ key: group.category, w: "full", gap: 6 }, [
         ui.row({ gap: 6, align: "center" }, [
           ui.text(group.category, { weight: "semibold", size: 12, color: "text-weak" }),
           ui.badge({ text: String(group.templates.length), variant: "subtle" }),
         ]),
         ...group.templates.map((template) => {
-          const presetName = PRESETS.find((preset) => preset.id === template.agent.preset)?.name ?? template.agent.preset;
-          const meta = `Rechte: ${presetName}${template.agent.customSkills.length > 0 ? ` · ${template.agent.customSkills.length} eigener Skill` : ""}${template.agent.routine ? " · Routine vorbereitet" : ""}`;
+          const customSkills = template.agent.customSkills.length;
+          const meta = [
+            t("Permissions: {{preset}}", { preset: t(PRESET_NAMES[template.agent.preset]) }),
+            ...(customSkills > 0 ? [t("{{count}} custom skills", { count: customSkills })] : []),
+            ...(template.agent.routine ? [t("routine prepared")] : []),
+          ].join(" · ");
           return ui.frame(
             {
               key: template.id,
@@ -1644,7 +1652,7 @@ export default plugin.defineWindow((ctx) => {
               gap: 8,
               hover: "surface-hover",
               role: "button",
-              label: `Vorlage ${template.name}`,
+              label: t("Template {{name}}", { name: template.name }),
               onPress: () => startFromTemplate(template),
             },
             [
@@ -1663,10 +1671,10 @@ export default plugin.defineWindow((ctx) => {
       ]),
     );
     return ui.col({ w: "full", h: "full" }, [
-      header("Vorlage wählen", undefined, [], backToList),
+      header(t("Choose a template"), undefined, [], backToList),
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 12 }, [
         errorBanner(),
-        ui.text("Jede Vorlage ist ein durchdachter Startpunkt mit eigener Rolle, passendem Skillset, sinnvollen Rechten und optionaler Routine. Du kannst danach alles anpassen.", {
+        ui.text(t("Every template is a starting point with its own role, matching skills, sensible permissions and an optional routine. You can change everything afterwards."), {
           size: 12,
           color: "text-weak",
           wrap: true,
@@ -1685,21 +1693,21 @@ export default plugin.defineWindow((ctx) => {
     const selectedModel = draftModelOption();
     const modelKey = draft.model ? `${draft.model.providerID}/${draft.model.id}` : "";
     const modelOptions = [
-      { value: "", label: "Standard / vom System erben" },
+      { value: "", label: t("Default / inherit from system") },
       ...state.meta.models.map((model) => ({ value: `${model.providerID}/${model.id}`, label: `${model.name} · ${model.providerID}` })),
     ];
     const variantOptions = [
-      { value: "", label: "Standard-Variante des Modells" },
+      { value: "", label: t("The model's default variant") },
       ...(selectedModel?.variants ?? []).map((variant) => ({ value: variant, label: variant })),
     ];
     const routineSelectValue = routinePresetId();
     const routineTriggerOptions = [
       ...CRON_PRESETS.filter((preset) => preset.id !== "custom-cron").map((preset) => ({
         value: preset.id,
-        label: preset.label,
+        label: t(preset.label),
       })),
-      { value: "custom-every", label: "Benutzerdefiniertes Intervall" },
-      { value: "custom-cron", label: "Benutzerdefinierter Cron-Ausdruck" },
+      { value: "custom-every", label: t("Custom interval") },
+      { value: "custom-cron", label: t("Custom cron expression") },
     ];
     const originalRoutine = state.agents.find((item) => item.id === state.editingId)?.routine;
 
@@ -1709,10 +1717,10 @@ export default plugin.defineWindow((ctx) => {
             { w: "full", gap: 6 },
             (Object.keys(CUSTOM_LABELS) as (keyof CustomPermissions)[]).map((key) =>
               ui.row({ key, w: "full", gap: 8, align: "center" }, [
-                ui.text(CUSTOM_LABELS[key], { size: 12, grow: 1 }),
+                ui.text(t(CUSTOM_LABELS[key]), { size: 12, grow: 1 }),
                 ui.select({
                   value: draft.customPermissions[key],
-                  options: EFFECT_OPTIONS.map((option) => ({ value: option.value, label: option.label })),
+                  options: EFFECT_OPTIONS.map((option) => ({ value: option.value, label: t(option.label) })),
                   onChange: (ev: UiEvent) => updateCustomPermissions(key, (ev.value === "allow" || ev.value === "deny" ? ev.value : "ask") as Effect),
                 }),
               ]),
@@ -1724,12 +1732,15 @@ export default plugin.defineWindow((ctx) => {
     if (originalRoutine) {
       const text =
         originalRoutine.status === "paused"
-          ? "Routine ist pausiert."
+          ? t("The routine is paused.")
           : originalRoutine.status === "missing"
-            ? "Routine-Verknüpfung nicht gefunden – beim Speichern wird sie neu angelegt."
+            ? t("The routine's automation was not found – saving creates it again.")
             : originalRoutine.status === "unknown"
-              ? "Routine-Status derzeit nicht abfragbar – bitte aktualisieren, bevor du speicherst."
-              : `Routine aktiv${originalRoutine.nextDueAt ? ` · Nächster Lauf: ${formatDateTime(originalRoutine.nextDueAt)}` : ""}`;
+              ? t("The routine's status is unavailable right now – please refresh before saving.")
+              : [
+                  t("Routine active"),
+                  ...(originalRoutine.nextDueAt ? [t("Next run: {{date}}", { date: formatDateTime(originalRoutine.nextDueAt) ?? "" })] : []),
+                ].join(" · ");
       routineStatus = ui.text(text, { size: 11, color: "text-weaker", wrap: true });
     }
 
@@ -1747,7 +1758,7 @@ export default plugin.defineWindow((ctx) => {
               }),
             ),
           )
-        : ui.text("Keine globalen Skills gefunden. Du kannst eigene Skills anlegen.", { size: 11, color: "text-weaker" });
+        : ui.text(t("No global skills found. You can create custom skills."), { size: 11, color: "text-weaker" });
 
     const customSkillsNode =
       draft.customSkills.length > 0
@@ -1760,10 +1771,10 @@ export default plugin.defineWindow((ctx) => {
                   ui.row({ w: "full", gap: 6, align: "center" }, [
                     ui.col({ gap: 1, grow: 1, minW: 0 }, [
                       ui.text(skill.name || `Skill ${index + 1}`, { size: 12, weight: "semibold", truncate: true }),
-                      ui.text(skill.id || "(ID wird automatisch vergeben)", { size: 10, color: "text-weaker", mono: true, truncate: true }),
+                      ui.text(skill.id || t("(ID is assigned automatically)"), { size: 10, color: "text-weaker", mono: true, truncate: true }),
                     ]),
-                    ui.iconButton({ icon: "pencil-line", label: "Skill bearbeiten", variant: "ghost-muted", size: "small", onPress: () => openSkillDialog(index) }),
-                    ui.iconButton({ icon: "trash", label: "Skill entfernen", variant: "ghost-muted", size: "small", onPress: () => removeCustomSkill(index) }),
+                    ui.iconButton({ icon: "pencil-line", label: t("Edit skill"), variant: "ghost-muted", size: "small", onPress: () => openSkillDialog(index) }),
+                    ui.iconButton({ icon: "trash", label: t("Remove skill"), variant: "ghost-muted", size: "small", onPress: () => removeCustomSkill(index) }),
                   ]),
                   ...(skill.description ? [ui.text(skill.description, { size: 11, color: "text-weak", maxLines: 2 })] : []),
                 ],
@@ -1775,16 +1786,16 @@ export default plugin.defineWindow((ctx) => {
     const routineNode = draft.routine
       ? ui.col({ w: "full", gap: 8 }, [
           ui.row({ w: "full", gap: 8, align: "center" }, [
-            ui.text("Automatisch nach Zeitplan ausführen", { size: 13, grow: 1 }),
+            ui.text(t("Run automatically on a schedule"), { size: 13, grow: 1 }),
             ui.switch({ checked: draft.routine.enabled === true, onChange: (ev: UiEvent) => setRoutineEnabled(!!ev.checked) }),
           ]),
-          ui.text("Der Agent führt seinen Auftrag selbstständig aus und meldet sich, wenn er fertig ist oder deine Freigabe braucht.", {
+          ui.text(t("The agent runs its task on its own and tells you when it is done or needs your approval."), {
             size: 11,
             color: "text-weaker",
             wrap: true,
           }),
           labeled(
-            "Zeitplan",
+            t("Schedule"),
             ui.select({
               value: routineSelectValue,
               options: routineTriggerOptions,
@@ -1793,8 +1804,8 @@ export default plugin.defineWindow((ctx) => {
           ),
           routineSelectValue === "custom-every"
             ? ui.col({ w: "full", gap: 4 }, [
-                ui.field({ editor: routineEveryEd, placeholder: "z. B. 2 hours oder 30 minutes", size: "small", w: "full" }),
-                ui.text("Intervall im Format Zahl + Einheit (z. B. „2 hours“, „30 minutes“).", {
+                ui.field({ editor: routineEveryEd, placeholder: t("e.g. 2 hours or 30 minutes"), size: "small", w: "full" }),
+                ui.text(t("Interval as number + unit (e.g. “2 hours”, “30 minutes”)."), {
                   size: 11,
                   color: "text-weaker",
                   wrap: true,
@@ -1803,62 +1814,62 @@ export default plugin.defineWindow((ctx) => {
             : null,
           routineSelectValue === "custom-cron"
             ? ui.col({ w: "full", gap: 4 }, [
-                ui.field({ editor: routineCronEd, placeholder: "Cron-Ausdruck, z. B. 30 8 * * 1-5", size: "small", w: "full" }),
-                ui.text("Format: Minute Stunde Tag Monat Wochentag (z. B. „0 9 * * 1-5“ = werktags 09:00).", { size: 11, color: "text-weaker", wrap: true }),
+                ui.field({ editor: routineCronEd, placeholder: t("Cron expression, e.g. 30 8 * * 1-5"), size: "small", w: "full" }),
+                ui.text(t("Format: minute hour day month weekday (e.g. “0 9 * * 1-5” = weekdays at 09:00)."), { size: 11, color: "text-weaker", wrap: true }),
               ])
             : null,
-          labeled("Auftrag bei jedem Lauf", ui.field({ editor: routinePromptEd, multiline: true, w: "full" })),
+          labeled(t("Task for every run"), ui.field({ editor: routinePromptEd, multiline: true, w: "full" })),
           routineStatus,
-          ui.button({ text: "Routine entfernen", size: "small", variant: "ghost-muted", icon: "trash", onPress: () => removeRoutine() }),
+          ui.button({ text: t("Remove routine"), size: "small", variant: "ghost-muted", icon: "trash", onPress: () => removeRoutine() }),
         ])
       : ui.col({ w: "full", gap: 6 }, [
           ui.row({ w: "full", gap: 8, align: "center" }, [
-            ui.text("Automatisch nach Zeitplan ausführen", { size: 13, grow: 1 }),
+            ui.text(t("Run automatically on a schedule"), { size: 13, grow: 1 }),
             ui.switch({ checked: false, onChange: (ev: UiEvent) => setRoutineEnabled(!!ev.checked) }),
           ]),
-          ui.button({ text: "Routine hinzufügen", size: "small", variant: "neutral", icon: "clock", onPress: () => addRoutine() }),
+          ui.button({ text: t("Add routine"), size: "small", variant: "neutral", icon: "clock", onPress: () => addRoutine() }),
         ]);
 
     return ui.col({ w: "full", h: "full" }, [
-      header(isNew ? "Neuer Agent" : "Agent bearbeiten", undefined, [], backToList),
+      header(isNew ? t("New agent") : t("Edit agent"), undefined, [], backToList),
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
         errorBanner(),
         boardErrorBanner(),
-        section("Allgemein", [
+        section(t("General"), [
           ui.row({ w: "full", gap: 10, align: "center" }, [
             avatarNode(agentEmojiEd.Text(), draft.color, draft.avatar, 52),
-            ui.col({ gap: 4, grow: 1, minW: 0 }, [ui.text("Name", { size: 12, color: "text-weak" }), ui.field({ editor: agentNameEd, placeholder: "z. B. Recherche-Bote", w: "full" })]),
+            ui.col({ gap: 4, grow: 1, minW: 0 }, [ui.text("Name", { size: 12, color: "text-weak" }), ui.field({ editor: agentNameEd, placeholder: t("e.g. Research Scout"), w: "full" })]),
           ]),
           labeled("Emoji", ui.field({ editor: agentEmojiEd, placeholder: "🤖", w: 110 })),
-          labeled("Farbe", colorPalette(draft.color, (color) => updateDraft({ color }))),
+          labeled(t("Color"), colorPalette(draft.color, (color) => updateDraft({ color }))),
           labeled(
             "Avatar",
             avatarChoices(agentEmojiEd.Text(), draft.color, draft.avatar, (avatar) => updateDraft({ avatar })),
-            "Animierter SVG-Avatar – jeder Avatar hat eine eigene Bewegung. Wähle das Emoji, um nur das Emoji zu verwenden.",
+            t("Animated avatar – each one moves in its own way. Choose the emoji to use only the emoji."),
           ),
-          labeled("Kurzbeschreibung", ui.field({ editor: agentDescEd, placeholder: "Was macht dieser Agent in einem Satz?", w: "full" })),
+          labeled(t("Short description"), ui.field({ editor: agentDescEd, placeholder: t("What does this agent do, in one sentence?"), w: "full" })),
         ]),
         section(
-          "Aufgabe & Rolle",
+          t("Task & role"),
           [
-            labeled("Aufgabe / System-Prompt", ui.field({ editor: agentTaskEd, multiline: true, w: "full", placeholder: "Du bist ein … Vorgehen: … Ausgabe: …" })),
-            labeled("Auftrag für „Jetzt ausführen“", ui.field({ editor: agentRunPromptEd, multiline: true, w: "full" }), "Diese Nachricht wird an den Agenten geschickt, wenn du auf den Blitz-Button klickst."),
+            labeled(t("Task / system prompt"), ui.field({ editor: agentTaskEd, multiline: true, w: "full", placeholder: t("You are a … Approach: … Output: …") })),
+            labeled(t("Task for “Run now”"), ui.field({ editor: agentRunPromptEd, multiline: true, w: "full" }), t("This message is sent to the agent when you click the lightning button.")),
           ],
-          "Das ist die Aufgabe und Arbeitsanweisung des Agenten (System-Prompt). Beschreibe Rolle, Vorgehen, Regeln und gewünschtes Ergebnis.",
+          t("This is the agent's task and working instructions (system prompt). Describe its role, approach, rules and the result you want."),
         ),
-        section("Modell & Arbeitsordner", [
+        section(t("Model & working folder"), [
           labeled(
-            "Modell",
+            t("Model"),
             ui.select({
               value: modelKey,
               options: modelOptions,
               onChange: (ev: UiEvent) => setModel(ev.value ?? ""),
             }),
           ),
-          draft.model && !selectedModel ? ui.text(`Aktuell gewählt: ${draft.model.providerID}/${draft.model.id}`, { size: 11, color: "text-weaker" }) : null,
+          draft.model && !selectedModel ? ui.text(t("Currently chosen: {{model}}", { model: `${draft.model.providerID}/${draft.model.id}` }), { size: 11, color: "text-weaker" }) : null,
           selectedModel && selectedModel.variants.length > 0
             ? labeled(
-                "Denk-Variante",
+                t("Thinking variant"),
                 ui.select({
                   value: draft.model?.variant ?? "",
                   options: variantOptions,
@@ -1867,50 +1878,50 @@ export default plugin.defineWindow((ctx) => {
               )
             : null,
           labeled(
-            "Arbeitsordner",
+            t("Working folder"),
             ui.row({ w: "full", gap: 6, align: "center" }, [
               ui.field({ editor: agentDirectoryEd, placeholder: baseDirectory(), size: "small", w: "full", grow: 1 }),
-              ui.iconButton({ icon: "folder", label: "Arbeitsordner wählen", variant: "neutral", size: "small", onPress: () => void pickAgentDirectory() }),
+              ui.iconButton({ icon: "folder", label: t("Choose working folder"), variant: "neutral", size: "small", onPress: () => void pickAgentDirectory() }),
             ]),
-            "Der Agent arbeitet in diesem Ordner. Neue Chats werden dort angelegt.",
+            t("The agent works in this folder. New chats are created there."),
           ),
         ]),
-        section("Skillset", [
-          ui.text("Vorhandene OpenCode-Skills", { size: 12, weight: "medium", color: "text-weak" }),
+        section(t("Skills"), [
+          ui.text(t("Available OpenCode skills"), { size: 12, weight: "medium", color: "text-weak" }),
           skillsNode,
-          ui.text("Eigene Skills nur für diesen Agenten", { size: 12, weight: "medium", color: "text-weak" }),
+          ui.text(t("Custom skills for this agent only"), { size: 12, weight: "medium", color: "text-weak" }),
           customSkillsNode,
           ui.row({ w: "full" }, [
-            ui.button({ text: "Eigenen Skill hinzufügen", icon: "plus", size: "small", variant: "neutral", onPress: () => openSkillDialog(-1) }),
+            ui.button({ text: t("Add custom skill"), icon: "plus", size: "small", variant: "neutral", onPress: () => openSkillDialog(-1) }),
           ]),
         ]),
-        section("Rechte", [
+        section(t("Permissions"), [
           ui.select({
             value: draft.preset,
-            options: PRESETS.map((preset) => ({ value: preset.id, label: `${preset.emoji} ${preset.name}` })),
+            options: PRESETS.map((preset) => ({ value: preset.id, label: `${preset.emoji} ${t(PRESET_NAMES[preset.id])}` })),
             onChange: (ev: UiEvent) => updateDraft({ preset: (ev.value ?? "balanced") as PresetId }),
           }),
-          ui.text(PRESET_DESCRIPTIONS[draft.preset], { size: 11, color: "text-weaker", wrap: true }),
+          ui.text(t(PRESET_DESCRIPTIONS[draft.preset]), { size: 11, color: "text-weaker", wrap: true }),
           draft.preset === "autonomous"
             ? infoNote(
-                "🛡️ Schutzgeländer sind fest aktiv: Zugriff außerhalb des Arbeitsordners, Secrets (.env, Keys), destruktive Befehle (rm, sudo, Force-Push, git reset --hard …) und Außenwirkungen (posten, senden, veröffentlichen, kaufen) fragen weiterhin nach.",
+                t("🛡️ Guard rails are always on: access outside the working folder, secrets (.env, keys), destructive commands (rm, sudo, force push, git reset --hard …) and actions with outside effects (posting, sending, publishing, buying) still ask first."),
               )
             : null,
           customPermissionsNode,
         ]),
         section("Memory", [
           ui.field({ editor: agentMemoryEd, multiline: true, mono: true, w: "full" }),
-        ], "Dauerhaftes Gedächtnis dieses Agenten (memory/<agent-id>.md). Es wird bei jedem Lauf automatisch geladen. Der Agent kann es selbst über das Tool agent_sidebar_memory lesen und ergänzen."),
+        ], t("This agent's permanent memory (memory/<agent-id>.md). It is loaded automatically on every run. The agent can read and extend it with the agent_sidebar_memory tool.")),
         section("Routine", [routineNode]),
       ]),
       ui.divider(),
       ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
-        ui.button({ text: "Speichern", variant: "contrast", loading: state.saving, disabled: state.saving, onPress: () => saveDraft() }),
-        ui.button({ text: "Abbrechen", variant: "neutral", disabled: state.saving, onPress: () => backToList() }),
+        ui.button({ text: t("Save"), variant: "contrast", loading: state.saving, disabled: state.saving, onPress: () => saveDraft() }),
+        ui.button({ text: t("Cancel"), variant: "neutral", disabled: state.saving, onPress: () => backToList() }),
         ui.spacer(),
         !isNew
           ? ui.button({
-              text: "Löschen",
+              text: t("Delete"),
               variant: "danger",
               size: "small",
               icon: "trash",
@@ -1935,7 +1946,7 @@ export default plugin.defineWindow((ctx) => {
       .map((id) => state.agents.find((agent) => agent.id === id))
       .filter((agent): agent is AgentView => !!agent);
     const leadOptions = [
-      { value: "", label: "Kein Lead gewählt" },
+      { value: "", label: t("No lead chosen") },
       ...memberOptions.map((agent) => ({ value: agent.id, label: `${agent.emoji} ${agent.name}` })),
     ];
     const memberNode =
@@ -1952,71 +1963,71 @@ export default plugin.defineWindow((ctx) => {
               }),
             ),
           )
-        : ui.text("Es gibt noch keine Agenten. Lege zuerst Agenten an.", { size: 11, color: "text-weaker" });
+        : ui.text(t("There are no agents yet. Create some agents first."), { size: 11, color: "text-weaker" });
 
     return ui.col({ w: "full", h: "full" }, [
-      header(isNew ? "Neues Team" : "Team bearbeiten", undefined, [], backToList),
+      header(isNew ? t("New team") : t("Edit team"), undefined, [], backToList),
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
         errorBanner(),
         boardErrorBanner(),
-        section("Allgemein", [
+        section(t("General"), [
           ui.row({ w: "full", gap: 10, align: "center" }, [
             ui.frame(
               { w: 52, h: 52, center: true, radius: 12, fill: hexColor(draft.color, "24"), border: hexColor(draft.color, "55"), borderWidth: 1, shrink: false },
               [ui.text(teamEmojiEd.Text() || "👥", { size: 25 })],
             ),
-            ui.col({ gap: 4, grow: 1, minW: 0 }, [ui.text("Teamname", { size: 12, color: "text-weak" }), ui.field({ editor: teamNameEd, placeholder: "z. B. Recherche-Team", w: "full" })]),
+            ui.col({ gap: 4, grow: 1, minW: 0 }, [ui.text(t("Team name"), { size: 12, color: "text-weak" }), ui.field({ editor: teamNameEd, placeholder: t("e.g. Research team"), w: "full" })]),
           ]),
           labeled("Emoji", ui.field({ editor: teamEmojiEd, placeholder: "👥", w: 110 })),
-          labeled("Farbe", colorPalette(draft.color, (color) => updateTeamDraft({ color }))),
-          labeled("Kurzbeschreibung", ui.field({ editor: teamDescEd, placeholder: "Wofür ist dieses Team da?", w: "full" })),
+          labeled(t("Color"), colorPalette(draft.color, (color) => updateTeamDraft({ color }))),
+          labeled(t("Short description"), ui.field({ editor: teamDescEd, placeholder: t("What is this team for?"), w: "full" })),
           labeled(
-            "Teamziel / Standardauftrag",
-            ui.field({ editor: teamGoalEd, multiline: true, w: "full", placeholder: "z. B. Recherchiere wöchentlich Branchennews und erstelle eine kompakte Übersicht mit Quellen." }),
-            "Dieses Ziel bekommt das Team, wenn du auf „Jetzt ausführen“ klickst. Im Team-Chat kannst du jederzeit eigene Aufträge schreiben.",
+            t("Team goal / default task"),
+            ui.field({ editor: teamGoalEd, multiline: true, w: "full", placeholder: t("e.g. Research industry news every week and write a compact overview with sources.") }),
+            t("The team receives this goal when you click “Run now”. You can write other tasks in the team chat at any time."),
           ),
           labeled(
-            "Arbeitsordner",
+            t("Working folder"),
             ui.row({ w: "full", gap: 6, align: "center" }, [
               ui.field({ editor: teamDirectoryEd, placeholder: baseDirectory(), size: "small", w: "full", grow: 1 }),
-              ui.iconButton({ icon: "folder", label: "Arbeitsordner wählen", variant: "neutral", size: "small", onPress: () => void pickTeamDirectory() }),
+              ui.iconButton({ icon: "folder", label: t("Choose working folder"), variant: "neutral", size: "small", onPress: () => void pickTeamDirectory() }),
             ]),
-            "Der Team-Chat läuft in diesem Ordner.",
+            t("The team chat runs in this folder."),
           ),
         ]),
-        section("Mitglieder & Lead", [
-          ui.text("Wähle die Agenten aus, die im Team zusammenarbeiten sollen. Der Lead koordiniert, verteilt Teilaufgaben und fasst Ergebnisse zusammen.", {
+        section(t("Members & lead"), [
+          ui.text(t("Choose the agents that should work together. The lead coordinates, hands out subtasks and summarizes the results."), {
             size: 11,
             color: "text-weaker",
             wrap: true,
           }),
           memberNode,
           labeled(
-            "Team-Lead",
+            t("Team lead"),
             ui.select({
               value: draft.leadID ?? "",
               options: leadOptions,
               disabled: draft.memberIDs.length === 0,
               onChange: (ev: UiEvent) => updateTeamDraft({ leadID: ev.value || null }),
             }),
-            "Der Lead nutzt seine eigenen Skills, Rechte und sein Modell und bekommt für Team-Läufe die Werkzeuge zum Delegieren, Team-Board und Team-Nachrichten. Tipp: Die Vorlage „👑 Team-Lead“ ist dafür vorbereitet.",
+            t("The lead uses its own skills, permissions and model, and gets the tools for delegating, the team board and team messages. Tip: the “👑 Team Lead” template is made for this."),
           ),
           infoNote(
-            "👥 So arbeitet das Team: Der Lead zerlegt die Aufgabe, delegiert Teilaufgaben an die Mitglieder (jede Delegation läuft in einer isolierten temporären Session, die danach aufgeräumt wird), sammelt die Ergebnisse ein und schreibt wichtige Zwischenstände ins gemeinsame Team-Board. Du kannst das Board unten ansehen und bearbeiten. Mitglieder können sich über das Team-Protokoll Nachrichten hinterlassen.",
+            t("👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log."),
           ),
         ]),
         state.editingTeamId
-          ? section("Team-Board", [
-              ui.text("Gemeinsamer Arbeitsstand. Der Lead und die Mitglieder lesen und ergänzen es über ihre Team-Werkzeuge.", { size: 11, color: "text-weaker", wrap: true }),
+          ? section(t("Team board"), [
+              ui.text(t("Shared progress. The lead and the members read and extend it with their team tools."), { size: 11, color: "text-weaker", wrap: true }),
               state.boardLoadState === "error"
                 ? ui.row({ w: "full", gap: 8, align: "center" }, [
-                    ui.text("Team-Board konnte nicht geladen werden. Bearbeiten ist erst nach erfolgreichem Laden möglich.", {
+                    ui.text(t("The team board could not be loaded. You can edit it once it has loaded."), {
                       size: 11,
                       color: "status-danger",
                       wrap: true,
                       grow: 1,
                     }),
-                    ui.button({ text: "Erneut laden", size: "small", variant: "neutral", icon: "refresh", onPress: () => retryTeamBoardLoad() }),
+                    ui.button({ text: t("Reload"), size: "small", variant: "neutral", icon: "refresh", onPress: () => retryTeamBoardLoad() }),
                   ])
                 : null,
               ui.field({
@@ -2027,14 +2038,14 @@ export default plugin.defineWindow((ctx) => {
                 disabled: state.boardLoadState !== "ready",
                 placeholder:
                   state.boardLoadState === "loading"
-                    ? "Team-Board wird geladen …"
+                    ? t("Loading team board …")
                     : state.boardLoadState === "error"
-                      ? "Laden fehlgeschlagen – bitte erneut laden."
-                      : "Das Team-Board ist noch leer. Der Lead trägt hier Zwischenstände und Ergebnisse ein.",
+                      ? t("Loading failed – please reload.")
+                      : t("The team board is still empty. The lead records progress and results here."),
               }),
               ui.row({ w: "full" }, [
                 ui.button({
-                  text: "Team-Board speichern",
+                  text: t("Save team board"),
                   size: "small",
                   variant: "neutral",
                   icon: "check",
@@ -2045,7 +2056,7 @@ export default plugin.defineWindow((ctx) => {
               ]),
               state.boardMessages.trim()
                 ? ui.col({ w: "full", gap: 4 }, [
-                    ui.text("Team-Nachrichten", { size: 12, color: "text-weak" }),
+                    ui.text(t("Team messages"), { size: 12, color: "text-weak" }),
                     ui.box({ w: "full", maxH: 220, scrollY: true, fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 8, pad: 8 }, [
                       ui.text(state.boardMessages, { size: 11, mono: true, selectable: true, wrap: true }),
                     ]),
@@ -2056,12 +2067,12 @@ export default plugin.defineWindow((ctx) => {
       ]),
       ui.divider(),
       ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
-        ui.button({ text: "Speichern", variant: "contrast", loading: state.saving, disabled: state.saving, onPress: () => saveTeamDraft() }),
-        ui.button({ text: "Abbrechen", variant: "neutral", disabled: state.saving, onPress: () => backToList() }),
+        ui.button({ text: t("Save"), variant: "contrast", loading: state.saving, disabled: state.saving, onPress: () => saveTeamDraft() }),
+        ui.button({ text: t("Cancel"), variant: "neutral", disabled: state.saving, onPress: () => backToList() }),
         ui.spacer(),
         !isNew
           ? ui.button({
-              text: "Team löschen",
+              text: t("Delete team"),
               variant: "danger",
               size: "small",
               icon: "trash",
@@ -2078,7 +2089,7 @@ export default plugin.defineWindow((ctx) => {
 
   function renderPanel(view: View, props: PanelProps): UiNode {
     state.panelDirectory = props.directory || "";
-    return view.Memo(`agents-panel-${props.instance ?? "main"}`, `${changed.Version()}:${props.sessionId}:${props.directory}:${props.placement}:${props.active}:${props.width}:${view.dark}`, () => {
+    return view.Memo(`agents-panel-${props.instance ?? "main"}`, `${localeId()}:${changed.Version()}:${props.sessionId}:${props.directory}:${props.placement}:${props.active}:${props.width}:${view.dark}`, () => {
       if (state.view.mode === "templates") return renderTemplates();
       if (state.view.mode === "edit") return renderAgentEditor();
       if (state.view.mode === "team-edit") return renderTeamEditor();
@@ -2097,10 +2108,11 @@ export default plugin.defineWindow((ctx) => {
     render: (view: View, props: PanelProps) => renderPanel(view, props),
   });
 
-  ctx.AddCommand({
+  // The palette keeps the text it was given, so the command is added again in the new language.
+  const addOpenCommand = () => ctx.AddCommand({
     id: "open",
-    title: "Agents-Panel öffnen",
-    description: "Agenten-Liste und Editor neben dem Chat anzeigen",
+    title: t("Open agents panel"),
+    description: t("Show the agent list and editor next to the chat"),
     keywords: "agents bots agenten panel",
     group: "Agents",
     bind: "mod+alt+a",
@@ -2112,6 +2124,12 @@ export default plugin.defineWindow((ctx) => {
         notify();
       }
     },
+  });
+  let openCommand = addOpenCommand();
+  I18n.Changed.Connect(() => {
+    openCommand.Withdraw();
+    openCommand = addOpenCommand();
+    notify();
   });
 
   ctx.AddMenuItem({
@@ -2137,7 +2155,7 @@ export default plugin.defineWindow((ctx) => {
       const session = Sessions.Routed();
       return {
         label: "Agents",
-        title: "Agents-Panel öffnen",
+        title: t("Open agents panel"),
         icon: "brain",
         pressed: !!session && Layout.PanelState("agents", session.id) === "visible",
       };
@@ -2145,7 +2163,7 @@ export default plugin.defineWindow((ctx) => {
     run: () => {
       const session = Sessions.Routed();
       if (!session) {
-        Toast.Show({ title: "Agents", description: "Öffne zuerst eine Session, um das Agents-Panel zu zeigen.", variant: "default" });
+        Toast.Show({ title: "Agents", description: t("Open a session first to show the agents panel."), variant: "default" });
         return;
       }
       Layout.TogglePanel("agents", { sessionId: session.id });

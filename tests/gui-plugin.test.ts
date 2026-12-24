@@ -1,3 +1,4 @@
+import { hostI18n } from "./i18n.js";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -126,6 +127,7 @@ function makeEditor(initial = "", editors?: FakeEditor[]): FakeEditor {
 
 type FakeRpcHandler = (input: any) => any | Promise<any>;
 type FakeHostOptions = {
+  locale?: string;
   agents?: AgentView[];
   teams?: TeamView[];
   skills?: Array<{ id: string; name: string; description: string }>;
@@ -152,6 +154,7 @@ function installTaskStub() {
 }
 
 function setupFakeHost(options: FakeHostOptions = {}) {
+  const i18n = hostI18n(options.locale ?? "de");
   let version = 0;
   const data = {
     agents: options.agents ?? [agent("agent-alpha", "Alpha")],
@@ -226,6 +229,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     CreateEditor: (initial = "") => makeEditor(initial, editors),
     BindHotState: () => undefined,
     GetService: (name: string) => {
+      if (name === "I18n") return i18n;
       if (name === "Server") {
         return {
           RpcAsync: async (_rpc: string, method: string, input: any = {}) => {
@@ -346,7 +350,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     },
     AddCommand: (spec: any) => {
       commands.push(spec);
-      return { Withdraw: () => undefined, Refresh: () => undefined };
+      return { Withdraw: () => void commands.splice(commands.indexOf(spec), 1), Refresh: () => undefined };
     },
     AddMenuItem: (spec: any) => {
       menuItems.push(spec);
@@ -374,6 +378,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
   };
   return {
     ctx,
+    i18n,
     view,
     props,
     data,
@@ -1203,5 +1208,20 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(JSON.stringify(workspaceHost.panels[0].render(workspaceHost.view, workspaceHost.props))).toContain(
       "Capability workspace-write verweigert",
     );
+  });
+});
+
+describe("GUI language", () => {
+  it("shows English for an unknown language and follows a language change", async () => {
+    const host = setupFakeHost({ locale: "fr" });
+    const gui = await loadGui();
+    gui.setup(host.ctx);
+    await flushPromises();
+    expect(findButton(host, "New agent")).toBeTruthy();
+    expect(host.commands.map((command) => command.title)).toEqual(["Open agents panel"]);
+
+    host.i18n.change("de");
+    expect(findButton(host, "Neuer Agent")).toBeTruthy();
+    expect(host.commands.map((command) => command.title)).toEqual(["Agents-Panel öffnen"]);
   });
 });

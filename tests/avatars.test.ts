@@ -26,6 +26,6 @@ describe("particle avatar catalog", () => {
   it("resolves known ids including the reviewer", () => {
     expect(avatarDef("reviewer")?.name).toBe("Review");
     expect(avatarSvg("spark")).toContain("<svg");
-    expect(avatarName("spark")).toBe("Funke");
+    expect(avatarName("spark")).toBe("Spark");
   });
 });

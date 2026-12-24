@@ -432,7 +432,7 @@ function buildInstructions(record: AgentRecord, memory: string): string {
 - Wenn ein Auftrag wirklich unklar ist, stelle eine kurze Rückfrage statt zu raten.
 - Erfinde keine Fakten, Dateien, Befehle oder Ergebnisse. Prüfe, was du behauptest.
 - Frage vor nicht umkehrbaren oder nach außen wirkenden Aktionen (senden, veröffentlichen, löschen, kaufen), sofern deine Rechte das nicht ohnehin erzwingen.
-- Antworte in der Sprache des Nutzers, standardmäßig Deutsch.`);
+- Antworte in der Sprache des Nutzers.`);
   return parts.join("\n\n");
 }
 
@@ -7517,7 +7517,7 @@ Regeln:
 - Maximal ${MAX_DELEGATIONS_PER_CHAT} Delegationen pro Team-Chat (zurückgesetzt bei runTeam und stopTeam). Keine Endlosschleifen.
 - Erfinde keine Ergebnisse von Mitgliedern. Gib weiter, was sie tatsächlich geantwortet haben.
 - Wenn ein Mitglied eine Freigabe braucht, warte auf die Antwort; der Nutzer sieht die Freigabe.
-- Antworte in der Sprache des Nutzers, standardmäßig Deutsch.`;
+- Antworte in der Sprache des Nutzers.`;
     }
 
     async function verifyCreatedTeamSession(
