@@ -30,7 +30,11 @@ export function requestTitle(request: OpenRequest): string {
 /** Everything the approval is about, never shortened: the user decides on what is shown here. */
 export function requestDetails(request: OpenRequest): Array<{ label: string; text: string }> {
   if (request.type === "form") return [];
-  if (request.files) return request.files.map((item) => ({ label: item.file, text: item.patch }));
-  if (request.input) return request.input.map((item) => ({ label: item.name, text: item.value }));
-  return request.resources.length > 0 ? [{ label: t("Parts of the request"), text: request.resources.join("\n") }] : [];
+  return [
+    ...(request.files ?? []).map((item) => ({ label: item.file, text: item.patch })),
+    ...(request.input ?? []).map((item) => ({ label: item.name, text: item.value })),
+    // What OpenCode itself asks for is always shown: it is what the answer applies to.
+    ...(request.resources.length > 0 ? [{ label: t("OpenCode asks for"), text: request.resources.join("\n") }] : []),
+    ...(request.metadata ?? []).map((item) => ({ label: t("OpenCode adds: {{name}}", { name: item.name }), text: item.value })),
+  ];
 }

@@ -406,7 +406,7 @@ try {
     await assert.rejects(rpc("replyPermission", { sessionID: first.sessionID, id: first.id, token: first.token, decision: "once" }), /nicht mehr offen/);
 
     const edit = await ask(tool("write", { path: path.join(other, "c.txt"), content: "neu" }));
-    assert.equal(edit.files[0].file, "c.txt");
+    assert.deepEqual([edit.reviewable, edit.files[0].file], [true, "c.txt"]);
     assert.match(edit.files[0].patch, /\+neu/);
     await answer(edit, "reject");
     assert.equal((await waitForRun(asker.id, 2, "interrupted")).reason, "user");

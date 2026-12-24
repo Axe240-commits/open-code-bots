@@ -95,21 +95,28 @@ function createFacade(hub: Hub, first: Instance): Context {
     const failed = answers.filter((answer, index) => answer.status === "rejected" && asked[index]!.live) as PromiseRejectedResult[];
     if (failed.length > 0 && answers.every((answer) => answer.status === "rejected")) throw failed[0]!.reason;
     const items = new Map<unknown, unknown>();
-    for (const answer of answers) if (answer.status === "fulfilled") for (const item of answer.value) items.set(item?.id, item);
+    for (const answer of answers) if (answer.status === "fulfilled") for (const item of answer.value) if (!items.has(item?.id)) items.set(item?.id, item);
     return { data: [...items.values()], incomplete: failed.length > 0 };
   };
-  const permissionCalls: Record<string, (input: any) => Promise<unknown>> = {
+  const permissionCalls: Record<string, (...args: any[]) => Promise<unknown>> = {
     list: (input) => listEverywhere((ctx) => ctx.permission.list(input)),
-    reply: async (input) => {
-      const holders = await Promise.all(
-        live().map(async (instance) => {
-          const open = await (instance.ctx as any).permission.list({ sessionID: input.sessionID }).then(entries, () => []);
-          return open.some((item: any) => item?.id === input.requestID && item.sessionID === input.sessionID) ? instance : null;
-        }),
-      );
-      const holder = holders.find((instance) => instance?.live);
-      if (!holder) throw new Error(say("This approval is no longer open."));
-      return (holder.ctx as any).permission.reply(input);
+    /** The open location that has this request, so that it is checked and answered at the same place. */
+    locate: async (sessionID: string, requestID: string) => {
+      const read = async (instance: Instance) =>
+        entries(await (instance.ctx as any).permission.list({ sessionID })).find((item) => item?.id === requestID && item.sessionID === sessionID) ?? null;
+      const asked = live();
+      const found = await Promise.allSettled(asked.map(read));
+      const holders = asked.filter((_instance, index) => found[index]!.status === "fulfilled" && (found[index] as PromiseFulfilledResult<unknown>).value);
+      const failed = found.find((answer, index) => answer.status === "rejected" && asked[index]!.live) as PromiseRejectedResult | undefined;
+      if (holders.length === 0 && failed) throw failed.reason;
+      if (holders.length > 1) throw new Error(say("This approval is open in several folders. Please decide in the chat."));
+      const [holder] = holders;
+      if (!holder) return null;
+      return {
+        read: () => read(holder),
+        live: () => holder.live,
+        reply: (decision: string) => (holder.ctx as any).permission.reply({ sessionID, requestID, decision }),
+      };
     },
   };
   // Domains whose registrations and reloads belong to every open location.

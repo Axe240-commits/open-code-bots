@@ -209,6 +209,8 @@ export type OpenRequest = RunOwner & {
         message?: string;
         /** Everything the model has passed to the tool that asks; `resources` only holds parts of it. */
         input?: Array<{ name: string; value: string }>;
+        /** What the host adds to the request, except the changes below. */
+        metadata?: Array<{ name: string; value: string }>;
         /** Changes the approval is about, in full. */
         files?: Array<{ file: string; patch: string }>;
         /** False when something is missing here: it can then only be allowed in the chat. */

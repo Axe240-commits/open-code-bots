@@ -11,6 +11,12 @@ const PATIENCE = 10_000;
 
 /** What the host has answered; not complete when a part of it could not be asked. */
 export type Listing<T> = { items: T[]; complete: boolean };
+export type Place = {
+  /** The request as this place lists it right now. */
+  read: () => Promise<any>;
+  live: () => boolean;
+  reply: (decision: PermissionDecision) => Promise<unknown>;
+};
 type Session = { id: string; parentID?: string | null; directory: string | null };
 
 type Options = {
@@ -25,7 +31,8 @@ type Options = {
   forms: (sessionID: string) => Promise<Listing<any>>;
   /** The tool call that asks, with what the model has passed to it. */
   toolCall: (sessionID: string, source: { messageID?: string; id?: string }) => Promise<{ name?: unknown; input?: unknown } | undefined>;
-  reply: (input: { sessionID: string; requestID: string; decision: PermissionDecision }) => Promise<void>;
+  /** The one open place where this approval can be answered; null when there is none, an error when it is ambiguous. */
+  locate: (sessionID: string, requestID: string) => Promise<Place | null>;
   isMissing: (error: unknown) => boolean;
   patience?: number;
 };
@@ -34,19 +41,41 @@ type Permission = Extract<OpenRequest, { type: "permission" }>;
 
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
-/** Null unless every change can be shown in full. */
-function changedFiles(metadata: any): Permission["files"] | null {
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const fields = (value: Record<string, unknown>) =>
+  Object.entries(value).map(([name, item]) => ({ name, value: typeof item === "string" ? item : (JSON.stringify(item, null, 2) ?? "") }));
+
+/** Whether what the model has passed fits what the host asks for. Without a match only the chat tells what it is about. */
+function matches(item: any, tool: unknown, input: Record<string, unknown>): boolean {
+  if (item.action === "external_directory") return tool !== "execute";
+  // A script can call tools with values that only arise while it runs, so its text does not tell what is asked.
+  if (tool !== item.action) return false;
+  if (item.action === "shell") return typeof input.command === "string";
+  if (item.action === "grep") {
+    // The files of a search decide whether it asks at all.
+    return isRecord(item.metadata) && input.pattern === item.resources[0] && (input.include ?? null) === (item.metadata.include ?? null);
+  }
+  return true;
+}
+
+/** Null unless every change can be shown in full and covers exactly the files the host asks for. */
+function changedFiles({ metadata, resources }: any): Permission["files"] | null {
   if (!Array.isArray(metadata?.files) || metadata.files.length === 0) return null;
   const files = metadata.files.map((item: any) => ({ file: item?.file, patch: item?.patch }));
-  return files.every((item: any) => typeof item.file === "string" && item.file && typeof item.patch === "string" && item.patch) ? files : null;
+  if (!files.every((item: any) => typeof item.file === "string" && item.file && typeof item.patch === "string" && item.patch)) return null;
+  const names = new Set(files.map((item: any) => item.file));
+  return names.size === new Set(resources).size && resources.every((resource: unknown) => names.has(resource)) ? files : null;
 }
 
 /** What waits for the user in the chats of bots and teams. The host is asked every time, so nothing outdated is kept. */
 export function createOpenRequests(options: Options) {
-  async function patient<T>(work: Promise<T>): Promise<T> {
+  async function patient<T>(work: Promise<T>, onLate?: () => void): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(say("The host does not answer."))), options.patience ?? PATIENCE);
+      timer = setTimeout(() => {
+        onLate?.();
+        reject(new Error(say("The host does not answer.")));
+      }, options.patience ?? PATIENCE);
     });
     try {
       return await Promise.race([work, late]);
@@ -67,24 +96,28 @@ export function createOpenRequests(options: Options) {
       reviewable: false,
       ...(typeof item.message === "string" && item.message ? { message: item.message } : {}),
     };
+    const known = request.resources.length > 0 && request.resources.length === item.resources.length;
+    if (isRecord(item.metadata)) {
+      const { files: _files, ...rest } = item.metadata;
+      const metadata = fields(item.action === "edit" ? rest : item.metadata);
+      if (metadata.length > 0) request.metadata = metadata;
+    }
     if (item.action === "edit") {
-      const files = changedFiles(item.metadata);
+      const files = known ? changedFiles(item) : null;
       if (files) Object.assign(request, { files, reviewable: true });
     } else if (item.source?.type === "tool") {
       const call = await patient(options.toolCall(base.sessionID, item.source)).catch(() => undefined);
-      const input = call?.input;
-      // A script can call tools with values that only arise while it runs, so its text does not tell what is asked.
-      const direct = call?.name === item.action || (item.action === "external_directory" && call?.name !== "execute");
-      if (direct && input && typeof input === "object" && !Array.isArray(input)) {
-        // All of it: for example the folder of a command or the files of a search may be the reason for asking.
-        request.input = Object.entries(input).map(([name, value]) => ({ name, value: typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "") }));
-        request.reviewable = item.action !== "shell" || typeof (input as any).command === "string";
+      if (isRecord(call?.input)) {
+        // All of it: for example the folder of a command may be the reason for asking.
+        request.input = fields(call.input);
+        request.reviewable = known && request.input.length > 0 && matches(item, call.name, call.input);
       }
     }
     if (!base.directory) request.reviewable = false;
     if (JSON.stringify(request).length > MAX_SHOWN) {
       delete request.files;
       delete request.input;
+      delete request.metadata;
       request.reviewable = false;
     }
     return { ...request, token: createHash("sha256").update(JSON.stringify(request)).digest("hex") };
@@ -181,28 +214,43 @@ export function createOpenRequests(options: Options) {
       const decision = (["once", "always", "reject"] as const).find((item) => item === input.decision);
       if (!decision || typeof input.sessionID !== "string") throw new Error(say("Invalid answer to the approval."));
       const sessionID = input.sessionID;
+      const changed = () => new Error(say("This approval has changed. Please check it again; nothing was answered."));
       const closed = () => new Error(say("This approval is no longer open."));
       const unchecked = () => new Error(say("The approval could not be checked; nothing was answered. Please try again."));
       const failure = (error: unknown) => (options.isMissing(error) ? closed() : unchecked());
-      const { items, complete } = await patient(options.permissions(sessionID)).catch((error) => {
+      const place = await patient(options.locate(sessionID, String(input.id))).catch((error) => {
         throw failure(error);
       });
-      const item = items.find((entry) => entry?.id === input.id && entry.sessionID === sessionID && typeof entry.action === "string");
-      if (!item) throw complete ? closed() : unchecked();
+      if (!place) throw closed();
+      const read = () =>
+        patient(place.read()).catch((error) => {
+          throw failure(error);
+        });
+      const item = await read();
+      const checked = JSON.stringify(item);
+      if (item?.id !== input.id || item.sessionID !== sessionID || typeof item.action !== "string") throw closed();
       const before = await confirmedOwner(sessionID).catch((error) => {
         throw failure(error);
       });
       if (!before) throw closed();
       const request = await describe(item, { ...before.owner, sessionID, subagent: before.subagent, directory: before.directory });
-      if (request.token !== input.token) throw new Error(say("This approval has changed. Please check it again; nothing was answered."));
+      if (request.token !== input.token) throw changed();
       if (decision !== "reject" && !request.reviewable) throw new Error(say("This approval cannot be shown in full here. Please decide in the chat."));
       if (decision === "always" && request.save.length === 0) throw new Error(say("This approval cannot be granted permanently."));
-      // Asked last: the chat may have been handed over while the request was being read.
-      const now = await confirmedOwner(sessionID).catch((error) => {
-        throw failure(error);
+      // Both asked last: meanwhile the chat may have been handed over or the request may have changed.
+      const [latest, now] = await Promise.all([
+        read(),
+        confirmedOwner(sessionID).catch((error) => {
+          throw failure(error);
+        }),
+      ]);
+      if (!latest || !now || JSON.stringify(now) !== JSON.stringify(before) || !place.live()) throw closed();
+      if (JSON.stringify(latest) !== checked) throw changed();
+      let late = false;
+      await patient(place.reply(decision), () => (late = true)).catch((error) => {
+        if (late) throw new Error(say("The host has not confirmed the answer. Please check in the chat whether it arrived."));
+        throw error;
       });
-      if (!now || JSON.stringify(now) !== JSON.stringify(before)) throw closed();
-      await options.reply({ sessionID, requestID: request.id, decision });
     },
   };
 }

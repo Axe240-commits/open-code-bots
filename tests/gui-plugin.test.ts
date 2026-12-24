@@ -1834,7 +1834,7 @@ describe("control center", () => {
     const host = await open({ rpc: { listRequests: () => ({ requests, incomplete: false }) } });
     const shown = texts(host);
     expect(shown.slice(shown.indexOf("a.txt"), shown.indexOf("a.txt") + 4)).toEqual(["a.txt", "+neu", "b.txt", "-alt"]);
-    expect(shown).toContain("Ordner: /tmp/work");
+    expect(shown).toEqual(expect.arrayContaining(["Ordner: /tmp/work", "OpenCode fragt an für", "a.txt"]));
     expect(shown.some((text) => text.startsWith("Ein Subagent hat eigene Rechte."))).toBe(true);
   });
 

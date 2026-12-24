@@ -7301,7 +7301,7 @@ export default Plugin.define({
         const call = parts.find((part: any) => part?.type === "tool" && part.id === source.id);
         return call && { name: call.name, input: call.state?.input };
       },
-      reply: async (input) => void (await ctx.permission.reply(input as any)),
+      locate: (sessionID, requestID) => (ctx.permission as any).locate(sessionID, requestID),
       isMissing: isSessionNotFoundError,
     });
 

@@ -103,24 +103,31 @@ describe("open approvals and forms", () => {
   it("shows everything the tool was given, and the folder", async () => {
     await start();
     ask("per-1", "ses-eins", {}, { command: "ls | wc", workdir: "/etc", timeout: 5 });
-    ask("per-2", "ses-eins", { action: "grep", resources: ["KEY"] }, { pattern: "KEY", include: ".env" });
-    ask("per-3", "ses-eins", { action: "edit", metadata: { files: [{ file: "a", patch: "+a" }] } });
+    ask("per-2", "ses-eins", { action: "grep", resources: ["KEY"], metadata: { include: ".env", path: "/tmp/x" } }, { pattern: "KEY", include: ".env" });
+    ask("per-3", "ses-eins", { action: "edit", resources: ["a"], metadata: { files: [{ file: "a", patch: "+a" }] } });
+    ask("per-4", "ses-eins", { action: "external_directory", resources: ["/etc/*"] }, { path: "/tmp/link" }, "read");
     expect(await shown("per-1")).toMatchObject({ reviewable: true, directory: "/tmp", input: [{ name: "command", value: "ls | wc" }, { name: "workdir", value: "/etc" }, { name: "timeout", value: "5" }] });
-    expect(await shown("per-2")).toMatchObject({ reviewable: true, input: [{ name: "pattern", value: "KEY" }, { name: "include", value: ".env" }] });
+    expect(await shown("per-2")).toMatchObject({ reviewable: true, input: [{ name: "pattern", value: "KEY" }, { name: "include", value: ".env" }], resources: ["KEY"], metadata: [{ name: "include", value: ".env" }, { name: "path", value: "/tmp/x" }] });
     expect(await shown("per-3")).toMatchObject({ reviewable: true, files: [{ file: "a", patch: "+a" }] });
+    expect(await shown("per-4")).toMatchObject({ reviewable: true, resources: ["/etc/*"], input: [{ name: "path", value: "/tmp/link" }] });
   });
 
-  it("lets only be rejected what cannot be shown in full (K173, K174, K175)", async () => {
+  it("lets only be rejected what cannot be shown in full (K173–K176)", async () => {
     await start();
     ask("ohne-aufruf", "ses-eins", { source: undefined });
     ask("falscher-aufruf", "ses-eins", { source: { type: "tool", messageID: "msg-falscher-aufruf", id: "call-anders" } });
     ask("ohne-befehl", "ses-eins", {}, { text: "ls" });
     ask("skript", "ses-eins", { action: "grep" }, { code: "tools.grep(x)" }, "execute");
-    ask("ohne-patch", "ses-eins", { action: "edit", metadata: { files: [{ file: "a", patch: "+a" }, { file: "b" }] } });
+    ask("ohne-patch", "ses-eins", { action: "edit", resources: ["a", "b"], metadata: { files: [{ file: "a", patch: "+a" }, { file: "b" }] } });
+    ask("weitere-datei", "ses-eins", { action: "edit", resources: ["a", "b"], metadata: { files: [{ file: "a", patch: "+a" }] } });
+    ask("leere-suche", "ses-eins", { action: "grep", resources: ["KEY"], metadata: { include: ".env" } }, {});
+    ask("andere-suche", "ses-eins", { action: "grep", resources: ["KEY"], metadata: { include: ".env" } }, { pattern: "KEY", include: "*.ts" });
+    ask("suche-ohne-angaben", "ses-eins", { action: "grep", resources: ["KEY"] }, { pattern: "KEY" });
+    ask("ohne-ziel", "ses-eins", { action: "external_directory", resources: [] }, { path: "x" }, "read");
     ask("ohne-dateien", "ses-eins", { action: "edit" });
-    ask("zu-lang", "ses-eins", { action: "edit", metadata: { files: [{ file: "a", patch: "x".repeat(200_001) }] } });
+    ask("zu-lang", "ses-eins", { action: "edit", resources: ["a"], metadata: { files: [{ file: "a", patch: "x".repeat(200_001) }] } });
     const { requests } = await list();
-    expect(requests).toHaveLength(7);
+    expect(requests).toHaveLength(12);
     for (const request of requests as any[]) {
       expect(request.reviewable, request.id).toBe(false);
       for (const decision of ["once", "always"]) await expect(reply(request.id, "ses-eins", decision)).rejects.toThrow("nicht vollständig anzeigen");
@@ -152,18 +159,53 @@ describe("open approvals and forms", () => {
     expect(harness!.openAtHost.replies).toEqual([]);
   });
 
+  it("answers nothing that changes after the check or is open in two folders (W218)", async () => {
+    await start();
+    await harness!.joinLocation("/tmp/anderer");
+    const request = ask("per-1", "ses-eins", { directory: "/tmp/anderer" });
+    const { token } = await shown("per-1");
+    let lists = 0;
+    // Located, read and described, then read once more.
+    harness!.openAtHost.beforeList = async () => {
+      if (++lists === 3) request.save = ["*"];
+    };
+    await expect(reply("per-1", "ses-eins", "always", token)).rejects.toThrow("hat sich geändert");
+    expect(lists).toBe(3);
+    harness!.openAtHost.beforeList = null;
+    harness!.openAtHost.permissions.push({ ...request, directory: undefined });
+    await expect(reply("per-1", "ses-eins", "once")).rejects.toThrow("nichts beantwortet");
+    expect(harness!.openAtHost.replies).toEqual([]);
+  });
+
+  it("says when the host does not confirm the answer (H134)", async () => {
+    const item = { id: "per-1", sessionID: "ses-1", action: "edit", resources: ["a"], metadata: { files: [{ file: "a", patch: "+a" }] } };
+    const all = async (items: any[] = []) => ({ items, complete: true });
+    const requests = createOpenRequests({
+      sessions: () => ["ses-1"],
+      owner: () => ({ kind: "agent", agentId: "a", teamId: null, name: "A" }),
+      session: async (id) => ({ id, directory: "/tmp", confirmed: true }),
+      children: () => all(), forms: () => all(), permissions: () => all([item]),
+      toolCall: async () => undefined,
+      locate: async () => ({ read: async () => item, live: () => true, reply: () => new Promise(() => undefined) }),
+      isMissing: () => false,
+      patience: 20,
+    });
+    const [{ token }] = (await requests.list()).requests as any[];
+    await expect(requests.reply({ sessionID: "ses-1", id: "per-1", decision: "once", token })).rejects.toThrow("nicht bestätigt");
+  });
+
   it("does not answer through a folder that closes meanwhile (W221)", async () => {
     await start();
     const other = await harness!.joinLocation("/tmp/anderer");
     ask("per-1", "ses-eins", { directory: "/tmp/anderer" });
     const { token } = await shown("per-1");
     let lists = 0;
-    // First the request is read, then the place to answer is looked for.
+    // Located, read and described, then read once more right before the answer.
     harness!.openAtHost.beforeList = async (directory: string) => {
-      if (directory === "/tmp/anderer" && ++lists === 2) await other.leave();
+      if (directory === "/tmp/anderer" && ++lists === 3) await other.leave();
     };
     await expect(reply("per-1", "ses-eins", "once", token)).rejects.toThrow("nicht mehr offen");
-    expect(lists).toBe(2);
+    expect(lists).toBe(3);
     expect(harness!.openAtHost.replies).toEqual([]);
   });
 
@@ -193,7 +235,7 @@ describe("open approvals and forms", () => {
     const requests = createOpenRequests({
       sessions: () => ["ses-1"],
       owner: () => ({ kind: "agent", agentId: "a", teamId: null, name: "A" }),
-      session: never, children: never, permissions: never, forms: never, toolCall: never, reply: never,
+      session: never, children: never, permissions: never, forms: never, toolCall: never, locate: never,
       isMissing: () => false,
       patience: 5,
     });
