@@ -114,6 +114,10 @@ Presets:
 - Klick auf ein Team öffnet den Team-Chat (Session mit dem Lead); der Blitz-Button startet einen Lauf mit dem Teamziel
 - Während eines Team-Laufs werden „Fertig“-Benachrichtigungen der Mitglieder unterdrückt; nur das finale Team-Ergebnis meldet sich
 
+### Zentrale
+
+Der Tab **Zentrale** zeigt, was gerade läuft, und die letzten Läufe von Agenten, Teams und Teilaufgaben: Auslöser, Beginn, Dauer, Ergebnis und Verbrauch. Ein Klick auf einen Lauf klappt die Details auf, dort öffnet ein Knopf den Chat; die temporären Chats beendeter Teilaufgaben sind gelöscht. Aufgehoben werden die neuesten 100 Läufe je Agent, 100 je Team und 500 insgesamt, dazu alle noch laufenden. Läufe aus der Zeit vor der Laufhistorie werden nicht nachgetragen. Viele Modelle melden keinen Preis. Dann steht dort „Kein Preis gemeldet“, was nicht „kostenlos“ heißt. War die Verbindung zum Event-Strom unterbrochen, können Läufe fehlen.
+
 ## Daten & Datenschutz
 
 Plugin-Datenhaltung bleibt lokal im Plugin-Datenordner:

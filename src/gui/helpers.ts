@@ -1,4 +1,4 @@
-import { localeTag, t } from "./i18n.js";
+import { formatDate, t } from "./i18n.js";
 import type { AgentView, CustomPermissions, Effect, PresetId, RoutineInput, Trigger } from "../types.js";
 
 export function errorMessage(error: unknown): string {
@@ -59,22 +59,10 @@ export function describeTrigger(trigger: Trigger | undefined): string {
   return `Cron: ${trigger.cron}`;
 }
 
-export function formatDateTime(iso: string | undefined, timeZone?: string): string | undefined {
+export function formatDateTime(iso: string | undefined): string | undefined {
   if (!iso) return undefined;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  try {
-    return new Intl.DateTimeFormat(localeTag(), {
-      weekday: "short",
-      day: "2-digit",
-      month: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      ...(timeZone ? { timeZone } : {}),
-    }).format(date);
-  } catch {
-    return iso;
-  }
+  const ms = new Date(iso).getTime();
+  return Number.isNaN(ms) ? iso : formatDate(ms);
 }
 
 export function defaultRoutine(agent: { runPrompt: string }): RoutineInput {

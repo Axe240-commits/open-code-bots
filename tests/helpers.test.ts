@@ -88,12 +88,10 @@ describe("misc helpers", () => {
     expect(errorMessage({ code: 1 })).toContain("code");
   });
 
-  it("formats valid ISO dates in a fixed time zone and leaves invalid values untouched", () => {
+  it("lets OpenCode write valid dates and leaves invalid values untouched", () => {
     expect(formatDateTime(undefined)).toBeUndefined();
     expect(formatDateTime("nicht-ein-datum")).toBe("nicht-ein-datum");
-    const formatted = formatDateTime("2026-12-16T13:00:00.000Z", "Europe/Berlin");
-    expect(formatted).toContain("16.12.");
-    expect(formatted).toContain("14:00");
-    expect(formatDateTime("2026-12-16T13:00:00.000Z", "Keine/Zeitzone")).toBe("2026-12-16T13:00:00.000Z");
+    useI18n({ ...hostI18n("de"), Date: (ms, style) => `${style}:${ms}` });
+    expect(formatDateTime("1970-01-01T00:00:01.000Z")).toBe("monthDayTime:1000");
   });
 });

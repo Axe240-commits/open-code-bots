@@ -14,8 +14,9 @@ import {
   routineSummary,
   triggerPresetId,
 } from "../src/gui/helpers.js";
-import { localeId, t, useI18n } from "../src/gui/i18n.js";
+import { formatNumber, localeId, t, useI18n } from "../src/gui/i18n.js";
 import { handlePermissionAsked, type PermissionNotification } from "../src/gui/notifications.js";
+import { costLabel, formatTime, outcomeStatus, reasonLabel, runDuration, triggerLabel, usageSummary } from "../src/gui/runs.js";
 import { EMPTY_META, refreshAgents } from "../src/gui/state.js";
 import { PRESETS } from "../src/permissions.js";
 import { templateGroups, type AgentTemplate } from "../src/templates.js";
@@ -28,6 +29,7 @@ import type {
   MetaView,
   ModelOption,
   PresetId,
+  RunInfo,
   TeamInput,
   TeamView,
   Trigger,
@@ -38,6 +40,11 @@ type Screen =
   | { mode: "templates" }
   | { mode: "edit"; isNew: boolean }
   | { mode: "team-edit"; isNew: boolean };
+
+type Tab = "agents" | "teams" | "control";
+
+/** Runs shown at first and added by "Show more". */
+const RUNS_PER_PAGE = 20;
 
 type Mark = "done" | "error" | undefined;
 
@@ -144,7 +151,15 @@ export default plugin.defineWindow((ctx) => {
     meta: { ...EMPTY_META } as MetaView,
     loaded: false,
     marks: {} as Record<string, Mark>,
-    tab: "agents" as "agents" | "teams",
+    tab: "agents" as Tab,
+    runs: [] as RunInfo[],
+    runsLoaded: false,
+    /** The history could not be fetched; what is shown may be out of date. */
+    runsLoadError: null as string | null,
+    /** The server cannot read or save its history file. */
+    runsFileError: null as string | null,
+    runsShown: RUNS_PER_PAGE,
+    openRunId: null as string | null,
     view: { mode: "list" } as Screen,
     error: null as string | null,
     busyId: null as string | null,
@@ -259,6 +274,31 @@ export default plugin.defineWindow((ctx) => {
         setError(err);
       }
     }
+  }
+
+  let runLoads = 0;
+  let shownRunLoad = 0;
+
+  async function loadRuns() {
+    const current = ++runLoads;
+    // Taken after the answer: another request may have changed what is shown in the meantime.
+    const shown = () => JSON.stringify([state.runs, state.runsLoaded, state.runsLoadError, state.runsFileError]);
+    let before: string;
+    try {
+      const result = await rpcCall<{ runs?: RunInfo[]; error?: string | null }>("listRuns");
+      if (current < shownRunLoad) return;
+      before = shown();
+      state.runs = Array.isArray(result?.runs) ? result.runs : [];
+      state.runsFileError = result?.error ?? null;
+      state.runsLoadError = null;
+      state.runsLoaded = true;
+    } catch (err) {
+      if (current < shownRunLoad) return;
+      before = shown();
+      state.runsLoadError = errorMessage(err);
+    }
+    shownRunLoad = current;
+    if (shown() !== before) notify();
   }
 
   function baseDirectory(): string {
@@ -418,7 +458,7 @@ export default plugin.defineWindow((ctx) => {
     notify();
   }
 
-  function switchTab(next: "agents" | "teams") {
+  function switchTab(next: Tab) {
     invalidateBoardLoad();
     bumpEditorGeneration();
     state.tab = next;
@@ -866,6 +906,15 @@ export default plugin.defineWindow((ctx) => {
     if (!opened) throw new Error(t("The chat could not be opened."));
   }
 
+  async function openRunChat(run: RunInfo) {
+    await withBusy(`run:${run.id}`, async () => {
+      const res = await Server.RequestAsync("GET", `/api/session/${encodeURIComponent(run.sessionID)}`, undefined, { server: "local" });
+      if (res.status === 404) throw new Error(t("This chat no longer exists."));
+      if (!res.ok) throw new Error(t("The chat could not be checked: {{error}}", { error: res.error || String(res.status) }));
+      openTab(run.sessionID);
+    });
+  }
+
   async function openChat(agent: AgentView) {
     await withBusy(agent.id, async () => {
       const res = await rpcCall<{ sessionID: string; directory: string }>("ensureSession", { id: agent.id });
@@ -1120,7 +1169,7 @@ export default plugin.defineWindow((ctx) => {
       items.push({
         id: "toggle-routine",
         title: agent.routine.status === "paused" ? t("Resume routine") : t("Pause routine"),
-        icon: agent.routine.status === "paused" ? "repeat" : "stop",
+        icon: agent.routine.status === "paused" ? "refresh" : "stop",
       });
     }
     items.push(
@@ -1256,6 +1305,15 @@ export default plugin.defineWindow((ctx) => {
     void refresh(false);
   });
 
+  // All starts and ends; the server records the run from the same event, so it is asked once more a little later.
+  Server.OnEvent("session.execution.", { server: "local" }).Connect(() => {
+    void loadRuns();
+    void (async () => {
+      await task.wait(2);
+      await loadRuns();
+    })();
+  });
+
   Server.OnEvent("permission.asked", { server: "local" }).Connect((event) => {
     void handlePermissionAsked({
       event: event as any,
@@ -1293,7 +1351,10 @@ export default plugin.defineWindow((ctx) => {
   Sessions.Changed.Connect(() => notify());
   Sessions.RoutedChanged.Connect(() => notify());
   Server.Connected.Connect((connected) => {
-    if (connected) void refresh(false);
+    if (connected) {
+      void refresh(false);
+      void loadRuns();
+    }
     notify();
   });
 
@@ -1422,7 +1483,7 @@ export default plugin.defineWindow((ctx) => {
     if (back) {
       left.push(ui.iconButton({ icon: "arrow-left", label: t("Back"), variant: "ghost-muted", size: "small", onPress: back }));
     } else {
-      left.push(ui.icon(state.tab === "agents" && state.view.mode === "list" ? "brain" : "sessions-stack", { size: 18 }));
+      left.push(ui.icon(state.tab === "agents" ? "brain" : state.tab === "teams" ? "bullet-list" : "status", { size: 18 }));
     }
     left.push(ui.text(title, { weight: "semibold", size: 15 }));
     if (count !== undefined) left.push(ui.badge({ text: String(count), variant: "subtle" }));
@@ -1685,36 +1746,160 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
+  function runDetail(label: string, value: string): UiNode {
+    return ui.row({ w: "full", gap: 8 }, [
+      ui.text(label, { size: 11, color: "text-weaker", w: 110, shrink: false }),
+      ui.text(value, { size: 11, color: "text-weak", wrap: true, grow: 1 }),
+    ]);
+  }
+
+  function renderRunDetails(run: RunInfo): UiNode {
+    const running = run.outcome === "running";
+    const usage = run.usage;
+    // The chat of a subtask is deleted when the subtask is over.
+    const hasChat = run.kind !== "member" || running;
+    return ui.col({ w: "full", gap: 4 }, [
+      runDetail(t("Trigger"), triggerLabel(run)),
+      runDetail(t("Start"), formatTime(run.started)),
+      running ? null : runDetail(t("End"), run.ended === null ? t("Not observed") : formatTime(run.ended)),
+      run.reason ? runDetail(t("Reason"), reasonLabel(run.reason)) : null,
+      run.error ? runDetail(t("Kind of error"), run.error) : null,
+      ...(running
+        ? [ui.text(t("Usage is shown after the run ends, if it could be determined."), { size: 11, color: "text-weaker", wrap: true })]
+        : [
+            runDetail(t("Cost"), costLabel(run)),
+            ...(usage
+              ? [
+                  runDetail(t("Input tokens"), formatNumber(usage.input)),
+                  runDetail(t("Output tokens"), formatNumber(usage.output)),
+                  runDetail(t("Reasoning tokens"), formatNumber(usage.reasoning)),
+                  runDetail(t("Cache tokens"), t("{{read}} read, {{write}} written", { read: formatNumber(usage.cacheRead), write: formatNumber(usage.cacheWrite) })),
+                ]
+              : []),
+            run.kind === "team" ? ui.text(t("Without the members' subtasks; they are listed as runs of their own."), { size: 11, color: "text-weaker", wrap: true }) : null,
+          ]),
+      hasChat
+        ? ui.row({ w: "full" }, [
+            ui.button({ text: t("Open chat"), size: "small", variant: "neutral", disabled: state.busyId === `run:${run.id}`, onPress: () => void openRunChat(run) }),
+          ])
+        : ui.text(t("Subtasks run in a temporary chat that is deleted afterwards."), { size: 11, color: "text-weaker", wrap: true }),
+    ]);
+  }
+
+  function renderRun(run: RunInfo): UiNode {
+    const team = run.teamId ? state.teams.find((item) => item.id === run.teamId) : undefined;
+    const agent = run.agentId ? state.agents.find((item) => item.id === run.agentId) : undefined;
+    const running = run.outcome === "running";
+    const status =
+      // First: with an outdated history the chat may already be waiting because of a later run.
+      running && state.runsLoadError
+        ? { kind: "idle", label: t("Not up to date") }
+        : running && sessionState(run.sessionID).needsYou
+          ? { kind: "needs", label: t("Needs you") }
+          : outcomeStatus(run);
+    const open = state.openRunId === run.id;
+    const name = run.name || t("Unnamed");
+    const started = formatTime(run.started);
+    const duration = running ? null : runDuration(run);
+    const emoji = run.kind === "team" ? team?.emoji || "👥" : agent?.emoji || "🤖";
+    return ui.frame({ key: `run-${run.id}`, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 8 }, [
+      ui.box(
+        {
+          w: "full",
+          role: "button",
+          label: open ? t("Hide details of {{name}}", { name }) : t("Show details of {{name}}", { name }),
+          onPress: () => {
+            state.openRunId = open ? null : run.id;
+            notify();
+          },
+        },
+        [
+          ui.row({ w: "full", gap: 8, align: "center" }, [
+            ui.text(emoji, { size: 18 }),
+            ui.col({ gap: 2, grow: 1, minW: 0 }, [
+              ui.row({ gap: 6, align: "center" }, [ui.text(name, { weight: "semibold", size: 13, truncate: true, grow: 1 }), statusBadge(status)]),
+              ui.text([triggerLabel(run), ...(run.kind === "member" && team ? [team.name] : []), started, ...(duration ? [duration] : [])].join(" · "), { size: 11, color: "text-weak", truncate: true }),
+              running ? null : ui.text(usageSummary(run), { size: 11, color: "text-weaker", truncate: true }),
+            ]),
+            ui.icon(open ? "chevron-down" : "chevron-right", { size: 14 }),
+          ]),
+        ],
+      ),
+      open ? renderRunDetails(run) : null,
+    ]);
+  }
+
+  function renderControlCenter(): UiNode {
+    const failed = state.runsLoadError ? errorBanner(t("The run history could not be loaded: {{error}}", { error: state.runsLoadError })) : null;
+    if (!state.runsLoaded) {
+      if (failed) return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [errorBanner(), failed]);
+      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading runs …"), { size: 12, color: "text-weak" })]);
+    }
+    const running = state.runs.filter((run) => run.outcome === "running");
+    const finished = state.runs.filter((run) => run.outcome !== "running");
+    const stale = !!state.runsLoadError;
+    const incomplete = stale || !!state.runsFileError;
+    const title = (text: string) => ui.text(text, { weight: "semibold", size: 13 });
+    const empty = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
+    return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [
+      errorBanner(),
+      failed,
+      state.runsFileError ? errorBanner(t("The run history file cannot be used right now: {{error}}", { error: state.runsFileError })) : null,
+      title(stale ? t("Running at the last update") : t("Running now")),
+      ...(running.length ? running.map(renderRun) : [empty(incomplete ? t("No running runs in the available history.") : t("Nothing is running."))]),
+      title(stale ? t("Latest runs at the last update") : t("Latest runs")),
+      ...(finished.length
+        ? finished.slice(0, state.runsShown).map(renderRun)
+        : [empty(incomplete ? t("No finished runs in the available history.") : t("No finished runs yet. Runs are recorded from now on; earlier ones are not added."))]),
+      finished.length > state.runsShown
+        ? ui.button({
+            text: t("Show more"),
+            size: "small",
+            variant: "neutral",
+            onPress: () => {
+              state.runsShown += RUNS_PER_PAGE;
+              notify();
+            },
+          })
+        : null,
+    ]);
+  }
+
   function renderListBody(): UiNode {
+    // An outdated number would look current on the tab.
+    const running = state.runsLoadError ? 0 : state.runs.filter((run) => run.outcome === "running").length;
     const headActions: UiNode[] = [];
     if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "cloud-upload", label: t("Import agent"), variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));
     }
-    headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => void refresh(true) }));
+    headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => { void refresh(true); void loadRuns(); } }));
     if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "plus", label: t("New agent"), variant: "neutral", size: "small", onPress: () => startNew() }));
-    } else {
+    } else if (state.tab === "teams") {
       headActions.push(ui.iconButton({ icon: "plus", label: t("New team"), variant: "neutral", size: "small", onPress: () => startNewTeam() }));
     }
     return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [
-      header(state.tab === "agents" ? "Agents" : "Teams", state.tab === "agents" ? state.agents.length : state.teams.length, headActions),
+      state.tab === "control"
+        ? header(t("Control center"), undefined, headActions)
+        : header(state.tab === "agents" ? "Agents" : "Teams", state.tab === "agents" ? state.agents.length : state.teams.length, headActions),
       ui.box({ w: "full", px: 12, pb: 6 }, [
         ui.tabs({
           items: [
             { id: "agents", label: t("Agents"), badge: String(state.agents.length) },
             { id: "teams", label: "Teams", badge: String(state.teams.length) },
+            { id: "control", label: t("Control center"), ...(running > 0 ? { badge: String(running) } : {}) },
           ],
           value: state.tab,
           variant: "underline",
           size: "small",
-          onChange: (ev: UiEvent) => switchTab(ev.value === "teams" ? "teams" : "agents"),
+          onChange: (ev: UiEvent) => switchTab(ev.value === "teams" || ev.value === "control" ? ev.value : "agents"),
         }),
       ]),
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true }, [
         state.repairs.length > 0
           ? ui.box({ w: "full", px: 12, pt: 8 }, [renderRepairs()!])
           : null,
-        state.tab === "agents" ? renderAgentsList() : renderTeamsList(),
+        state.tab === "agents" ? renderAgentsList() : state.tab === "teams" ? renderTeamsList() : renderControlCenter(),
       ]),
     ]);
   }
@@ -2273,9 +2458,11 @@ export default plugin.defineWindow((ctx) => {
   // ---------- boot & polling ----------
 
   void refresh(true);
+  void loadRuns();
 
   async function pollLoop() {
     await task.wait(30);
+    void loadRuns();
     if (!state.saving && !state.boardSaving && !state.busyId) await refresh(false);
     void pollLoop();
   }
