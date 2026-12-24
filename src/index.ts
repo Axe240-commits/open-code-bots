@@ -7,7 +7,7 @@ import { buildAgentPermissions, DEFAULT_CUSTOM_PERMISSIONS, isSafeSkillID, prese
 import { Agents, RPC_FAILURE } from "./rpc.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { sharedSetup } from "./shared-instance.js";
-import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
+import { codedError, hasErrorCode, keepTranslatable, say } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
 import type {
   AgentInput,
@@ -4595,13 +4595,13 @@ export default Plugin.define({
     }
 
     const fileQueues = new Map<string, Promise<void>>();
-    let loadError: string | null = null;
+    let loadError: (() => string) | null = null;
     let unresolvedJournals: RoutineJournal[] = [];
     let emitChanged: (data?: Record<string, unknown>) => Promise<void> = async () => {};
     let queue: Promise<unknown> = Promise.resolve();
 
     function assertLoaded() {
-      if (loadError) throw new Error(say("The agent data could not be loaded: {{loadError}}", { loadError }));
+      if (loadError) throw new Error(say("The agent data could not be loaded: {{loadError}}", { loadError: loadError() }));
     }
 
     function withLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -5622,7 +5622,7 @@ export default Plugin.define({
           }
         }
         if (guard && !guard()) return false;
-        if (!current.trim()) current = "# Team-Nachrichten\n\n";
+        if (!current.trim()) current = `# ${say("Team messages")}\n\n`;
         const commit = beginTeamCommit(id, guard);
         if (!commit) return false;
         try {
@@ -5639,7 +5639,7 @@ export default Plugin.define({
       const messages = await readTeamMessages(id);
       const parts: string[] = [];
       parts.push(board.trim() ? board.trim() : say("(The team board is still empty.)"));
-      if (messages.trim()) parts.push(`## Nachrichten\n${messages.trim()}`);
+      if (messages.trim()) parts.push(`## ${say("Messages")}\n${messages.trim()}`);
       return parts.join("\n\n");
     }
 
@@ -5808,7 +5808,7 @@ export default Plugin.define({
     ): Promise<void> {
       const target = safePath(skillsDir(), agentID);
       let movedNewAway = false;
-      const failPreserving = async (reason: string): Promise<never> => {
+      const failPreserving = async (reason: string, backup: "expected" | "missing" = "expected"): Promise<never> => {
         let repairNote = "";
         try {
           await recordSkillRepair({
@@ -5821,7 +5821,13 @@ export default Plugin.define({
         } catch (repairError) {
           repairNote = say("; the repair entry could not be saved: {{error}}", { error: errorMessage(repairError) });
         }
-        throw codedError("backup-kept", say("{{reason}}; the backup stays at {{extra}}, the new version at {{extra2}}{{repairNote}}", { reason, extra: swap.backupDir ?? say("(no backup available)"), extra2: movedNewAway ? stageDir : target, repairNote }));
+        const args = { reason, newVersion: movedNewAway ? stageDir : target, repairNote };
+        throw codedError(
+          "backup-kept",
+          backup === "missing" || !swap.backupDir
+            ? say("{{reason}}; there is no backup, the new version is at {{newVersion}}{{repairNote}}", args)
+            : say("{{reason}}; the backup should be at {{backupDir}}, the new version is at {{newVersion}}{{repairNote}}", { ...args, backupDir: swap.backupDir }),
+        );
       };
       try {
         await assertNoSymlinkEscape(dataDir(), target).catch(async (error) => {
@@ -5849,7 +5855,7 @@ export default Plugin.define({
             return failPreserving(say("Skill backup {{swap_backupDir}} could not be checked: {{error}}", { swap_backupDir: swap.backupDir, error: errorMessage(error) }));
           }
           if (!backupExists) {
-            return failPreserving(say("The expected skill backup {{swap_backupDir}} is missing", { swap_backupDir: swap.backupDir }));
+            return failPreserving(say("The expected skill backup {{swap_backupDir}} is missing", { swap_backupDir: swap.backupDir }), "missing");
           }
           try {
             await assertNoSymlinkEscape(dataDir(), swap.backupDir);
@@ -7750,7 +7756,7 @@ Regeln:
     ): Promise<string> {
       const model = member.model ?? (await resolveDefaultModel());
       const input: Record<string, unknown> = {
-        title: `Teilaufgabe: ${team.name} – ${member.name}`,
+        title: `${say("Subtask")}: ${team.name} – ${member.name}`,
         agent: member.id,
         location: { directory },
         metadata: {
@@ -9378,7 +9384,7 @@ Regeln:
               journalNote = say("; the deletion/routine journal could not be updated: {{error}}", { error: errorMessage(journalError) });
             }
             notes.push(
-              say("Automation {{createdAutomationID}} stays active and is recorded as open routine repair case {{extra}}; please restart OpenCode{{journalNote}}", { createdAutomationID, extra: tx?.txId ?? "", journalNote }),
+              say("The state of automation {{createdAutomationID}} is unconfirmed; routine repair case {{extra}} stays open; please restart OpenCode{{journalNote}}", { createdAutomationID, extra: tx?.txId ?? "", journalNote }),
             );
             throw new Error(
               say("The routine could not be created: {{error}}{{extra}}", { error: errorMessage(routineError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
@@ -9564,7 +9570,7 @@ Regeln:
             incompleteRecords.set(record.id, record);
           }
           notes.push(
-            say("The active automation and repair case {{extra}} for agent {{record_id}} stay open; please restart OpenCode.", { extra: tx?.txId ?? "", record_id: record.id }),
+            say("The state of the new automation is unconfirmed; repair case {{extra}} for agent {{record_id}} stays open; please restart OpenCode.", { extra: tx?.txId ?? "", record_id: record.id }),
           );
           return notes;
         }
@@ -9598,7 +9604,7 @@ Regeln:
             if (existing) records = records.map((item) => (item.id === existing.id ? existing : item));
             else records = records.filter((item) => item.id !== record.id);
             notes.push(
-              say("The active automation and repair case {{extra}} for agent {{record_id}} stay open: {{journalFailure}}", { extra: tx?.txId ?? "", record_id: record.id, journalFailure }),
+              say("The state of the automation is unconfirmed; repair case {{extra}} for agent {{record_id}} stays open: {{journalFailure}}", { extra: tx?.txId ?? "", record_id: record.id, journalFailure }),
             );
             return notes;
           }
@@ -9870,8 +9876,8 @@ Regeln:
     let ownedElsewhere = false;
     const loadState = async (): Promise<void> => {
     // K164: every action stays blocked until the state is loaded completely.
-    loadError = say("The data is still loading.");
-    let failure: string | null = null;
+    loadError = () => say("The data is still loading.");
+    let failure: (() => string) | null = null;
     let foreign = false;
     try {
       // K159/K160: a second process would act on an outdated copy, even on chats and automations.
@@ -9906,7 +9912,8 @@ Regeln:
     } catch (error) {
       // Fail closed: keep the process running so errors are visible, but block all mutations
       // instead of overwriting unreadable/corrupt data with an empty or partial list.
-      failure = errorMessage(error);
+      // Kept translatable: later calls may come in another language than the startup used.
+      failure = keepTranslatable(errorMessage(error));
       records = [];
       teams = [];
       memories.clear();
@@ -10055,7 +10062,7 @@ Regeln:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError }) };
+          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError: loadError() }) };
           const input = (rawInput ?? {}) as { action?: string; text?: string };
           const agentID = String(context?.agent ?? "");
           const record = getRecord(agentID);
@@ -10112,7 +10119,7 @@ Regeln:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError }) };
+          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError: loadError() }) };
           const input = (rawInput ?? {}) as { member?: string; task?: string };
           const sessionID = String(context?.sessionID ?? "");
           const agentID = String(context?.agent ?? "");
@@ -10351,7 +10358,7 @@ Regeln für dich:
             const truncated = result.length > 12000 ? say("{{value}}\n… (shortened)", { value: result.slice(0, 12000) }) : result;
             const adopted = await appendTeamBoard(
               team.id,
-              `\n---\n### ${member.name} – Teilaufgabe\n**Aufgabe:** ${task}\n\n**Ergebnis:**\n${truncated}\n`,
+              `\n---\n### ${member.name} – ${say("Subtask")}\n**${say("Task")}:** ${task}\n\n**${say("Result")}:**\n${truncated}\n`,
               () => {
                 if (aborted()) return false;
                 const currentTeam = teams.find((item) => item.id === team.id);
@@ -10396,7 +10403,7 @@ Regeln für dich:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError }) };
+          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError: loadError() }) };
           const input = (rawInput ?? {}) as { action?: string; text?: string };
           const resolved = resolveTeamContext(
             String(context?.sessionID ?? ""),
@@ -10458,7 +10465,7 @@ Regeln für dich:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError }) };
+          if (loadError) return { content: say("The agent data could not be loaded: {{loadError}}", { loadError: loadError() }) };
           const input = (rawInput ?? {}) as { to?: string; message?: string };
           const resolved = resolveTeamContext(
             String(context?.sessionID ?? ""),
@@ -10483,7 +10490,7 @@ Regeln für dich:
             resolved.role === "lead"
               ? getRecord(resolved.leadId)
               : getRecord(resolved.memberId ?? String(context?.agent ?? ""));
-          const from = fromRecord?.name ?? (resolved.role === "lead" ? "Team-Lead" : "Mitglied");
+          const from = fromRecord?.name ?? (resolved.role === "lead" ? say("Team lead") : say("Member"));
           const to = String(input.to ?? "").trim() || "Team";
           const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
           const messageGuard = () => {
@@ -12966,19 +12973,18 @@ Regeln für dich:
     const guardedHandlers = Object.fromEntries(
       Object.entries(rpcHandlers).map(([name, handler]) => [
         name,
-        (raw: unknown, callContext: { error: (type: string, message: string, data: unknown) => unknown }) =>
-          withCallLocale((raw as { locale?: unknown } | null)?.locale, async () => {
-            try {
-              if (ownedElsewhere) await retryOwnership();
-              assertLoaded();
-              return await (handler as (raw: unknown, callContext: unknown) => Promise<Record<string, unknown>>)(
-                raw,
-                callContext,
-              );
-            } catch (error) {
-              return callContext.error(RPC_FAILURE, errorMessage(error), {});
-            }
-          }),
+        async (raw: unknown, callContext: { error: (type: string, message: string, data: unknown) => unknown }) => {
+          try {
+            if (ownedElsewhere) await retryOwnership();
+            assertLoaded();
+            return await (handler as (raw: unknown, callContext: unknown) => Promise<Record<string, unknown>>)(
+              raw,
+              callContext,
+            );
+          } catch (error) {
+            return callContext.error(RPC_FAILURE, errorMessage(error), {});
+          }
+        },
       ]),
     );
     const registration = await ctx.rpc.register(Agents, guardedHandlers as any);

@@ -12,8 +12,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "(Das Team-Board ist noch leer.)",
   "(no answer received)":
     "(keine Antwort erhalten)",
-  "(no backup available)":
-    "(keine Sicherung vorhanden)",
   "({{hidden}} matches in protected files hidden.)":
     "({{hidden}} Treffer in geschützten Dateien ausgeblendet.)",
   ", session found: {{pending_foundSessionID}}":
@@ -68,8 +66,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "Automation {{automationID}} war zuvor bestätigt aktiv, ist bei der Löschprüfung aber ohne eigenen Löschaufruf verschwunden; der Zustand bleibt ungeklärt",
   "Automation {{automationID}}: its absence cannot be confirmed for technical reasons":
     "Automation {{automationID}}: Bestätigung der Abwesenheit technisch nicht möglich",
-  "Automation {{createdAutomationID}} stays active and is recorded as open routine repair case {{extra}}; please restart OpenCode{{journalNote}}":
-    "Automation {{createdAutomationID}} bleibt aktiv und als offener Routine-Reparaturfall {{extra}} vorgemerkt; bitte starte OpenCode neu{{journalNote}}",
   "Automation {{restored_automationId}} was restored":
     "Automation {{restored_automationId}} wurde wiederhergestellt",
   "Chat {{existing_sessionID}} could not be confirmed as this agent's own chat; the agent was not changed.":
@@ -146,8 +142,12 @@ export const MESSAGES_DE: Record<string, string> = {
     "Pausenzustand der bisherigen Routine konnte nicht geprüft werden; sie wurde nicht verändert.",
   "It could not be checked whether the routine is paused; the agent was not changed.":
     "Pausenzustand der Routine konnte nicht geprüft werden; der Agent wurde nicht verändert.",
+  "Member":
+    "Mitglied",
   "Member “{{extra}}” not found. Available members: {{names}}":
     "Mitglied „{{extra}}“ nicht gefunden. Verfügbare Mitglieder: {{names}}",
+  "Messages":
+    "Nachrichten",
   "Moving back to the old working folder failed: {{error}} ({{value}})":
     "Rückverschieben in den alten Arbeitsordner fehlgeschlagen: {{error}} ({{value}})",
   "Neither source nor backup exists for {{item_path}}":
@@ -190,6 +190,8 @@ export const MESSAGES_DE: Record<string, string> = {
     "Bitte gib eine Nachricht an.",
   "Please provide a task (task).":
     "Bitte gib eine Aufgabe (task) an.",
+  "Result":
+    "Ergebnis",
   "Result from {{member_name}} (ID: {{member_id}}):\n{{truncated}}{{extra}}":
     "Ergebnis von {{member_name}} (ID: {{member_id}}):\n{{truncated}}{{extra}}",
   "Returning team chat {{item_sessionID}} to {{record_name}} failed: {{error}} ({{value}})":
@@ -218,6 +220,10 @@ export const MESSAGES_DE: Record<string, string> = {
     "Skill-Sicherung {{swap_backupDir}} konnte nicht geprüft werden: {{error}}",
   "Skill backup {{swap_backupDir}} could not be restored: {{error}}":
     "Skill-Sicherung {{swap_backupDir}} konnte nicht zurückgeholt werden: {{error}}",
+  "Subtask":
+    "Teilaufgabe",
+  "Task":
+    "Aufgabe",
   "Team chat {{sessionID}} could not be checked: {{error}}":
     "Team-Chat {{sessionID}} konnte nicht geprüft werden: {{error}}",
   "Team chat {{sessionID}} could not be confirmed as this team's session; it was not deleted":
@@ -258,16 +264,16 @@ export const MESSAGES_DE: Record<string, string> = {
     "Team-Anweisungen können auf diesem Host nicht entfernt werden.",
   "Team instructions cannot be restored on this host.":
     "Team-Anweisungen können auf diesem Host nicht wiederhergestellt werden.",
+  "Team lead":
+    "Team-Lead",
+  "Team messages":
+    "Team-Nachrichten",
   "Team not found.":
     "Team nicht gefunden.",
   "Team {{team_id}} could not be saved ({{error}})":
     "Team {{team_id}} konnte nicht gespeichert werden ({{error}})",
   "The absence of automation {{automationID}} could not be confirmed.":
     "Abwesenheit der Automation {{automationID}} konnte nicht bestätigt werden.",
-  "The active automation and repair case {{extra}} for agent {{record_id}} stay open: {{journalFailure}}":
-    "Der aktive Automationsstand und der Reparaturfall {{extra}} für Agent {{record_id}} bleiben offen: {{journalFailure}}",
-  "The active automation and repair case {{extra}} for agent {{record_id}} stay open; please restart OpenCode.":
-    "Der aktive Automationsstand und der Reparaturfall {{extra}} für Agent {{record_id}} bleiben offen; bitte starte OpenCode neu.",
   "The active automation could not be consistently confirmed before deleting the agent; the agent was not changed.":
     "Die aktive Automation konnte vor der Agentenlöschung nicht konsistent bestätigt werden; der Agent wurde nicht verändert.",
   "The actual session could not be clearly confirmed.":
@@ -564,6 +570,12 @@ export const MESSAGES_DE: Record<string, string> = {
     "Skill-Zielpfad ist unsicher: {{error}}",
   "The skills could not be deleted":
     "Skills konnten nicht gelöscht werden",
+  "The state of automation {{createdAutomationID}} is unconfirmed; routine repair case {{extra}} stays open; please restart OpenCode{{journalNote}}":
+    "Der Zustand der Automation {{createdAutomationID}} ist unbestätigt; der Routine-Reparaturfall {{extra}} bleibt offen; bitte starte OpenCode neu{{journalNote}}",
+  "The state of the automation is unconfirmed; repair case {{extra}} for agent {{record_id}} stays open: {{journalFailure}}":
+    "Der Zustand der Automation ist unbestätigt; der Reparaturfall {{extra}} für Agent {{record_id}} bleibt offen: {{journalFailure}}",
+  "The state of the new automation is unconfirmed; repair case {{extra}} for agent {{record_id}} stays open; please restart OpenCode.":
+    "Der Zustand der neuen Automation ist unbestätigt; der Reparaturfall {{extra}} für Agent {{record_id}} bleibt offen; bitte starte OpenCode neu.",
   "The stored agent data is unclear because of the open team deletion repair case ({{intent_txId}}, {{extra}}); writing is locked until it has been restored and confirmed.":
     "Der Agentendatenbestand ist wegen des offenen Team-Lösch-Reparaturfalls ({{intent_txId}}) unklar ({{extra}}); Schreiben ist bis zur bestätigten Wiederherstellung gesperrt.",
   "The stored data for {{extra}} is unclear because of an open deletion repair case ({{intent_txId}}, {{extra2}}); creating and writing are locked until it has been restored and confirmed.":
@@ -826,8 +838,10 @@ export const MESSAGES_DE: Record<string, string> = {
     "{{label}}.sessionID ist ungültig",
   "{{reason}}; session cleanup failed ({{error}})":
     "{{reason}}; Session-Bereinigung fehlgeschlagen ({{error}})",
-  "{{reason}}; the backup stays at {{extra}}, the new version at {{extra2}}{{repairNote}}":
-    "{{reason}}; Sicherung bleibt unter {{extra}}, neuer Stand unter {{extra2}}{{repairNote}}",
+  "{{reason}}; the backup should be at {{backupDir}}, the new version is at {{newVersion}}{{repairNote}}":
+    "{{reason}}; die Sicherung sollte unter {{backupDir}} liegen, der neue Stand liegt unter {{newVersion}}{{repairNote}}",
+  "{{reason}}; there is no backup, the new version is at {{newVersion}}{{repairNote}}":
+    "{{reason}}; es gibt keine Sicherung, der neue Stand liegt unter {{newVersion}}{{repairNote}}",
   "{{sessionID}}: check failed: {{error}}":
     "{{sessionID}}: Prüfung fehlgeschlagen: {{error}}",
   "{{sessionID}}: not confirmed as an active delegation session; not interrupted":

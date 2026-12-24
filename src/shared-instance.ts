@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { say } from "./server-i18n.js";
+import { say, withCallLocale } from "./server-i18n.js";
 import type { Plugin } from "@opencode/plugin";
 
 type Context = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0];
@@ -118,7 +118,10 @@ function createFacade(hub: Hub, first: Instance): Context {
       register: async (definition: unknown, handlers: Record<string, (...args: unknown[]) => unknown>) => {
         await register(async (instance) => {
           const bound = Object.fromEntries(
-            Object.entries(handlers).map(([name, handler]) => [name, boundAction(instance, handler)]),
+            Object.entries(handlers).map(([name, handler]) => {
+              const action = boundAction(instance, handler);
+              return [name, (...args: unknown[]) => withCallLocale((args[0] as any)?.locale, () => action(...args))];
+            }),
           );
           const registration = await (instance.ctx as any).rpc.register(definition, bound);
           instance.emit = (name, data) => registration.events.emit(name, data);

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
@@ -43,7 +44,9 @@ describe("server messages", () => {
       expect(key && ts.isStringLiteral(key), node.getText()).toBe(true);
       const text = (key as ts.StringLiteral).text;
       used.add(text);
-      const given = args && ts.isObjectLiteralExpression(args) ? args.properties.map((item) => `{{${item.name!.getText()}}}`) : [];
+      // Shared or spread arguments are covered by the tests of those messages.
+      if (args && (!ts.isObjectLiteralExpression(args) || args.properties.some(ts.isSpreadAssignment))) return;
+      const given = args ? (args as ts.ObjectLiteralExpression).properties.map((item) => `{{${item.name!.getText()}}}`) : [];
       expect(given.sort(), text).toEqual(placeholders(text));
     });
     expect([...used].filter((key) => !(key in MESSAGES_DE))).toEqual([]);
@@ -80,6 +83,7 @@ describe("server messages", () => {
   it("uses the language of the call, keeps it for later work and falls back to English", async () => {
     expect(say("Agent not found.")).toBe("Agent nicht gefunden.");
     expect(withCallLocale("de-AT", () => say("Agent not found."))).toBe("Agent nicht gefunden.");
+    expect(withCallLocale("de_AT", () => say("Agent not found."))).toBe("Agent nicht gefunden.");
     expect(withCallLocale("fr", () => say("Agent not found."))).toBe("Agent not found.");
     expect(say("Agent not found.")).toBe("Agent not found.");
     expect(withCallLocale({ bad: true }, () => say("Agent not found."))).toBe("Agent not found.");
@@ -133,5 +137,140 @@ describe("server messages", () => {
     setServerLocale(locale);
     const result = await h.tool("memory", { action: "append", text: "Note" }, { agent: agent.id });
     expect(result.content).toMatch(expected);
+  });
+
+  it("keeps a call without a language in one language while others run", async () => {
+    setServerLocale("de");
+    const slow = withCallLocale(undefined, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return say("Team not found.");
+    });
+    withCallLocale("en", () => undefined);
+    expect(await slow).toBe("Team nicht gefunden.");
+  });
+
+  it("shows a startup error in the language of the later call (W190)", async () => {
+    setServerLocale("de");
+    const h = await createHarness({ files: { "agents.json": "{}" } });
+    harness = h;
+    await expect(h.rpc("list", { locale: "en" })).rejects.toThrow(
+      "The agent data could not be loaded: agents.json has an invalid format (the agent list is missing).",
+    );
+    await expect(h.rpc("list", { locale: "de" })).rejects.toThrow(
+      "Agent-Daten konnten nicht geladen werden: agents.json hat ein ungültiges Format (Agenten-Liste fehlt).",
+    );
+  });
+
+  it.each([
+    ["en", /^The team chat could not be switched to the lead: Wechsel kaputt$/],
+    ["de", /^Team-Chat konnte nicht auf den Lead umgestellt werden: Wechsel kaputt$/],
+  ])("reports a failed lead switch once in %s", async (locale, expected) => {
+    const h = await createHarness();
+    harness = h;
+    const lead = (await h.rpc("save", { input: { name: "Lead", task: "Test", preset: "balanced" } })) as unknown as AgentView;
+    const team = (await h.rpc("saveTeam", { input: { name: "Team", memberIDs: [lead.id], leadID: lead.id } })) as { id: string };
+    const { sessionID } = (await h.rpc("teamSession", { id: team.id })) as { sessionID: string };
+    h.failNextSwitchAgent(sessionID, new Error("Wechsel kaputt"));
+    await expect(h.rpc("teamSession", { id: team.id, locale })).rejects.toThrow(expected);
+  });
+
+  it.each([
+    ["en", "team_board", /^A deletion journal is damaged/],
+    ["de", "team_board", /^Ein Löschjournal ist beschädigt/],
+    ["en", "team_message", /^A deletion journal is damaged/],
+    ["de", "team_message", /^Ein Löschjournal ist beschädigt/],
+  ])("returns an open repair case as text in %s from %s", async (locale, tool, expected) => {
+    const h = await createHarness();
+    harness = h;
+    const lead = (await h.rpc("save", { input: { name: "Lead", task: "Test", preset: "balanced" } })) as unknown as AgentView;
+    const team = (await h.rpc("saveTeam", { input: { name: "Team", memberIDs: [lead.id], leadID: lead.id } })) as { id: string };
+    const { sessionID } = (await h.rpc("teamSession", { id: team.id })) as { sessionID: string };
+    fs.mkdirSync(path.join(h.dataDir, "deletion-intents"), { recursive: true });
+    fs.writeFileSync(path.join(h.dataDir, "deletion-intents", "del-broken.json"), "{ broken");
+    setServerLocale(locale);
+    const result = await h.tool(tool, { action: "append", text: "Note", message: "Note" }, { agent: lead.id, sessionID });
+    expect(result.content).toMatch(expected);
+  });
+
+  /** Runs `act` while `intercept` may fail single renames. */
+  async function withRename(intercept: (from: string, to: string) => Promise<void> | void, act: () => Promise<void>) {
+    const target = fsp as unknown as { rename: (...args: any[]) => Promise<any> };
+    const original = target.rename;
+    target.rename = async (from, to) => {
+      await intercept(String(from), String(to));
+      return original(from, to);
+    };
+    try {
+      await act();
+    } finally {
+      target.rename = original;
+    }
+  }
+
+  it.each([
+    ["en", /The state of automation \S+ is unconfirmed; routine repair case \S+ stays open/, /stays active/],
+    ["de", /Der Zustand der Automation \S+ ist unbestätigt; der Routine-Reparaturfall \S+ bleibt offen/, /bleibt aktiv/],
+  ])("does not call an automation active when only its deletion is unconfirmed (W188, %s)", async (locale, expected, wrong) => {
+    const h = await createHarness();
+    harness = h;
+    const input = { name: "Alpha", task: "Test", preset: "balanced" };
+    const agent = (await h.rpc("save", { input })) as unknown as AgentView;
+    const routine = { enabled: true, trigger: { type: "cron", cron: "0 9 * * *" }, prompt: "Los" };
+    let writes = 0;
+    let message = "";
+    await withRename(
+      (_from, to) => {
+        if (!to.includes("/routine-journals/")) return;
+        writes += 1;
+        if (writes !== 4) return;
+        h.failNextAutomationList();
+        throw new Error("Journal kaputt");
+      },
+      async () => {
+        message = await h.rpc("save", { id: agent.id, input: { ...input, routine }, locale }).then(
+          () => "",
+          (error: Error) => error.message,
+        );
+      },
+    );
+    expect(h.automations.size).toBe(0);
+    expect(message).toMatch(expected);
+    expect(message).not.toMatch(wrong);
+  });
+
+  it.each([
+    ["en", true, /skill backup \S+ is missing; there is no backup, the new version is at \S+/],
+    ["de", true, /Skill-Sicherung \S+ fehlt; es gibt keine Sicherung, der neue Stand liegt unter \S+/],
+    ["en", false, /could not be restored: Rücknahme kaputt; the backup should be at \S+, the new version is at \S+/],
+    ["de", false, /konnte nicht zurückgeholt werden: Rücknahme kaputt; die Sicherung sollte unter \S+ liegen, der neue Stand liegt unter \S+/],
+  ])("describes the skill backup truthfully (W189, %s, missing: %s)", async (locale, missing, expected) => {
+    const h = await createHarness();
+    harness = h;
+    const skill = { id: "skill", name: "Skill", description: "d", content: "Alt" };
+    const input = { name: "Alpha", task: "Test", preset: "balanced", customSkills: [skill] };
+    const agent = (await h.rpc("save", { input })) as unknown as AgentView;
+    const skills = path.join(h.dataDir, "skills");
+    let failed = false;
+    await withRename(
+      (from, to) => {
+        if (!failed && to.endsWith("/agents.json")) {
+          failed = true;
+          if (missing) {
+            for (const name of fs.readdirSync(skills)) if (name.startsWith(".backup-")) fs.rmSync(path.join(skills, name), { recursive: true });
+          }
+          throw new Error("agents.json kaputt");
+        }
+        if (failed && from.includes("/.backup-") && to === path.join(skills, agent.id)) throw new Error("Rücknahme kaputt");
+      },
+      async () => {
+        const save = h.rpc("save", { id: agent.id, input: { ...input, customSkills: [{ ...skill, content: "Neu" }] }, locale });
+        const message = await save.then(
+          () => "",
+          (error: Error) => error.message,
+        );
+        expect(message).toMatch(expected);
+        expect(message.match(/skill-files|Skill-Dateien konnten nicht zurückgesetzt|skill files could not be reset/g)).toHaveLength(1);
+      },
+    );
   });
 });

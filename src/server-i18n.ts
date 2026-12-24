@@ -4,7 +4,8 @@ import { MESSAGES_DE } from "./messages.de.js";
 /**
  * Messages of the server part. The English text is the key; `messages.de.ts` holds the German one.
  * The interface sends its language with every call. Work outside a call (startup, tools, events) uses
- * the language of the latest call, and before the first one that of the operating system.
+ * the language of the latest call in this process, and before the first one that of the operating
+ * system. Work that a call starts keeps the language of that call.
  */
 type LocaleState = { latest: string; call: AsyncLocalStorage<string> };
 
@@ -20,17 +21,31 @@ export function setServerLocale(locale: string): void {
   state.latest = locale;
 }
 
-/** Runs one interface call in the language it names; without a valid one the latest language stays. */
+/** Runs one interface call in the language it names, or in the latest one if it names no valid language. */
 export function withCallLocale<T>(locale: unknown, run: () => T): T {
-  if (typeof locale !== "string" || !LOCALE.test(locale)) return run();
-  state.latest = locale;
-  return state.call.run(locale, run);
+  if (typeof locale === "string" && LOCALE.test(locale)) state.latest = locale;
+  return state.call.run(state.latest, run);
 }
 
 export function say(key: string, args: Record<string, unknown> = {}): string {
   const locale = (state.call.getStore() ?? state.latest).toLowerCase();
-  const text = /^de\b/.test(locale) ? (MESSAGES_DE[key] ?? key) : key;
-  return text.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(args[name] ?? ""));
+  const text = /^de([-_]|$)/.test(locale) ? (MESSAGES_DE[key] ?? key) : key;
+  const message = text.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(args[name] ?? ""));
+  recent.delete(message);
+  recent.set(message, { key, args });
+  if (recent.size > 200) recent.delete(recent.keys().next().value!);
+  return message;
+}
+
+/** The parts of the latest messages, so that a message about to be stored can stay translatable. */
+const recent = new Map<string, { key: string; args: Record<string, unknown> }>();
+
+/** For a message that is stored and shown later: returns it in the language of the moment it is read. */
+export function keepTranslatable(message: string): () => string {
+  const parts = recent.get(message);
+  if (!parts) return () => message;
+  const args = Object.entries(parts.args).map(([name, value]) => [name, typeof value === "string" ? keepTranslatable(value) : () => value] as const);
+  return () => say(parts.key, Object.fromEntries(args.map(([name, read]) => [name, read()])));
 }
 
 /** Errors the code reacts to carry a code, because their text depends on the language. */
