@@ -181,3 +181,7 @@ PLAN.md / STATUS.md      Roadmap und Fortschritt
 ## Plugin deaktivieren
 
 In `~/.config/opencode/opencode.jsonc` den Plugin-Eintrag entfernen oder `plugins` leeren. Die Daten unter `~/.config/opencode/agent-sidebar/` bleiben erhalten.
+
+## Lizenz
+
+[MIT](LICENSE)
