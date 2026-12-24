@@ -511,17 +511,40 @@ describe("review 48", () => {
     expect(await other.runs()).toMatchObject([{ trigger: "routine" }]);
   });
 
-  it("sends a prompt only after the millisecond in which it was pressed, so that its run is surely later", async () => {
+  it("always knows that a run was started with the button, whenever the clock moves on (W235, H148)", async () => {
+    await start();
+    let time = Date.now() + 1_000;
+    // The clock stands still, moves on once after so many looks at it, and otherwise only between two runs.
+    let looks = Number.POSITIVE_INFINITY;
+    vi.spyOn(Date, "now").mockImplementation(() => (looks-- === 0 ? time++ : time));
+    let sentAt = 0;
+    harness!.setPromptHandler(() => {
+      sentAt = time;
+      host("ses-lead", { time: { ...(harness!.sessions.get("ses-lead")!.time as object), busy: sentAt } });
+      harness!.emitHostEvent("session.execution.started", { sessionID: "ses-lead" }, sentAt);
+    });
+    for (let n = 0; n < 15; n++) {
+      looks = n;
+      const pressed = harness!.rpc("run", { id: LEAD });
+      const tick = setTimeout(() => (time += 1), 10);
+      await pressed;
+      clearTimeout(tick);
+      looks = Number.POSITIVE_INFINITY;
+      end("ses-lead", "succeeded", {}, (time += 5));
+      await until((runs) => expect([runs.length, runs[0]?.outcome]).toEqual([n + 1, "succeeded"]));
+      expect((await list()).runs[0], `after ${n} looks`).toMatchObject({ trigger: "manual", started: sentAt });
+      time += 5;
+    }
+  });
+
+  it.each([0, -60_000])("does not wait for a clock that stands still or was set back (W236), %i", async (jump) => {
     await start();
     let sent = false;
     harness!.setPromptHandler(() => void (sent = true));
-    let time = Date.now();
-    vi.spyOn(Date, "now").mockImplementation(() => time);
-    const run = harness!.rpc("run", { id: LEAD });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(sent).toBe(false);
-    time += 1;
-    await run;
+    const real = Date.now();
+    let looks = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => (looks++ === 0 ? real : real + jump));
+    await harness!.rpc("run", { id: LEAD });
     expect(sent).toBe(true);
   });
 
