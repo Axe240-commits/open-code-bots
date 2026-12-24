@@ -18,6 +18,9 @@ function world(content: unknown = null) {
     chat: "ses-1" as string | null,
     hidden: false,
     failAfterCreate: false,
+    beforeWrite: null as (() => Promise<void>) | null,
+    /** Only the global list answers. */
+    folderFails: false,
     /** Created only once this is done. */
     beforeCreate: null as (() => Promise<void>) | null,
     /** Automations the host leaves out of every list. */
@@ -28,6 +31,7 @@ function world(content: unknown = null) {
       const routines = createRoutines({
         read: async () => (w.disk === null ? null : JSON.parse(w.disk)),
         write: async (text) => {
+          await w.beforeWrite?.();
           if (w.fail.write) throw new Error("disk full");
           w.disk = text;
         },
@@ -35,7 +39,7 @@ function world(content: unknown = null) {
           // Like the host: the global list leaves out a folder that is switched off, its own list fails.
           list: async (directory) => {
             if (w.fail.hang) return new Promise(() => {});
-            if (w.fail.list || (w.hidden && directory)) throw new Error("offline");
+            if (w.fail.list || ((w.hidden || w.folderFails) && directory)) throw new Error("offline");
             return w.hidden ? [] : structuredClone(w.items.filter((item) => !w.unlisted.includes(item.id)));
           },
           create: async (input) => {
@@ -608,6 +612,47 @@ describe("findings of review 91", () => {
     expect([w.items.length, w.stored().removed, r.isUnfinished()]).toEqual([1, [], false]);
     const again = await lost((_, r) => r.reconcile(), true);
     expect([again.w.items.length, again.w.stored().removed]).toEqual([1, []]);
+  });
+});
+
+describe("findings of review 92", () => {
+  async function foreign() {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    w.items[0]!.action.to.session = "ses-fremd";
+    return { w, r, id };
+  }
+
+  it("notes a foreign automation although its folder gives no answer afterwards (K189)", async () => {
+    const { w, r, id } = await foreign();
+    w.folderFails = true;
+    await r.reconcile();
+    w.folderFails = false;
+    w.unlisted = ["auto-1"];
+    await r.remove(BOT, id);
+    expect([w.items.length, w.stored().removed]).toEqual([1, []]);
+  });
+
+  it("withholds a foreign automation already while that is being stored (K181)", async () => {
+    const { w, r } = await foreign();
+    let release = () => {};
+    w.beforeWrite = () => new Promise<void>((resolve) => (release = resolve));
+    const looking = r.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(r.list()[0]).toMatchObject({ status: "error", automationId: null });
+    w.beforeWrite = null;
+    release();
+    await looking;
+  });
+
+  it("goes on with an automation that the user has pointed back at its chat", async () => {
+    const { w, r } = await foreign();
+    await r.refresh();
+    w.items[0]!.action.to.session = "ses-1";
+    await r.reconcile();
+    expect(r.list()[0]).toMatchObject({ status: "active", automationId: "auto-1" });
+    expect([w.log, w.stored().routines[0].known[0].foreign, r.isUnfinished()]).toEqual([["create auto-1"], false, false]);
   });
 });
 

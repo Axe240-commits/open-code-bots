@@ -238,6 +238,8 @@ export function createRoutines(options: RoutineOptions) {
   });
   const stateFrom = (item: Automation) => stateOf(item.status === "paused" || item.status === "done" ? item.status : "active", null, item);
 
+  const isConfirmed = ({ status }: RoutineState) => status === "active" || status === "paused" || status === "done";
+
   const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
   function isOwn(id: string, known: KnownAutomation[], item: Automation): boolean {
@@ -264,20 +266,25 @@ export function createRoutines(options: RoutineOptions) {
   /** What the host knows about the automations of a routine. */
   async function survey(id: string, known: KnownAutomation[], directory?: string) {
     const items = new Map<string, Automation>();
-    for (const item of await ask(() => options.automations.list())) items.set(item.id, item);
+    /** Kept for good, and before anything else can fail: once out of sight, its ID alone must not be enough to delete it. */
+    const take = async (listed: Automation[]) => {
+      for (const item of listed) items.set(item.id, item);
+      return noteForeign(id, known, items);
+    };
+    let foreign = await take(await ask(() => options.automations.list()));
     const unseen = new Set<string>();
     for (const folder of new Set([...known.map((item) => item.directory), ...(directory ? [directory] : [])])) {
+      let listed: Automation[] = [];
       try {
-        for (const item of await ask(() => options.automations.list(folder))) items.set(item.id, item);
+        listed = await ask(() => options.automations.list(folder));
       } catch (error) {
         assertOpen();
         // Without the folder of the new automation nothing can be done; others may be gone for good.
         if (folder === directory) throw error;
         unseen.add(folder);
       }
+      foreign = await take(listed);
     }
-    // Kept for good: once it is out of sight, its ID alone must not be enough to delete it.
-    const foreign = await noteForeign(id, known, items);
     /** Noted for another routine as well, so the ID proves nothing. */
     const isShared = (automationID: string) =>
       [...data.routines, ...data.removed].some((other) => other.id !== id && other.known.some((entry) => entry.id === automationID && !entry.foreign));
@@ -450,10 +457,12 @@ export function createRoutines(options: RoutineOptions) {
       data.routines
         .filter((item) => !owner || sameOwner(item, owner))
         .map((item) => {
-          const state = states.get(item.id) ?? stateOf("waiting");
+          const last = item.known.at(-1);
+          let state = states.get(item.id) ?? stateOf("waiting");
+          // Already while that is still being stored.
+          if (last?.foreign && isConfirmed(state)) state = stateOf("error", foreignError(last.id!).message);
           // Only a confirmed one may be offered for pausing and the like.
-          const confirmed = state.status === "active" || state.status === "paused" || state.status === "done";
-          return { ...structuredClone(item), automationId: confirmed ? (item.known.at(-1)?.id ?? null) : null, ...state };
+          return { ...structuredClone(item), automationId: isConfirmed(state) ? (last?.id ?? null) : null, ...state };
         }),
     /** Throws if the routine is gone or no longer as the user has seen it. */
     check: (owner: RoutineOwner, id: string, base?: RoutineConfig): void => {
@@ -567,7 +576,9 @@ export function createRoutines(options: RoutineOptions) {
           for (const routine of items ? data.routines : []) {
             const status = states.get(routine.id)?.status;
             const known = routine.known.at(-1);
-            if (items!.filter((item) => isOwn(routine.id, routine.known, item)).length > 1) unsettled = true;
+            const own = items!.filter((item) => isOwn(routine.id, routine.known, item));
+            // Two of them, or one that the user has pointed back at its chat.
+            if (own.length > 1 || own.some((item) => routine.known.some((entry) => entry.foreign && entry.id === item.id))) unsettled = true;
             if (!routine.enabled || !known?.id || !status || status === "error" || status === "waiting") continue;
             const item = items!.find((other) => other.id === known.id);
             // At once, so that nobody pauses what belongs to something else.
