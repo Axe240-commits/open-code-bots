@@ -656,6 +656,48 @@ describe("findings of review 92", () => {
   });
 });
 
+describe("findings of review 93", () => {
+  async function two() {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    await r.put(TEAM, hourly);
+    return { w, r };
+  }
+
+  it("withholds all foreign automations of an answer at the same time (K181)", async () => {
+    const { w, r } = await two();
+    for (const item of w.items) item.action.to.session = "ses-fremd";
+    let release = () => {};
+    w.beforeWrite = () => new Promise<void>((resolve) => (release = resolve));
+    const looking = r.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(r.list().map((item) => [item.status, item.automationId])).toEqual([["error", null], ["error", null]]);
+    w.beforeWrite = null;
+    release();
+    await looking;
+  });
+
+  it.each([false, true])("notes what an answer shows about other routines (K189), removed: %s", async (removed) => {
+    const { w, r } = await two();
+    const id = r.list(TEAM)[0]!.id;
+    if (removed) {
+      w.fail.delete = () => true;
+      await r.remove(TEAM, id);
+      w.fail = {};
+    }
+    w.items[1]!.action.to.session = "ses-fremd";
+    // Only the bot is compared, then the automation of the team is out of sight.
+    w.beforeWrite = async () => void (w.unlisted = ["auto-2"]);
+    await r.reconcile(BOT);
+    w.beforeWrite = null;
+    expect(w.unlisted).toEqual(["auto-2"]);
+    if (!removed) await r.remove(TEAM, id);
+    await r.reconcile();
+    expect([w.items.map((item) => item.id), w.stored().removed]).toEqual([["auto-1", "auto-2"], []]);
+  });
+});
+
 describe("taking over the single routine", () => {
   it("keeps the running automation untouched", async () => {
     const w = world();
