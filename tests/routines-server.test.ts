@@ -226,6 +226,42 @@ describe("several routines of a bot", () => {
     expect((await view()).routines).toMatchObject([{ status: "active", error: null }]);
   });
 
+  it("creates a new bot with several routines", async () => {
+    await start();
+    const routine = (prompt: string) => ({ enabled: true, trigger, prompt });
+    const made = (await h!.rpc("save", { input: { name: "Neu" }, routines: [routine("A"), routine("B")] })) as AgentView;
+    expect(made.routines.map((item) => [item.prompt, item.status, item.name])).toEqual([["A", "active", "Agent-Routine: Neu"], ["B", "active", "Agent-Routine: Neu"]]);
+    // For a saved bot they are changed one by one.
+    await h!.rpc("save", { id: made.id, input: { name: "Neu" }, routines: [] });
+    expect(((await h!.rpc("get", { id: made.id })) as AgentView).routines).toHaveLength(2);
+  });
+
+  it("saves nothing when a new bot has too many routines (W246)", async () => {
+    await start();
+    const routines = (count: number) => Array.from({ length: count }, (_, i) => ({ enabled: false, trigger, prompt: `${i}` }));
+    await expect(h!.rpc("save", { input: { name: "Viele" }, routines: routines(21) })).rejects.toThrow("20");
+    expect((await read("agents.json")).agents).toHaveLength(1);
+    expect(((await h!.rpc("save", { input: { name: "Viele" }, routines: routines(20) })) as AgentView).routines).toHaveLength(20);
+  });
+
+  it("confirms an automation only as the host has it right now (K191)", async () => {
+    await start();
+    const { id, agent } = await add("A");
+    const { automationId } = agent.routines[0]!;
+    const ask = (status = "active", automationID = automationId) => h!.rpc("confirmRoutine", { agentId: BOT, routineId: id, automationId: automationID, status });
+    const item = h!.automations.get(automationId!)!;
+    await ask();
+    await expect(ask("active", "aut-other")).rejects.toThrow();
+    item.status = "paused";
+    await expect(ask()).rejects.toThrow();
+    await ask("paused");
+    item.action.to.session = "ses-fremd";
+    await expect(ask("paused")).rejects.toThrow();
+    expect((await view()).routines[0]).toMatchObject({ status: "error", automationId: null });
+    h!.automations.delete(automationId!);
+    await expect(ask("paused")).rejects.toThrow();
+  });
+
   it("asks only once about a chat that is gone (W245)", async () => {
     await start();
     await add("A");

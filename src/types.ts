@@ -37,6 +37,12 @@ export type RoutineView = RoutineInput & {
   lastOutcome?: string;
 };
 
+/** Per bot or team. */
+export const MAX_ROUTINES = 20;
+
+/** A deleted routine whose automation may still run. */
+export type RemovingRoutine = { id: string; name: string; trigger: Trigger; error: string | null };
+
 /** One of the routines of a bot or team. */
 export type RoutineEntry = RoutineInput & {
   id: string;
@@ -95,6 +101,7 @@ export type AgentView = AgentInput & {
   /** The first routine, for the editor that knows only one. */
   routine: RoutineView | null;
   routines: RoutineEntry[];
+  removingRoutines?: RemovingRoutine[];
   /** The bot was saved, but not its routines. */
   routineError?: string;
   /** W49: ID of an open routine repair journal affecting this agent, if any. */

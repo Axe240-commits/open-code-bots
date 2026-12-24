@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createRoutines, MAX_ROUTINES, type LegacyRoutine, type RoutineConfig, type RoutineOwner } from "../src/routines.js";
+import { createRoutines, type LegacyRoutine, type RoutineConfig, type RoutineOwner } from "../src/routines.js";
+import { MAX_ROUTINES } from "../src/types.js";
 
 const BOT: RoutineOwner = { agentId: "bot-a", teamId: null };
 const TEAM: RoutineOwner = { agentId: null, teamId: "team-a" };
@@ -713,6 +714,58 @@ describe("findings of review 94", () => {
     w.unlisted = ["auto-1"];
     await r.remove(BOT, id);
     expect([w.items.length, w.stored().removed]).toEqual([1, []]);
+  });
+});
+
+describe("findings of review 96", () => {
+  it("shows a removed routine until the host confirms that it is gone (K192)", async () => {
+    const w = world();
+    let r = await w.start();
+    const id = await r.put(BOT, daily);
+    w.fail.delete = () => true;
+    await r.remove(BOT, id);
+    expect(r.list()).toEqual([]);
+    expect(r.removing(BOT)).toEqual([{ id, name: daily.name, trigger: daily.trigger, error: expect.any(String) }]);
+    expect(r.removing(TEAM)).toEqual([]);
+    r = await w.start();
+    expect(r.removing(BOT)).toHaveLength(1);
+    w.fail = {};
+    await r.reconcile();
+    expect([r.removing(BOT), w.items]).toEqual([[], []]);
+  });
+
+  it("confirms nothing while the host gives no answer (K191)", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    await r.confirm(BOT, id, "auto-1", "active");
+    await expect(r.confirm(TEAM, id, "auto-1", "active")).rejects.toThrow();
+    w.fail.list = true;
+    await expect(r.confirm(BOT, id, "auto-1", "active")).rejects.toThrow();
+  });
+});
+
+describe("findings of review 97", () => {
+  it("does not confirm an automation that is left over after switching off or changing its routine (K193)", async () => {
+    for (const change of [{ enabled: false }, { prompt: "Neu" }]) {
+      const w = world();
+      const r = await w.start();
+      const id = await r.put(BOT, daily);
+      w.fail.delete = () => true;
+      await r.put(BOT, { ...daily, ...change }, id);
+      expect(w.items.map((item) => item.id)).toEqual(["auto-1"]);
+      await expect(r.confirm(BOT, id, "auto-1", "active")).rejects.toThrow();
+      expect(r.list()[0]).toMatchObject({ status: "error", automationId: null, error: expect.any(String) });
+    }
+  });
+
+  it.each([undefined, "unbekannt"])("does not confirm the state %s of the host (W247)", async (status) => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    w.items[0]!.status = status;
+    await expect(r.confirm(BOT, id, "auto-1", "active")).rejects.toThrow();
+    await expect(r.confirm(BOT, id, "auto-1", String(status))).rejects.toThrow();
   });
 });
 

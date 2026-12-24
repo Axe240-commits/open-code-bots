@@ -1,5 +1,5 @@
 import { formatDate, t } from "./i18n.js";
-import type { AgentView, CustomPermissions, Effect, PresetId, RoutineInput, Trigger } from "../types.js";
+import type { AgentView, CustomPermissions, Effect, PresetId, RoutineEntry, RoutineInput, Trigger } from "../types.js";
 
 export function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -110,11 +110,79 @@ export const EFFECT_OPTIONS: { value: Effect; label: string }[] = [
   { value: "deny", label: "Denied" },
 ];
 
+/** Routines without a name of their own are called by their schedule. */
+export function ownRoutineName(name: string | undefined): string {
+  const own = name?.trim() ?? "";
+  return own.startsWith("Agent-Routine: ") ? "" : own;
+}
+
+export function routineTitle(routine: { name?: string; trigger: Trigger }): string {
+  return ownRoutineName(routine.name) || describeTrigger(routine.trigger);
+}
+
+/** The part of a routine that can be edited. */
+export function routineInput(routine: RoutineInput): RoutineInput {
+  return { enabled: routine.enabled, trigger: clone(routine.trigger), prompt: routine.prompt, ...(routine.name ? { name: routine.name } : {}) };
+}
+
+export function routineStatus(routine: RoutineEntry): { kind: string; label: string } {
+  switch (routine.status) {
+    case "active":
+      return { kind: "done", label: t("Active") };
+    case "paused":
+      return { kind: "idle", label: t("Paused") };
+    case "done":
+      return { kind: "idle", label: t("Finished") };
+    case "off":
+      return { kind: "idle", label: t("Off") };
+    case "waiting":
+      return { kind: "working", label: t("Being set up") };
+    case "missing":
+      return { kind: "error", label: t("Missing") };
+    case "error":
+      return { kind: "error", label: t("Error") };
+  }
+}
+
+function outcomeNote(outcome: string | undefined): string | undefined {
+  switch (outcome) {
+    case "late":
+      return t("started late");
+    case "skipped":
+      return t("skipped");
+    case "failed":
+      return t("failed");
+    case "expired":
+      return t("expired");
+    case "disabled":
+      return t("switched off");
+  }
+  return undefined;
+}
+
+/** When a routine runs, has run and will run next. */
+export function routineTimes(routine: RoutineEntry): string {
+  const last = formatDateTime(routine.lastRunAt);
+  const next = routine.status === "active" ? formatDateTime(routine.nextDueAt) : undefined;
+  const note = outcomeNote(routine.lastOutcome);
+  return [
+    ...(ownRoutineName(routine.name) ? [describeTrigger(routine.trigger)] : []),
+    ...(next ? [t("Next run: {{date}}", { date: next })] : []),
+    ...(last ? [t("Last run: {{date}}", { date: last }) + (note ? ` (${note})` : "")] : []),
+  ].join(" · ");
+}
+
 export function routineSummary(agent: AgentView): string | undefined {
-  if (!agent.routine) return undefined;
-  const status = agent.routine.status;
-  if (!agent.routine.enabled) return t("Routine off");
-  if (status === "paused") return t("Routine paused");
-  if (status === "missing") return t("Routine missing");
-  return describeTrigger(agent.routine.trigger);
+  const routines: Array<RoutineInput & { status?: string }> = agent.routines.length > 0 ? agent.routines : agent.routine ? [agent.routine] : [];
+  const parts: string[] = [];
+  if (agent.removingRoutines?.length) parts.push(t("Removed routine may still run"));
+  if (routines.length > 1) parts.push(t("{{count}} routines", { count: routines.length }));
+  if (routines.some((item) => item.status === "error")) parts.push(t("Routine with an error"));
+  else if (routines.some((item) => item.enabled && item.status === "missing")) parts.push(t("Routine missing"));
+  else if (routines.length === 1) {
+    const [routine] = routines;
+    if (!routine!.enabled) parts.push(t("Routine off"));
+    else parts.push(routine!.status === "paused" ? t("Routine paused") : describeTrigger(routine!.trigger));
+  }
+  return parts.join(" · ") || undefined;
 }

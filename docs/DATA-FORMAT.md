@@ -46,7 +46,7 @@ Alle Routinen der Agenten (`src/routines.ts`). Beim Start übernimmt das Plugin 
 - `routines`: je Routine `id`, genau ein Besitzer (`agentId` oder `teamId`, das andere `null`), `name`, `enabled`, `trigger`, `prompt`, `created`, `pending` und `known`.
 - `known`: alle Automationen, die es für die Routine geben könnte, mit `id` (`null`: Anlegen begonnen, Antwort offen), `sessions`, `directory` `verified` (am Host gesehen und erkannt) und `foreign` (gehört nachweislich zu etwas anderem und wird nie über die ID gelöscht). Eine neue Automation entsteht erst, wenn keine davon mehr da ist.
 - `pending`: Der Nutzer will eine Automation nach diesem Stand. Ohne das bleibt eine verschwundene verschwunden (`missing`).
-- `removed`: gelöschte Routinen (`id`, `known`), deren Automation noch da sein könnte. Der Abgleich versucht es erneut, bis sie nachweislich weg ist.
+- `removed`: gelöschte Routinen (`id`, `known`, `shown` mit Besitzer, Name und Auslöser für die Anzeige), deren Automation noch da sein könnte. Der Abgleich versucht es erneut, bis sie nachweislich weg ist.
 - `leaving`: Besitzer, deren Löschung begonnen hat. Nur dieser Nachweis erlaubt es, Routinen ohne Besitzer zu entfernen; eine fehlende `agents.json` genügt nicht.
 - `migrated`: Agenten, deren einzelne Routine schon übernommen wurde. So geschieht das genau einmal, und eine danach gelöschte Routine kommt nicht zurück.
 - Erst wird die Datei geschrieben, dann werden die Automationen angeglichen. Jede neue Automation trägt die `id` ihrer Routine im Feld `state`; übernommene werden an ID und Ziel-Chat erkannt und laufen unverändert weiter. Passt eins davon nicht, bleibt die Automation unberührt und die Routine zeigt einen Fehler.
