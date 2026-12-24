@@ -22,6 +22,10 @@ function guiStrings() {
       if (ts.isCallExpression(node) && node.expression.getText() === "t" && ts.isStringLiteral(node.arguments[0]!)) {
         keys.push(node.arguments[0].text);
       }
+      // Validation errors are stored as keys and translated in the banner.
+      if (ts.isBinaryExpression(node) && node.left.getText() === "state.error" && ts.isStringLiteral(node.right)) {
+        keys.push(node.right.text);
+      }
       if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) texts.push(node.text);
       ts.forEachChild(node, visit);
     };

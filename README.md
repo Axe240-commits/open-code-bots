@@ -58,7 +58,7 @@ Error messages from the server part of the plugin are still in German.
 | 🔎 Review (Git & GitHub) | Like Read only, plus vetted read-only `gh` commands and project tests/checks. Other shell commands ask first. |
 | 🛡️ Cautious | Reading is allowed; writing, shell and web ask first. |
 | ⚖️ Balanced (default) | Reading and web are free; writing, shell and subagents ask first. |
-| 🚀 Autonomous | Works in its folder without asking. Destructive commands, access outside the folder and actions with outside effects still ask first. |
+| 🚀 Autonomous | Works in its folder without asking. Known risky commands (e.g. `rm`, `sudo`, `git push`, `npm publish`) and file access outside the folder still ask first; other shell commands do not. |
 | 🧰 Custom | Set each area yourself. |
 
 In every preset except Custom, reading `.env` files, keys and credentials asks first, and matches from such files are hidden in searches across folders. **Limits:** this does not cover shell commands such as `cat .env` in Cautious, Balanced and Autonomous, or file names in glob results.
@@ -94,7 +94,13 @@ Tests never touch your real plugin data. `main` is protected: changes go through
 
 ## Removing it
 
-Remove the plugin from `~/.config/opencode/opencode.jsonc`. Your data in `~/.config/opencode/agent-sidebar/` is kept.
+Remove the plugin from `~/.config/opencode/opencode.jsonc`, delete the link and restart OpenCode:
+
+```bash
+rm ~/.config/opencode/plugins/agent-sidebar
+```
+
+This only removes the link. The cloned repository stays, and your data in `~/.config/opencode/agent-sidebar/` is kept.
 
 ## License
 

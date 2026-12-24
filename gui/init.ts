@@ -660,7 +660,7 @@ export default plugin.defineWindow((ctx) => {
       const current = readAgentDraft();
       if (!current) return;
       if (!current.name.trim()) {
-        state.error = t("Please give the agent a name.");
+        state.error = "Please give the agent a name.";
         notify();
         return;
       }
@@ -703,12 +703,12 @@ export default plugin.defineWindow((ctx) => {
       const current = readTeamDraft();
       if (!current) return;
       if (!current.name.trim()) {
-        state.error = t("Please give the team a name.");
+        state.error = "Please give the team a name.";
         notify();
         return;
       }
       if (current.memberIDs.length === 0) {
-        state.error = t("Choose at least one member for the team.");
+        state.error = "Choose at least one member for the team.";
         notify();
         return;
       }
@@ -879,7 +879,7 @@ export default plugin.defineWindow((ctx) => {
 
   async function duplicateAgent(agent: AgentView) {
     await withBusy(agent.id, async () => {
-      const copy = await rpcCall<AgentView>("duplicate", { id: agent.id });
+      const copy = await rpcCall<AgentView>("duplicate", { id: agent.id, name: t("{{name}} (copy)", { name: agent.name }) });
       await refresh(false);
       toast(t("Agent duplicated"), copy.name, "success");
     });
@@ -1201,7 +1201,8 @@ export default plugin.defineWindow((ctx) => {
 
   // ---------- dialog ----------
 
-  ctx.AddDialog({
+  // The host keeps the title it was given, so the dialog is added again in a new language.
+  const addSkillDialog = () => ctx.AddDialog({
     id: "skill-editor",
     title: t("Custom skill"),
     size: "normal",
@@ -1230,6 +1231,7 @@ export default plugin.defineWindow((ctx) => {
         ]),
       ]),
   });
+  let skillDialog = addSkillDialog();
 
   // ---------- rendering helpers ----------
 
@@ -1304,10 +1306,11 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
+  // Validation errors are message keys; other errors have no translation and are shown as they are.
   function errorBanner(message: string | null = state.error): UiNode | null {
     if (!message) return null;
     return ui.box({ w: "full", fill: "status-danger-bg", border: "status-danger", borderWidth: 1, radius: 8, px: 10, py: 8 }, [
-      ui.text(message, { size: 12, color: "status-danger-strong", wrap: true }),
+      ui.text(t(message), { size: 12, color: "status-danger-strong", wrap: true }),
     ]);
   }
 
@@ -1904,7 +1907,7 @@ export default plugin.defineWindow((ctx) => {
           ui.text(t(PRESET_DESCRIPTIONS[draft.preset]), { size: 11, color: "text-weaker", wrap: true }),
           draft.preset === "autonomous"
             ? infoNote(
-                t("🛡️ Guard rails are always on: access outside the working folder, secrets (.env, keys), destructive commands (rm, sudo, force push, git reset --hard …) and actions with outside effects (posting, sending, publishing, buying) still ask first."),
+                t("🛡️ These still ask first: file access outside the working folder, reading and searching protected files (.env, keys), and known risky shell commands (e.g. rm, sudo, git push, git reset --hard, npm publish). This is not complete protection: other shell commands run without asking, even if they read secrets (e.g. cat .env) or have outside effects."),
               )
             : null,
           customPermissionsNode,
@@ -2129,6 +2132,8 @@ export default plugin.defineWindow((ctx) => {
   I18n.Changed.Connect(() => {
     openCommand.Withdraw();
     openCommand = addOpenCommand();
+    skillDialog.Withdraw();
+    skillDialog = addSkillDialog();
     notify();
   });
 

@@ -218,7 +218,7 @@
   "Work as team “{{name}}” on your shared goal and deliver one combined result.": "Work as team “{{name}}” on your shared goal and deliver one combined result.",
   "Working folder": "Working folder",
   "Working …": "Working …",
-  "Works in the working folder on its own without asking. Guard rails stay on: destructive commands, access outside the folder and secrets still ask first.": "Works in the working folder on its own without asking. Guard rails stay on: destructive commands, access outside the folder and secrets still ask first.",
+  "Works in the working folder on its own without asking. Known risky commands, file access outside the folder and reading protected files still ask first; other shell commands do not.": "Works in the working folder on its own without asking. Known risky commands, file access outside the folder and reading protected files still ask first; other shell commands do not.",
   "You are a … Approach: … Output: …": "You are a … Approach: … Output: …",
   "e.g. 2 hours or 30 minutes": "e.g. 2 hours or 30 minutes",
   "e.g. Research Scout": "e.g. Research Scout",
@@ -240,7 +240,8 @@
   "{{emoji}} {{name}} is done": "{{emoji}} {{name}} is done",
   "{{emoji}} {{name}} needs you": "{{emoji}} {{name}} needs you",
   "{{emoji}} {{name}}: error": "{{emoji}} {{name}}: error",
+  "{{name}} (copy)": "{{name}} (copy)",
   "{{name}} – the old history is kept.": "{{name}} – the old history is kept.",
   "👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log.": "👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log.",
-  "🛡️ Guard rails are always on: access outside the working folder, secrets (.env, keys), destructive commands (rm, sudo, force push, git reset --hard …) and actions with outside effects (posting, sending, publishing, buying) still ask first.": "🛡️ Guard rails are always on: access outside the working folder, secrets (.env, keys), destructive commands (rm, sudo, force push, git reset --hard …) and actions with outside effects (posting, sending, publishing, buying) still ask first."
+  "🛡️ These still ask first: file access outside the working folder, reading and searching protected files (.env, keys), and known risky shell commands (e.g. rm, sudo, git push, git reset --hard, npm publish). This is not complete protection: other shell commands run without asking, even if they read secrets (e.g. cat .env) or have outside effects.": "🛡️ These still ask first: file access outside the working folder, reading and searching protected files (.env, keys), and known risky shell commands (e.g. rm, sudo, git push, git reset --hard, npm publish). This is not complete protection: other shell commands run without asking, even if they read secrets (e.g. cat .env) or have outside effects."
 }

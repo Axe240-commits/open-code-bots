@@ -103,7 +103,7 @@ export const PRESET_DESCRIPTIONS: Record<PresetId, string> = {
   cautious: "Reading is allowed. Writing, shell and web ask every time.",
   balanced: "Reading and web research are free. Writing, shell and subagents ask first. A good default.",
   autonomous:
-    "Works in the working folder on its own without asking. Guard rails stay on: destructive commands, access outside the folder and secrets still ask first.",
+    "Works in the working folder on its own without asking. Known risky commands, file access outside the folder and reading protected files still ask first; other shell commands do not.",
   custom: "Set the permissions for each area yourself.",
 };
 

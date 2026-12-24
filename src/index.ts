@@ -12126,13 +12126,13 @@ Regeln für dich:
 
       duplicate: (raw) =>
         withLock(async () => {
-          const input = raw as { id?: string };
+          const input = raw as { id?: string; name?: string };
           const source = getRecord(input?.id);
           if (!source) throw new Error("Agent nicht gefunden.");
           const memory = await readMemory(source.id);
           const copyInput: AgentInput = {
             ...source,
-            name: `${source.name} (Kopie)`,
+            name: String(input?.name ?? "").trim() || `${source.name} (Kopie)`,
             memory,
             routine: source.routine ? { ...source.routine, enabled: false } : null,
           };

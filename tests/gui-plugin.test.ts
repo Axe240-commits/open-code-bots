@@ -346,7 +346,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     },
     AddDialog: (spec: any) => {
       dialogs.push(spec);
-      return { Withdraw: () => undefined, Refresh: () => undefined };
+      return { Withdraw: () => void dialogs.splice(dialogs.indexOf(spec), 1), Refresh: () => undefined };
     },
     AddCommand: (spec: any) => {
       commands.push(spec);
@@ -1223,5 +1223,50 @@ describe("GUI language", () => {
     host.i18n.change("de");
     expect(findButton(host, "Neuer Agent")).toBeTruthy();
     expect(host.commands.map((command) => command.title)).toEqual(["Agents-Panel öffnen"]);
+    expect(host.dialogs.filter((dialog) => dialog.id === "skill-editor").map((dialog) => dialog.title)).toEqual(["Eigener Skill"]);
+  });
+
+  it("translates a visible validation error after a language change (W186)", async () => {
+    const host = setupFakeHost({ locale: "en" });
+    const gui = await loadGui();
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "teams" });
+    findButton(host, "New team").onPress();
+    await flushPromises();
+    findButton(host, "Save").onPress();
+    await flushPromises();
+    const panel = () => JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(panel()).toMatch(/Please give the team a name\.|Choose at least one member for the team\./);
+    host.i18n.change("de");
+    expect(panel()).toMatch(/Bitte gib dem Team einen Namen\.|Wähle mindestens ein Mitglied für das Team aus\./);
+  });
+
+  it.each([
+    ["en", "More", ["another member takes over as lead", "are deleted with their chat and board: Solo", "This cannot be undone."], "Alpha (copy)"],
+    ["de", "Mehr", ["übernimmt ein anderes Mitglied die Team-Leitung", "samt Team-Chat und Board gelöscht: Solo", "Das lässt sich nicht rückgängig machen."], "Alpha (Kopie)"],
+  ])("warns about all consequences and names copies in %s", async (locale, more, warnings, copyName) => {
+    const pair = { ...team("team-pair", "Pair", "agent-alpha"), memberIDs: ["agent-alpha", "agent-beta"] };
+    const host = setupFakeHost({
+      locale,
+      agents: [agent("agent-alpha", "Alpha")],
+      teams: [pair, { ...team("team-solo", "Solo", "agent-alpha"), memberIDs: ["agent-alpha"] }],
+      confirm: async () => false,
+      rpc: { duplicate: () => agent("agent-copy", copyName) },
+    });
+    const gui = await loadGui();
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    host.setMenuHandler(async () => "delete");
+    findButton(host, more).onPress();
+    await flushPromises();
+    const dialog = JSON.stringify(host.dialogCalls.find((call: any) => call.method === "ConfirmAsync"));
+    for (const warning of warnings) expect(dialog).toContain(warning);
+    host.setMenuHandler(async () => "duplicate");
+    findButton(host, more).onPress();
+    await flushPromises();
+    expect(host.rpcCalls.find((call: any) => call.method === "duplicate")?.input.name).toBe(copyName);
   });
 });

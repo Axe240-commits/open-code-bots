@@ -88,7 +88,7 @@ Presets:
 | 🔎 Review (Git & GitHub) | Wie „Nur Lesen“, zusätzlich ohne Nachfrage: geprüfte lesende `gh`-Befehle (`pr view`, `issue list`, `run view`, … – ohne `auth`, ohne Token-Optionen; `gh api` nur GET mit vollständiger Options-Allowlist) und Projekt-Tests/-Prüfungen (exakt `npm test`, `npm run test/check/lint/typecheck/check:whitespace`, `npx tsc --noEmit`, `npx vitest run` mit erlaubten Reportern, `npx oxlint` mit erlaubten Formaten; ohne `--fix` oder Snapshot-Updates). Git-Argumente werden pro Unterbefehl positiv geprüft (keine externen Dateivergleiche, keine Secret-Pfade, keine Glob-/Verzeichnisauswahlen, keine expliziten Pfad-/Objektauswahlen und keine inhaltsliefernden Diff-/Patch-/`--check`-Optionen; automatisch erlaubt sind nur reine Metadaten-Diffs ohne Pfadauswahl, `git show` ohne Objektargumente und ohne Referenzgruppen-Optionen (`--all`, `--branches`, `--tags`, `--remotes`; implizites HEAD) sowie Metadaten-Logs). Alle anderen Shell-Befehle – auch harmlos wirkende Schreiboperationen wie `mv`, `cp`, `touch`, `git restore` – fragen nach. Standard für Repo-Reviewer und den Projekt-Reviewer-Bot. |
 | 🛡️ Vorsichtig | Lesen erlaubt, Schreiben/Shell/Web fragen nach |
 | ⚖️ Ausgewogen (Standard) | Lesen + Web frei, Schreiben/Shell/Subagents fragen nach |
-| 🚀 Autonom | Arbeitet im Arbeitsordner ohne Rückfragen; Schutzregeln: Secrets (`.env`, Keys), Zugriff außerhalb des Ordners, destruktive Befehle (`rm`, `sudo`, `dd`, `git reset --hard`, Force-Push, Pipe zu Shell …) und Außenwirkungen (posten/senden/veröffentlichen/kaufen) fragen weiterhin nach |
+| 🚀 Autonom | Arbeitet im Arbeitsordner ohne Rückfragen. Weiterhin nachgefragt wird bei bekannten riskanten Befehlen (z. B. `rm`, `sudo`, `dd`, `git push`, `git reset --hard`, `npm publish`, Pipe zu Shell), Dateizugriff außerhalb des Ordners und dem Lesen/Durchsuchen geschützter Dateien. Kein vollständiger Schutz: Andere Shell-Befehle (z. B. `cat .env`) laufen ohne Nachfrage. |
 | 🧰 Benutzerdefiniert | Rechte pro Bereich (Lesen, Bearbeiten, Shell, Web, Subagents, Skills) selbst setzen |
 
 ### Routinen
@@ -187,7 +187,7 @@ PLAN.md / STATUS.md      Roadmap und Fortschritt
 
 ## Plugin deaktivieren
 
-In `~/.config/opencode/opencode.jsonc` den Plugin-Eintrag entfernen oder `plugins` leeren. Die Daten unter `~/.config/opencode/agent-sidebar/` bleiben erhalten.
+In `~/.config/opencode/opencode.jsonc` den Plugin-Eintrag entfernen, den Symlink löschen (`rm ~/.config/opencode/plugins/agent-sidebar`) und OpenCode neu starten. Die Daten unter `~/.config/opencode/agent-sidebar/` bleiben erhalten.
 
 ## Lizenz
 
