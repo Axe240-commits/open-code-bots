@@ -74,6 +74,10 @@ Give an agent a schedule (cron or interval) and a task. Routines use OpenCode's 
 - Members work in isolated temporary sessions that are cleaned up afterwards
 - The team board and team messages are visible in the team editor
 
+### Control center
+
+The **Control center** tab shows what is running and the latest runs of agents, teams and team subtasks: trigger, start, duration, result and usage. Select a run for its details and its chat. Runs are recorded from the first start with this version on; the newest 100 per agent, 100 per team and 500 in total are kept. Many models report no price, which is shown as "No price reported" and does not mean the run was free. Runs can be missing if the connection to the event stream was interrupted.
+
 ## Data & privacy
 
 The plugin keeps its data in `~/.config/opencode/agent-sidebar/`: agents, teams, run history, memory, custom skills, team boards, and journals used to recover after a crash. Chats are stored by OpenCode itself; the plugin only keeps references to them, so a backup of this folder does not include chat contents.

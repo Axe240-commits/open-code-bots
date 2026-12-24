@@ -17,6 +17,11 @@ export function hostI18n(initial = "de") {
       const text = (plural && (lookup(`${key}.${plural}`) ?? lookup(`${key}.other`))) || lookup(key) || key;
       return text.replace(/\{\{(\w+)\}\}/g, (_match, name) => String(args[name] ?? ""));
     },
+    Number: (value: number, format: { style?: "currency"; currency?: string; maxFraction?: number } = {}) =>
+      new Intl.NumberFormat(id === "de" ? "de-DE" : "en-US", {
+        ...(format.style ? { style: format.style, currency: format.currency ?? "USD" } : {}),
+        maximumFractionDigits: format.maxFraction ?? (format.style ? 2 : 3),
+      }).format(value),
     Locale: () => ({ id, tag: id === "de" ? "de-DE" : id === "en" ? "en-US" : id }),
     Changed: { Connect: (listener: () => void) => listeners.push(listener) },
     change: (next: string) => {

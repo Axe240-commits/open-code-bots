@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { AVATARS } from "../src/avatars.js";
-import type { AgentView, TeamView } from "../src/types.js";
+import type { AgentView, RunInfo, TeamView } from "../src/types.js";
 
 vi.mock("@opencode/plugin", () => ({
   default: {
@@ -140,6 +140,7 @@ type FakeHostOptions = {
   sessionGet?: (sessionID: string, server?: string) => any;
   repairs?: Array<{ kind: string; id: string; label: string; agentId?: string; teamId?: string; txId?: string }>;
   list?: (data: any) => any;
+  request?: (method: string, path: string) => any;
 };
 
 function installTaskStub() {
@@ -248,7 +249,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
           },
           RequestAsync: async (method: string, path: string, body?: any, requestOptions?: any) => {
             requestCalls.push({ method, path, body, options: requestOptions });
-            return { ok: true, status: 200, json: {}, text: "" };
+            return options.request?.(method, path) ?? { ok: true, status: 200, json: {}, text: "" };
           },
           OnEvent: (prefix: string, eventOptions?: any) => eventSignal(prefix, eventOptions),
           Connected: makeSignal(),
@@ -400,7 +401,8 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     eventSubscriptions,
     requestCalls,
     emitEvent(prefix: string, event: any) {
-      for (const callback of eventCallbacks.get(prefix) ?? []) callback(event);
+      // Like the host: a subscription gets every event whose type starts with its prefix.
+      for (const [subscribed, callbacks] of eventCallbacks) if (prefix.startsWith(subscribed)) for (const callback of callbacks) callback(event);
     },
     setMenuHandler(handler: (opts: any) => Promise<string | null>) {
       menuHandler = handler;
@@ -1510,5 +1512,157 @@ describe("GUI language", () => {
     findButton(host, more).onPress();
     await flushPromises();
     expect(host.rpcCalls.find((call: any) => call.method === "duplicate")?.input.name).toBe(copyName);
+  });
+});
+
+describe("control center", () => {
+  const run = (id: string, patch: Partial<RunInfo> = {}): RunInfo => ({
+    id,
+    kind: "agent",
+    agentId: "agent-alpha",
+    teamId: null,
+    name: `Lauf ${id}`,
+    sessionID: `session-${id}`,
+    trigger: "manual",
+    started: Date.UTC(2026, 11, 24, 8, 0, 0),
+    ended: Date.UTC(2026, 11, 24, 8, 1, 5),
+    outcome: "succeeded",
+    usage: { cost: 0, input: 12345, output: 678, reasoning: 9, cacheRead: 11, cacheWrite: 12 },
+    ...patch,
+  });
+  const running = (id: string, patch: Partial<RunInfo> = {}) => run(id, { outcome: "running", ended: null, usage: null, ...patch });
+  const render = (host: any) => host.panels[0].render(host.view, host.props);
+  const texts = (host: any): string[] =>
+    collect(render(host)).flatMap((node) => (node.type === "text" ? [node.args[0]] : node.type === "badge" ? [node.args[0].text] : []));
+  const tabs = (host: any) => collect(render(host)).find((node) => node.type === "tabs").args[0];
+
+  async function open(options: FakeHostOptions) {
+    installTaskStub();
+    const gui = await loadGui();
+    const host = setupFakeHost(options);
+    gui.setup(host.ctx);
+    await flushPromises();
+    tabs(host).onChange({ value: "control" });
+    return host;
+  }
+
+  it("lists running and finished runs apart and counts the running ones on the tab", async () => {
+    const host = await open({ rpc: { listRuns: () => ({ runs: [running("a", { trigger: "routine" }), run("b")], error: null }) } });
+    expect(tabs(host).items.find((item: any) => item.id === "control")).toEqual({ id: "control", label: "Zentrale", badge: "1" });
+    const shown = texts(host);
+    const at = (text: string) => shown.findIndex((item) => item.includes(text));
+    expect(at("Läuft gerade")).toBeLessThan(at("Lauf a"));
+    expect(at("Lauf a")).toBeLessThan(at("Letzte Läufe"));
+    expect(at("Letzte Läufe")).toBeLessThan(at("Lauf b"));
+    expect(shown.some((text) => text.startsWith("Routine · "))).toBe(true);
+    expect(shown.some((text) => text.startsWith("Von Hand gestartet · ") && text.endsWith(" · 1 min 5 s"))).toBe(true);
+    expect(shown).toContain("12.345 Token rein, 678 raus");
+  });
+
+  it("names what is unknown and never shows a price of 0 as an amount", async () => {
+    const host = await open({
+      rpc: { listRuns: () => ({ runs: [run("a"), run("b", { trigger: null, outcome: "unknown", ended: null, usage: null })], error: null }) },
+    });
+    findButton(host, "Details zu Lauf a anzeigen").onPress();
+    expect(texts(host)).toContain("Kein Preis gemeldet");
+    expect(texts(host).join("|")).not.toContain("$");
+    findButton(host, "Details zu Lauf b anzeigen").onPress();
+    const shown = texts(host);
+    for (const text of ["Ergebnis unbekannt", "Auslöser unbekannt", "Nicht beobachtet", "Nicht verfügbar", "Verbrauch nicht verfügbar"]) expect(shown).toContain(text);
+    expect(shown).not.toContain("Kein Preis gemeldet");
+  });
+
+  it("shows reason and kind of error, and that a run waits for the user", async () => {
+    const host = await open({
+      rpc: {
+        listRuns: () => ({
+          runs: [running("a"), run("b", { outcome: "interrupted", reason: "user" }), run("c", { outcome: "failed", error: "ProviderError" })],
+          error: null,
+        }),
+      },
+      sessionGet: (id) => (id === "session-a" ? { status: "waiting-permission" } : null),
+    });
+    expect(texts(host)).toContain("Braucht dich");
+    findButton(host, "Details zu Lauf b anzeigen").onPress();
+    expect(texts(host)).toContain("Vom Nutzer gestoppt");
+    findButton(host, "Details zu Lauf c anzeigen").onPress();
+    expect(texts(host)).toContain("ProviderError");
+  });
+
+  it("opens the chat of a run, but not one that is gone or of a finished subtask", async () => {
+    const host = await open({
+      rpc: { listRuns: () => ({ runs: [run("a"), run("gone"), run("sub", { kind: "member", trigger: "delegation" })], error: null }) },
+      request: (_method, path) => (path.endsWith("session-gone") ? { ok: false, status: 404, json: {}, text: "" } : undefined),
+    });
+    findButton(host, "Details zu Lauf a anzeigen").onPress();
+    findButton(host, "Chat öffnen").onPress();
+    await flushPromises();
+    expect(host.opened).toEqual(["session-a"]);
+    findButton(host, "Details zu Lauf gone anzeigen").onPress();
+    findButton(host, "Chat öffnen").onPress();
+    await flushPromises();
+    expect(host.opened).toEqual(["session-a"]);
+    expect(texts(host)).toContain("Diesen Chat gibt es nicht mehr.");
+    findButton(host, "Details zu Lauf sub anzeigen").onPress();
+    expect(() => findButton(host, "Chat öffnen")).toThrow();
+  });
+
+  it("asks again when any run starts or ends, and once more shortly after", async () => {
+    let runs = [run("a")];
+    const host = await open({ rpc: { listRuns: () => ({ runs, error: null }) } });
+    let later: (() => void) | undefined;
+    (globalThis as any).task.wait = () => new Promise<void>((resolve) => (later = resolve));
+    host.emitEvent("session.execution.started", { type: "session.execution.started", serverId: "local", data: { sessionID: "session-b" } });
+    await flushPromises();
+    expect(texts(host)).not.toContain("Lauf b");
+    runs = [running("b"), ...runs];
+    later!();
+    await flushPromises();
+    expect(texts(host)).toContain("Lauf b");
+  });
+
+  it("ignores an older answer that arrives late", async () => {
+    const answers: Array<(value: any) => void> = [];
+    const host = await open({ rpc: { listRuns: () => new Promise((resolve) => answers.push(resolve)) } });
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    answers[1]!({ runs: [run("new")], error: null });
+    await flushPromises();
+    answers[0]!({ runs: [run("old")], error: null });
+    await flushPromises();
+    expect(texts(host)).toContain("Lauf new");
+    expect(texts(host)).not.toContain("Lauf old");
+  });
+
+  it("says when the history cannot be fetched and keeps what it knows", async () => {
+    let fail = true;
+    const host = await open({
+      rpc: {
+        listRuns: () => {
+          if (fail) throw new Error("offline");
+          return { runs: [run("a")], error: "disk full" };
+        },
+      },
+    });
+    const message = "Die Laufhistorie konnte nicht geladen werden: offline";
+    expect(texts(host)).toContain(message);
+    expect(texts(host)).not.toContain("Gerade läuft nichts.");
+    fail = false;
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    expect(texts(host)).not.toContain(message);
+    expect(texts(host)).toContain("Die Datei der Laufhistorie ist gerade nicht nutzbar: disk full");
+    fail = true;
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    expect(texts(host)).toEqual(expect.arrayContaining([message, "Lauf a"]));
+  });
+
+  it("shows older runs step by step", async () => {
+    const host = await open({ rpc: { listRuns: () => ({ runs: Array.from({ length: 25 }, (_, index) => run(`r${index}`)), error: null }) } });
+    expect(texts(host).filter((text) => text.startsWith("Lauf r"))).toHaveLength(20);
+    findButton(host, "Mehr anzeigen").onPress();
+    expect(texts(host).filter((text) => text.startsWith("Lauf r"))).toHaveLength(25);
+    expect(() => findButton(host, "Mehr anzeigen")).toThrow();
   });
 });

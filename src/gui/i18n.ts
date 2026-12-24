@@ -5,6 +5,7 @@
 type I18nSource = {
   T(key: string, args?: Record<string, any>): string;
   Locale(): { id: string; tag: string };
+  Number(value: number, format?: { style?: "currency"; currency?: string; maxFraction?: number; localePattern?: boolean }): string;
 };
 
 let source: I18nSource | null = null;
@@ -15,6 +16,17 @@ export function useI18n(service: I18nSource): void {
 
 export function t(key: string, args?: Record<string, string | number>): string {
   return source ? source.T(key, args) : key;
+}
+
+export function formatNumber(value: number): string {
+  return source ? source.Number(value) : String(value);
+}
+
+/** US dollars; small amounts keep enough digits not to read as zero. */
+export function formatCost(value: number): string {
+  if (!source) return `$${value}`;
+  const maxFraction = value >= 0.01 ? 2 : Math.min(8, Math.ceil(-Math.log10(value)) + 1);
+  return source.Number(value, { style: "currency", currency: "USD", maxFraction, localePattern: true });
 }
 
 export function localeId(): string {
