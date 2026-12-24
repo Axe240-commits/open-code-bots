@@ -125,9 +125,15 @@ describe("open approvals and forms", () => {
     ask("suche-ohne-angaben", "ses-eins", { action: "grep", resources: ["KEY"] }, { pattern: "KEY" });
     ask("ohne-ziel", "ses-eins", { action: "external_directory", resources: [] }, { path: "x" }, "read");
     ask("ohne-dateien", "ses-eins", { action: "edit" });
+    ask("leeres-ziel", "ses-eins", { action: "external_directory", resources: [""] }, { path: "x" }, "read");
+    ask("nur-leerzeichen", "ses-eins", { action: "external_directory", resources: ["/etc", "   "] }, { path: "x" }, "read");
+    ask("leere-regel", "ses-eins", { save: [" "] });
+    ask("umgekehrt", "ses-eins", {}, { command: "ls \u202egnp.exe" });
+    ask("ohne-breite", "ses-eins", { resources: ["r\u200bm"] });
+    ask("steuerzeichen", "ses-eins", {}, { command: "rm x\u001b[2K" });
     ask("zu-lang", "ses-eins", { action: "edit", resources: ["a"], metadata: { files: [{ file: "a", patch: "x".repeat(200_001) }] } });
     const { requests } = await list();
-    expect(requests).toHaveLength(12);
+    expect(requests).toHaveLength(18);
     for (const request of requests as any[]) {
       expect(request.reviewable, request.id).toBe(false);
       for (const decision of ["once", "always"]) await expect(reply(request.id, "ses-eins", decision)).rejects.toThrow("nicht vollständig anzeigen");
@@ -173,7 +179,7 @@ describe("open approvals and forms", () => {
     expect(lists).toBe(3);
     harness!.openAtHost.beforeList = null;
     harness!.openAtHost.permissions.push({ ...request, directory: undefined });
-    await expect(reply("per-1", "ses-eins", "once")).rejects.toThrow("nichts beantwortet");
+    await expect(reply("per-1", "ses-eins", "once")).rejects.toThrow("in mehreren Ordnern offen");
     expect(harness!.openAtHost.replies).toEqual([]);
   });
 

@@ -109,7 +109,7 @@ function createFacade(hub: Hub, first: Instance): Context {
       const holders = asked.filter((_instance, index) => found[index]!.status === "fulfilled" && (found[index] as PromiseFulfilledResult<unknown>).value);
       const failed = found.find((answer, index) => answer.status === "rejected" && asked[index]!.live) as PromiseRejectedResult | undefined;
       if (holders.length === 0 && failed) throw failed.reason;
-      if (holders.length > 1) throw new Error(say("This approval is open in several folders. Please decide in the chat."));
+      if (holders.length > 1) return "several";
       const [holder] = holders;
       if (!holder) return null;
       return {

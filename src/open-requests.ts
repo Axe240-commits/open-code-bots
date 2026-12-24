@@ -31,8 +31,8 @@ type Options = {
   forms: (sessionID: string) => Promise<Listing<any>>;
   /** The tool call that asks, with what the model has passed to it. */
   toolCall: (sessionID: string, source: { messageID?: string; id?: string }) => Promise<{ name?: unknown; input?: unknown } | undefined>;
-  /** The one open place where this approval can be answered; null when there is none, an error when it is ambiguous. */
-  locate: (sessionID: string, requestID: string) => Promise<Place | null>;
+  /** The one open place where this approval can be answered; null when there is none. */
+  locate: (sessionID: string, requestID: string) => Promise<Place | "several" | null>;
   isMissing: (error: unknown) => boolean;
   patience?: number;
 };
@@ -41,6 +41,8 @@ type Permission = Extract<OpenRequest, { type: "permission" }>;
 
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
+/** Control characters, reading direction marks and characters without width: the text shown would not be the real one. */
+const DECEPTIVE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const fields = (value: Record<string, unknown>) =>
   Object.entries(value).map(([name, item]) => ({ name, value: typeof item === "string" ? item : (JSON.stringify(item, null, 2) ?? "") }));
@@ -96,7 +98,7 @@ export function createOpenRequests(options: Options) {
       reviewable: false,
       ...(typeof item.message === "string" && item.message ? { message: item.message } : {}),
     };
-    const known = request.resources.length > 0 && request.resources.length === item.resources.length;
+    const known = request.resources.length > 0 && request.resources.length === item.resources.length && [...request.resources, ...request.save].every((text) => text.trim());
     if (isRecord(item.metadata)) {
       const { files: _files, ...rest } = item.metadata;
       const metadata = fields(item.action === "edit" ? rest : item.metadata);
@@ -113,7 +115,16 @@ export function createOpenRequests(options: Options) {
         request.reviewable = known && request.input.length > 0 && matches(item, call.name, call.input);
       }
     }
-    if (!base.directory) request.reviewable = false;
+    const shown = [
+      request.action,
+      base.directory ?? "",
+      request.message ?? "",
+      ...request.resources,
+      ...request.save,
+      ...[...(request.input ?? []), ...(request.metadata ?? [])].flatMap((field) => [field.name, field.value]),
+      ...(request.files ?? []).flatMap((file) => [file.file, file.patch]),
+    ];
+    if (!base.directory || shown.some((text) => DECEPTIVE.test(text))) request.reviewable = false;
     if (JSON.stringify(request).length > MAX_SHOWN) {
       delete request.files;
       delete request.input;
@@ -222,6 +233,7 @@ export function createOpenRequests(options: Options) {
         throw failure(error);
       });
       if (!place) throw closed();
+      if (place === "several") throw new Error(say("This approval is open in several folders. Please decide in the chat."));
       const read = () =>
         patient(place.read()).catch((error) => {
           throw failure(error);
