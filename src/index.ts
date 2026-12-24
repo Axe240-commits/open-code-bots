@@ -13,6 +13,7 @@ import { createOpenRequests, type Listing } from "./open-requests.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
+import { createSubagentGuard, type Evaluation } from "./subagent-permissions.js";
 import type {
   RunOwner,
   AgentInput,
@@ -7260,6 +7261,15 @@ export default Plugin.define({
       changed: () => void pushChanged({ source: "runs" }),
       processStarted: Date.now() - process.uptime() * 1000,
     });
+    const subagents = createSubagentGuard({
+      isBot: (agent) => !!getRecord(agent),
+      name: (agent) => getRecord(agent)?.name ?? agent,
+      session: async (sessionID) => {
+        const { exists, info } = await readSessionInfoForOwnership(sessionID);
+        return exists ? info : undefined;
+      },
+      assert: (input) => ctx.permission.assert(input as any),
+    });
     const limitsFile = (): string => path.join(dataDir(), "limits.json");
     const limits = createLimits({
       read: async () => {
@@ -7353,8 +7363,12 @@ export default Plugin.define({
     /** Sends the prompt of a run that the user has started with a button. */
     async function sendExpectedPrompt(sessionID: string, text: string, key: string): Promise<void> {
       await limits.allow(key, sessionID);
-      runHistory.expect(sessionID);
+      const pressed = runHistory.expect(sessionID);
       try {
+        // A run that began in the same millisecond might just as well have been there before; its trigger would stay unknown.
+        // Not for long: if the clock was set back, that is better than holding up everything else.
+        for (let tries = 0; tries < 20 && Date.now() <= pressed; tries++) await new Promise((resolve) => setTimeout(resolve, 2));
+        if (Date.now() <= pressed) runHistory.unsure(sessionID);
         await ctx.session.prompt({ sessionID, text, delivery: "queue" } as any);
       } catch (error) {
         runHistory.unexpect(sessionID);
@@ -7373,9 +7387,14 @@ export default Plugin.define({
         {
           sync: () => {
             void limits.sync().catch(() => undefined);
+            void subagents.sync();
             return runHistory.sync();
           },
           handle: (received) => {
+            const sessionID = received.data?.sessionID;
+            if (sessionID && received.type === "session.execution.started") {
+              if (records.length > 0) subagents.began(sessionID, received.created ?? Date.now());
+            } else if (sessionID && received.type.startsWith("session.execution.")) subagents.ended(sessionID);
             const event = limits.explain(received);
             void limits.handle(event).catch(() => undefined);
             return runHistory.handle(event);
@@ -10896,8 +10915,8 @@ Regeln für dich:
       return JSON.stringify([call.messageID, call.id, pattern ?? null, searchPath ?? null, include ?? null]);
     };
 
-    await ctx.permission.hook("evaluate", (event) => {
-      if (loadError) return;
+    /** What the preset of a bot adds to the rules of the host. */
+    function applyPreset(event: Evaluation): void {
       const agentID = event.agent ? String(event.agent) : "";
       const record = getRecord(agentID);
       if (event.action === "read" || event.action === "grep") {
@@ -10910,7 +10929,7 @@ Regeln für dich:
         if (!protectedTarget) return;
         if (event.effect === "allow") event.effect = "ask";
         // W178: the user is asked now; a denied or rejected call never completes under this key.
-        const key = event.action === "grep" ? secretSearchKey(event.source, event.resources?.[0], event.metadata) : null;
+        const key = event.action === "grep" ? secretSearchKey(event.source as { messageID?: unknown; id?: unknown } | undefined, event.resources?.[0], event.metadata) : null;
         if (key && event.effect === "ask") {
           confirmedSecretSearches.add(key);
           // Rejected searches may never report back; forgetting an old one only filters its result.
@@ -10933,12 +10952,27 @@ Regeln für dich:
       // Never loosen a stricter decision that was already made (e.g. a host deny).
       if (event.effect === "deny" && decision !== "deny") return;
       event.effect = decision;
+    }
+
+    await ctx.permission.hook("evaluate", async (event) => {
+      if (loadError) return;
+      applyPreset(event);
+      if (subagents.answer(event)) return;
+      // The host does not let a bot be started as a subagent.
+      if (records.length > 0 && event.sessionID && !getRecord(event.agent)) await subagents.restrict(event);
     });
 
-    await ctx.tool.hook("execute.after", (event) => {
+    await ctx.tool.hook("execute.after", async (event) => {
       if (loadError || event.tool !== "grep") return;
-      const record = getRecord(event.agent ? String(event.agent) : "");
-      if (!record || !presetGuardsSecrets(record.preset)) return;
+      const record = getRecord(event.agent);
+      const guarded = (id: string) => presetGuardsSecrets(getRecord(id)?.preset ?? "readonly");
+      const applies = record
+        ? guarded(record.id)
+        : records.length > 0 &&
+          !!event.sessionID &&
+          // Unknown for whom it works: rather hide protected files.
+          (await subagents.starters(event.sessionID).then((bots) => bots.some((bot) => guarded(bot.agent)), () => true));
+      if (!applies) return;
       // W178: only a search that really went through the confirmation above stays unfiltered.
       const input = event.input as { pattern?: unknown } | undefined;
       const key = secretSearchKey(event, input?.pattern, input);

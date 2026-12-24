@@ -292,7 +292,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [x] Limits pro Agent und Team: max. Kosten/Lauf, max. Kosten/Tag, max. Läufe/Tag, dazu max. Tokens/Lauf und Tokens/Tag, weil OpenCode bei vielen Modellen den Preis 0 meldet.
 - [x] Limits vor dem Start prüfen, während des Laufs per Watchdog überwachen, bei Überschreitung abbrechen; bei Teams Lead- und Mitglieder-Sessions gemeinsam zählen.
 - [ ] Fehlerzustände: Session nicht erreichbar, Event-Stream abgebrochen, Kosten nicht verfügbar.
-- [ ] Rechte von Subagenten: Ein Subagent arbeitet mit eigenen Rechten und kann mehr dürfen als der Bot, der ihn startet (gemessen, siehe `docs/OPENCODE-API.md`). Prüfen, ob sich das Preset des Bots übertragen lässt.
+- [x] Rechte von Subagenten: Ein Subagent darf höchstens so viel wie der Bot, der ihn gestartet hat; „Immer“-Freigaben gelten für beide, damit keine unnötigen Fragen entstehen (`src/subagent-permissions.ts`, im Host-Smoke-Test geprüft).
 
 **Fertig, wenn:** Ein Lauf erscheint vollständig in der Historie, ein Limit stoppt ihn nachweislich, und eine offene Freigabe ist ohne Sitzungswechsel erteilbar.
 

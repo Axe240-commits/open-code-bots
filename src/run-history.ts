@@ -150,7 +150,7 @@ function parseRuns(raw: unknown): { file: Record<string, unknown>; runs: StoredR
  * `sync` compares with the host afterwards, because events get lost while it is not.
  */
 export function createRunHistory(options: Options) {
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => Date.now());
   let runs: StoredRun[] = [];
   /** Fields of the file that this version does not know. */
   let file: Record<string, unknown> = {};
@@ -516,11 +516,21 @@ export function createRunHistory(options: Options) {
           for (const work of early.splice(0)) work();
         }
       }),
-    /** The plugin is about to send a prompt for a run the user has started. */
-    expect(sessionID: string): void {
+    /** The plugin is about to send a prompt for a run the user has started. Returns the time noted for it. */
+    expect(sessionID: string): number {
       // With an active run the prompt joins that one. Whether it is really still active shows when it ends.
       const recent = (expected.get(sessionID) ?? []).filter((prompt) => now() - prompt.time <= EXPECTED_WITHIN);
-      expected.set(sessionID, [...recent, { time: now(), during: connection, joins: active.has(sessionID) }]);
+      const time = now();
+      expected.set(sessionID, [...recent, { time, during: connection, joins: active.has(sessionID) }]);
+      return time;
+    },
+    /**
+     * The clock has not moved on since `expect`, or was even set back. The prompt still belongs to the next run, so that
+     * it is not taken for a later one, but how that run has begun stays unknown.
+     */
+    unsure(sessionID: string): void {
+      const prompt = expected.get(sessionID)?.at(-1);
+      if (prompt) Object.assign(prompt, { time: now(), joins: true });
     },
     /** The prompt could not be sent. */
     unexpect(sessionID: string): void {

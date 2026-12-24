@@ -511,6 +511,57 @@ describe("review 48", () => {
     expect(await other.runs()).toMatchObject([{ trigger: "routine" }]);
   });
 
+  it("always knows that a run was started with the button, whenever the clock moves on (W235, H148)", async () => {
+    await start();
+    let time = Date.now() + 1_000;
+    // The clock stands still, moves on once after so many looks at it, and otherwise only between two runs.
+    let looks = Number.POSITIVE_INFINITY;
+    vi.spyOn(Date, "now").mockImplementation(() => (looks-- === 0 ? time++ : time));
+    let sentAt = 0;
+    harness!.setPromptHandler(() => {
+      sentAt = time;
+      host("ses-lead", { time: { ...(harness!.sessions.get("ses-lead")!.time as object), busy: sentAt } });
+      harness!.emitHostEvent("session.execution.started", { sessionID: "ses-lead" }, sentAt);
+    });
+    for (let n = 0; n < 15; n++) {
+      looks = n;
+      const pressed = harness!.rpc("run", { id: LEAD });
+      const tick = setTimeout(() => (time += 1), 10);
+      await pressed;
+      clearTimeout(tick);
+      looks = Number.POSITIVE_INFINITY;
+      end("ses-lead", "succeeded", {}, (time += 5));
+      await until((runs) => expect([runs.length, runs[0]?.outcome]).toEqual([n + 1, "succeeded"]));
+      expect((await list()).runs[0], `after ${n} looks`).toMatchObject({ trigger: "manual", started: sentAt });
+      time += 5;
+    }
+  });
+
+  it.each([0, -60_000])("neither waits for a clock that stands still or was set back nor guesses the trigger (W236, W237), %i", async (jump) => {
+    await start();
+    let time = Date.now();
+    let looks = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => (looks++ === 0 ? time : time + jump));
+    const run = (at: number) => {
+      host("ses-lead", { time: { busy: at } });
+      harness!.emitHostEvent("session.execution.started", { sessionID: "ses-lead" }, at);
+    };
+    let sent = false;
+    harness!.setPromptHandler(() => {
+      sent = true;
+      run(time + jump);
+    });
+    await harness!.rpc("run", { id: LEAD });
+    expect(sent).toBe(true);
+    time += 50;
+    end("ses-lead", "succeeded", {}, time + jump);
+    await until((runs) => expect(runs).toMatchObject([{ trigger: null, outcome: "succeeded" }]));
+    // The next run was started in the chat, shortly after the clock has passed the time of the button again (H149).
+    time += 1_000 - jump;
+    run(time + jump);
+    await until((runs) => expect(runs.map((item) => item.trigger)).toEqual(["chat", null]));
+  });
+
   it("W199 forgets the prompt when the host rejects it", async () => {
     await start();
     harness!.setPromptHandler(() => { throw new Error("abgelehnt"); });

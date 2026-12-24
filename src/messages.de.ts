@@ -899,4 +899,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "Diese Freigabe lässt sich nicht dauerhaft erteilen.",
   "The response of the host is unusable.":
     "Die Antwort des Hosts ist unbrauchbar.",
+  "“{{name}}” has started this subagent and is not allowed to do this, so the subagent is not either.":
+    "„{{name}}“ hat diesen Subagenten gestartet und darf das nicht, deshalb darf es auch der Subagent nicht.",
 };

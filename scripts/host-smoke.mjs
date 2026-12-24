@@ -49,6 +49,8 @@ const llm = http.createServer((req, res) => {
     const call = wanted?.role === "user" && /WERKZEUG(\{.*\})/s.exec(typeof wanted.content === "string" ? wanted.content : (wanted.content ?? []).map((part) => part.text ?? "").join(""));
     if (call) {
       const { name, input } = JSON.parse(call[1]);
+      // „SPÄTER“ gibt dem Test Zeit, bevor das Werkzeug benutzt wird; nur der Subagent selbst wartet.
+      if (name === "shell" && call[1].includes("SPÄTER")) await new Promise((resolve) => setTimeout(resolve, 2_000));
       res.writeHead(200, { "content-type": "text/event-stream" });
       const base = { id: "x", object: "chat.completion.chunk", created: 1, model: "m" };
       const chunk = (data) => res.write(`data: ${JSON.stringify({ ...base, ...data })}\n\n`);
@@ -441,6 +443,83 @@ try {
     assert.notEqual(inner.sessionID, start.sessionID);
     assert.deepEqual([inner.agentId, inner.reviewable, inputOf(inner, "command")], [asker.id, true, "mkdir unter"]);
     await answer(inner, "once");
+
+    // Der eingebaute Subagent „general“ darf von sich aus alles, für einen Bot aber nur, was dieser darf.
+    const free = dir("free");
+    await fs.mkdir(free, { recursive: true });
+    await fs.writeFile(path.join(free, ".env"), "GEHEIM=1");
+    await fs.writeFile(path.join(free, "offen.txt"), "GEHEIM steht woanders");
+    const made = (name) => fs.access(path.join(free, name)).then(() => true, () => false);
+    const viaGeneral = (prompt) => tool("subagent", { agent: "general", description: "Teil", prompt });
+    const rights = (shellEffect) => ({ preset: "custom", customPermissions: { read: "allow", edit: "allow", shell: shellEffect, web: "allow", subagent: "allow", skill: "allow" }, directory: free });
+    const children = async (sessionID) => {
+      const { data } = await request("GET", "/api/session?limit=100", undefined, free);
+      return (data.data ?? data).filter((item) => item.parentID === sessionID);
+    };
+    /** Wartet, bis der jüngste Subagent fertig ist, und liefert, was er zuletzt gesehen hat. */
+    const finished = async (sessionID, count) => {
+      const deadline = Date.now() + 15_000;
+      for (;;) {
+        const all = (await children(sessionID)).sort((a, b) => b.time.created - a.time.created);
+        if (all.length === count && all[0].time.idle && all[0].time.idle >= (all[0].time.busy ?? 0)) {
+          return JSON.stringify((await request("GET", `/api/session/${all[0].id}/message`, undefined, free)).data);
+        }
+        if (Date.now() > deadline) throw new Error(`Subagent ${count} wird nicht fertig: ${JSON.stringify(all)}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+    const strict = await rpc("save", { input: agentInput("Streng", rights("deny")) });
+    const denied = await rpc("run", { id: strict.id, prompt: viaGeneral(shell("touch verboten.txt")) });
+    assert.match(await finished(denied.sessionID, 1), /Permission denied|not allowed|darf das nicht/);
+    assert.equal(await made("verboten.txt"), false);
+    // Der Bot zählt vom Start des Subagenten an, auch wenn der Chat danach den Agenten wechselt.
+    await rpc("run", { id: strict.id, prompt: viaGeneral(tool("shell", { command: "touch gewechselt.txt", description: "SPÄTER" })) });
+    const limit = Date.now() + 10_000;
+    while ((await children(denied.sessionID)).length < 2) {
+      if (Date.now() > limit) throw new Error("Zweiter Subagent fehlt");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const switched = await request("POST", `/api/session/${denied.sessionID}/agent`, { agent: "build" }, free);
+    assert.ok(switched.status < 300, `Agentenwechsel: HTTP ${switched.status} ${JSON.stringify(switched.data)}`);
+    assert.equal((await request("GET", `/api/session/${denied.sessionID}`, undefined, free)).data.data.agent, "build");
+    await finished(denied.sessionID, 2);
+    assert.equal(await made("gewechselt.txt"), false);
+    await request("POST", `/api/session/${denied.sessionID}/agent`, { agent: strict.id }, free);
+    await rpc("remove", { id: strict.id });
+
+    const careful = await rpc("save", { input: agentInput("Nachfrager", rights("ask")) });
+    const run = await rpc("run", { id: careful.id, prompt: viaGeneral(shell("cp offen.txt eins.txt")) });
+    const [copy] = await waitForRequests(1);
+    assert.deepEqual([copy.action, copy.subagent, copy.agentId, await made("eins.txt")], ["shell", true, careful.id, false]);
+    await answer(copy, "always");
+    await finished(run.sessionID, 1);
+    assert.equal(await made("eins.txt"), true);
+    // „Immer“ gilt auch für den nächsten Subagenten: keine zweite Frage.
+    await rpc("run", { id: careful.id, prompt: viaGeneral(shell("cp offen.txt zwei.txt")) });
+    await finished(run.sessionID, 2);
+    assert.equal(await made("zwei.txt"), true);
+    await rpc("remove", { id: careful.id });
+
+    // Suchtreffer in geschützten Dateien bleiben auch über einen Subagenten verborgen.
+    const seeker = await rpc("save", { input: agentInput("Sucher", { preset: "autonomous", directory: free }) });
+    const seek = await rpc("run", { id: seeker.id, prompt: viaGeneral(tool("grep", { pattern: "GEHEIM" })) });
+    const broad = await finished(seek.sessionID, 1);
+    assert.ok(broad.includes("steht woanders") && !broad.includes("GEHEIM=1"), broad.slice(0, 2000));
+    await rpc("run", { id: seeker.id, prompt: viaGeneral(tool("grep", { pattern: "GEHEIM", include: ".env" })) });
+    const [secret] = await waitForRequests(1);
+    assert.deepEqual([secret.action, secret.subagent], ["grep", true]);
+    await answer(secret, "always");
+    assert.ok((await finished(seek.sessionID, 2)).includes("GEHEIM=1"), "bestätigte Suche");
+    // Geschützte Dateien sind die Ausnahme: Danach wird trotz „Immer“ jedes Mal gefragt.
+    await rpc("run", { id: seeker.id, prompt: viaGeneral(tool("grep", { pattern: "GEHEIM", include: ".env" })) });
+    await answer((await waitForRequests(1))[0], "once");
+    await finished(seek.sessionID, 3);
+    // Was der Bot ohne Nachfrage darf, darf auch sein Subagent.
+    await rpc("run", { id: seeker.id, prompt: viaGeneral(shell("mkdir frei")) });
+    await finished(seek.sessionID, 4);
+    assert.equal(await made("frei"), true);
+    await rpc("remove", { id: seeker.id });
 
     const { sessionID } = first;
     const form = await request("POST", `/api/session/${sessionID}/form`, { title: "Welche Farbe?", fields: [{ key: "farbe", type: "string" }] }, other);

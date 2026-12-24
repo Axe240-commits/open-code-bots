@@ -571,6 +571,18 @@ describe("secret protection on the real host contract (W107)", () => {
       const foreign = await h.toolAfter({ tool: "grep", agent: "build", input: { pattern: "x" }, result: { output: [match(".env", "geheim")], content: "geheim" } });
       expect(JSON.stringify(foreign)).toContain("geheim");
       expect(await h.permission({ action: "read", resources: [".env"], agent: "build", effect: "allow" })).toBe("allow");
+      // The filter also covers what a subagent finds for a bot.
+      const bot = (await h.rpc("list", {})).agents[0];
+      const chat = String((await h.rpc("newChat", { id: bot.id })).sessionID ?? (await h.rpc("list", {})).agents[0].sessionID);
+      h.sessions.set("sub", { ...h.sessions.get(chat)!, id: "sub", agent: "general", parentID: chat } as any);
+      const found = (sessionID: string) =>
+        h.toolAfter({ tool: "grep", agent: "general", sessionID, input: { pattern: "x" }, result: { output: [match(".env", "geheim"), match("a.ts", "ok")], content: "geheim ok", metadata: {} } });
+      expect(JSON.stringify(await found("sub"))).not.toContain("geheim");
+      h.sessions.set("fremd", { ...h.sessions.get(chat)!, id: "fremd", agent: "build" } as any);
+      expect(JSON.stringify(await found("fremd"))).toContain("geheim");
+      // K180: a chat that cannot be found is no proof that it belongs to no bot.
+      expect(JSON.stringify(await found("fehlt"))).not.toContain("geheim");
+      expect(await h.permission({ action: "shell", resources: ["touch a"], agent: "general", sessionID: "fehlt", effect: "allow" })).toBe("ask");
     } finally {
       await h.cleanup();
     }
