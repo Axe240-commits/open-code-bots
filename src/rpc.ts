@@ -1,0 +1,40 @@
+import { Rpc } from "@opencode/plugin/rpc";
+
+const objectSchema = { type: "object", additionalProperties: true } as const;
+
+/**
+ * The host replaces every thrown error with "RPC call failed". Only a declared error that the handler
+ * returns reaches the caller with its message.
+ */
+export const RPC_FAILURE = "failed";
+const method = { input: objectSchema, output: objectSchema, errors: { [RPC_FAILURE]: objectSchema } } as const;
+
+export const Agents = Rpc.define({
+  id: "agent-sidebar",
+  methods: {
+    list: method,
+    get: method,
+    save: method,
+    remove: method,
+    duplicate: method,
+    setMemory: method,
+    ensureSession: method,
+    newChat: method,
+    listChats: method,
+    run: method,
+    stop: method,
+    exportAgent: method,
+    importAgent: method,
+    importFile: method,
+    saveTeam: method,
+    removeTeam: method,
+    getTeamBoard: method,
+    setTeamBoard: method,
+    teamSession: method,
+    runTeam: method,
+    stopTeam: method,
+  },
+  events: {
+    changed: { schema: objectSchema },
+  },
+});

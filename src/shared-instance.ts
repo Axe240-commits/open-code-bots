@@ -1,0 +1,187 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { Plugin } from "@opencode/plugin";
+
+type Context = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0];
+type Cleanup = () => void | Promise<void>;
+
+type Instance = {
+  ctx: Context;
+  live: boolean;
+  /** Hooks that protect files and commands; bots stay unavailable here until all of them are active. */
+  guards: Set<string>;
+  emit?: (name: string, data: unknown) => Promise<void>;
+};
+
+const REQUIRED_GUARDS = ["permission.evaluate", "tool.execute.after"];
+const isGuarded = (instance: Instance) => REQUIRED_GUARDS.every((name) => instance.guards.has(name));
+
+type Hub = {
+  /** K165: the core failed after others had joined; it is never replaced within this process. */
+  failed?: boolean;
+  instances: Set<Instance>;
+  attachments: Array<(instance: Instance) => Promise<unknown>>;
+};
+
+// The host may evaluate this module more than once, so the registry lives on globalThis.
+const registry: Map<string, Hub> = ((globalThis as any)[Symbol.for("open-code-bots.shared-instances")] ??= new Map());
+const caller: AsyncLocalStorage<Instance> = ((globalThis as any)[Symbol.for("open-code-bots.caller")] ??=
+  new AsyncLocalStorage());
+
+/** K165: a closed location or a core that failed to start must not act on its outdated state. */
+function assertLive(instance: Instance): void {
+  if (!instance.live) throw new Error("Die Bots sind in diesem Ordner nicht aktiv. Bitte OpenCode vollständig neu starten.");
+}
+
+function boundAction<Args extends unknown[], Result>(instance: Instance, fn: (...args: Args) => Result) {
+  return async (...args: Args): Promise<Awaited<Result>> => {
+    assertLive(instance);
+    return await caller.run(instance, () => fn(...args));
+  };
+}
+
+function inContext<Args extends unknown[], Result>(instance: Instance, fn: (...args: Args) => Result) {
+  return (...args: Args): Result => caller.run(instance, () => fn(...args));
+}
+
+/** Tools run long after their registration, so each execution is bound to its own location again. */
+function boundEditor(instance: Instance, editor: any): any {
+  if (typeof editor?.add !== "function") return editor;
+  return new Proxy(editor, {
+    get(target, property) {
+      if (property === "add") {
+        return (item: any) =>
+          target.add(typeof item?.execute === "function" ? { ...item, execute: boundAction(instance, item.execute) } : item);
+      }
+      const value = target[property];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+function createFacade(hub: Hub, first: Instance): Context {
+  const current = (): any => {
+    const active = caller.getStore();
+    if (active?.live && hub.instances.has(active)) return active.ctx;
+    for (const instance of hub.instances) if (instance.live) return instance.ctx;
+    return first.ctx;
+  };
+  const live = () => Array.from(hub.instances).filter((instance) => instance.live);
+  const register = async (attach: (instance: Instance) => Promise<unknown>) => {
+    hub.attachments.push(attach);
+    const targets = live();
+    const results = await Promise.allSettled(targets.map((instance) => attach(instance)));
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure && results.every((result) => result.status === "rejected")) throw failure.reason;
+  };
+  // Domains whose registrations and reloads belong to every open location.
+  const shared = (domain: "agent" | "skill" | "tool" | "permission") =>
+    new Proxy({} as any, {
+      get(_target, property) {
+        if (property === "transform") {
+          return (callback: (editor: unknown) => void) =>
+            register((instance) =>
+              (instance.ctx as any)[domain].transform(
+                inContext(instance, (editor: unknown) => {
+                  // K162: without its protection hooks a location must not offer any bot.
+                  if (domain === "agent" && (!instance.live || !isGuarded(instance))) return;
+                  callback(boundEditor(instance, editor));
+                }),
+              ),
+            );
+        }
+        if (property === "hook") {
+          return (name: string, callback: (event: unknown) => unknown) =>
+            register(async (instance) => {
+              await (instance.ctx as any)[domain].hook(name, inContext(instance, callback));
+              const before = isGuarded(instance);
+              instance.guards.add(`${domain}.${name}`);
+              if (!before && isGuarded(instance)) await instance.ctx.agent.reload();
+            });
+        }
+        if (property === "reload") {
+          return async () => {
+            await Promise.all(live().map((instance) => (instance.ctx as any)[domain].reload()));
+          };
+        }
+        const target = current()[domain];
+        const value = target[property];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  const domains: Record<string, unknown> = {
+    agent: shared("agent"),
+    skill: shared("skill"),
+    tool: shared("tool"),
+    permission: shared("permission"),
+    rpc: {
+      register: async (definition: unknown, handlers: Record<string, (...args: unknown[]) => unknown>) => {
+        await register(async (instance) => {
+          const bound = Object.fromEntries(
+            Object.entries(handlers).map(([name, handler]) => [name, boundAction(instance, handler)]),
+          );
+          const registration = await (instance.ctx as any).rpc.register(definition, bound);
+          instance.emit = (name, data) => registration.events.emit(name, data);
+        });
+        return {
+          events: {
+            emit: async (name: string, data: unknown) => {
+              await Promise.allSettled(live().map((instance) => instance.emit?.(name, data)));
+            },
+          },
+        };
+      },
+    },
+  };
+  return new Proxy({} as any, {
+    get: (_target, property) =>
+      typeof property === "string" && property in domains ? domains[property] : current()[property],
+  }) as Context;
+}
+
+/**
+ * OpenCode sets the plugin up once per open location, but all locations share the same agent, team
+ * and journal files. Exactly one core per data directory therefore owns the state and its locks;
+ * every location only attaches its registrations to that core.
+ */
+export function sharedSetup(dataKey: () => string, core: (ctx: Context) => Promise<unknown>) {
+  return async (ctx: Context): Promise<Cleanup> => {
+    const key = dataKey();
+    const instance: Instance = { ctx, live: true, guards: new Set() };
+    const existing = registry.get(key);
+    if (existing?.failed) {
+      throw new Error("Die Bots konnten nicht gestartet werden. Bitte OpenCode vollständig neu starten.");
+    }
+    const hub: Hub = existing ?? { instances: new Set(), attachments: [] };
+    const leave = () => {
+      instance.live = false;
+      hub.instances.delete(instance);
+      if (hub.instances.size === 0 && !hub.failed && registry.get(key) === hub) registry.delete(key);
+    };
+    hub.instances.add(instance);
+    try {
+      if (existing) {
+        // Never wait for a core that is still starting: it may itself be waiting for this location.
+        // Registrations it makes later reach this instance through `register`.
+        for (const attach of hub.attachments.slice()) await attach(instance);
+      } else {
+        registry.set(key, hub);
+        await caller.run(instance, () => core(createFacade(hub, instance)));
+      }
+    } catch (error) {
+      if (existing) {
+        leave();
+        throw error;
+      }
+      // W182/K165: locations that joined meanwhile lose their bots. Their running actions may still
+      // use this core, so no second one may start next to it.
+      const joined = Array.from(hub.instances);
+      if (joined.length > 1) hub.failed = true;
+      else registry.delete(key);
+      hub.instances.clear();
+      for (const item of joined) item.live = false;
+      await Promise.allSettled(joined.map(async (item) => item.ctx.agent.reload()));
+      throw error;
+    }
+    return leave;
+  };
+}

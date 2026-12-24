@@ -1,0 +1,31 @@
+{
+  "name": "open-code-bots",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts",
+    "./gui-experimental": "./plugin.toml"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.6.7"
+  },
+  "devDependencies": {
+    "oxlint": "^1.98.0",
+    "typescript": "^5.6.0",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "tar": "^8.1.9"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc -p gui/tsconfig.json --noEmit",
+    "lint": "oxlint src tests gui",
+    "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm test",
+    "test:host": "node scripts/host-smoke.mjs",
+    "check:whitespace": "node scripts/check-staged-whitespace.mjs"
+  },
+  "description": "Lokale Agenten- und Team-Leiste f\u00fcr OpenCode Desktop \u2013 Bots, Skills, Memory, Routinen und Teams."
+}

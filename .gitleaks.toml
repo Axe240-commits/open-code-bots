@@ -1,0 +1,8 @@
+# Secret-Scan-Konfiguration (gitleaks) — Standardregeln, keine projektweiten Ausnahmen.
+# Läuft als pre-commit-Hook (scripts/githooks/pre-commit) und in CI.
+
+[extend]
+useDefault = true
+
+# Bewusst keine [allowlist]: keine vollständigen Dateien und keine unverankerten Muster ausnehmen.
+# Echte Platzhalter in Doku/Beispielen werden so formuliert, dass die Standardregeln sie nicht als Secret erkennen.

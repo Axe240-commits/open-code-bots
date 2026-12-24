@@ -1,0 +1,1207 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { AVATARS } from "../src/avatars.js";
+import type { AgentView, TeamView } from "../src/types.js";
+
+vi.mock("@opencode/plugin", () => ({
+  default: {
+    defineWindow: (setup: (ctx: any) => void) => ({ half: "window", setup }),
+  },
+}));
+
+const repoRoot = path.resolve(import.meta.dirname, "..");
+
+function readToml(): Record<string, string> {
+  const text = fs.readFileSync(path.join(repoRoot, "plugin.toml"), "utf8");
+  const result: Record<string, string> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.match(/^([a-zA-Z_]+)\s*=\s*(.+)$/);
+    if (match) result[match[1]] = match[2];
+  }
+  return result;
+}
+
+describe("Psychoscript GUI manifest (OpenCode 2.6)", () => {
+  it("declares the OpenCode Bots manifest and points at an existing entry", () => {
+    const manifest = readToml();
+    expect(manifest.id).toBe('"agent-sidebar"');
+    expect(manifest.contract).toBe('"1.23"');
+    expect(manifest.entry).toBe('"gui/init.ts"');
+    expect(manifest.capabilities).toContain('"server-write"');
+    expect(manifest.capabilities).toContain('"workspace-write"');
+    expect(fs.existsSync(path.join(repoRoot, "gui/init.ts"))).toBe(true);
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+    expect(pkg.exports["."]).toBe("./src/index.ts");
+    expect(pkg.exports["./gui-experimental"]).toBe("./plugin.toml");
+    expect(fs.existsSync(path.join(repoRoot, "gui-experimental.cjs"))).toBe(false);
+  });
+
+  it("ships an animated SVG icon for every catalog avatar", () => {
+    for (const avatar of AVATARS) {
+      const file = path.join(repoRoot, "icons", `avatar-${avatar.id}.svg`);
+      expect(fs.existsSync(file)).toBe(true);
+      const svg = fs.readFileSync(file, "utf8");
+      expect(svg).toContain("<svg");
+      expect(svg).toContain('viewBox="0 0 40 40"');
+      expect(svg).toContain("animateTransform");
+      expect(svg).not.toMatch(/<script/i);
+    }
+  });
+});
+
+function agent(id: string, name: string): AgentView {
+  return {
+    id,
+    name,
+    emoji: "🤖",
+    avatar: "spark",
+    color: "#7aa2ff",
+    description: "Testagent",
+    task: "Aufgabe",
+    runPrompt: "Los",
+    model: null,
+    directory: null,
+    preset: "balanced",
+    customPermissions: { read: "allow", edit: "ask", shell: "ask", web: "allow", subagent: "ask", skill: "allow" },
+    skills: [],
+    customSkills: [],
+    memory: "",
+    routine: null,
+    templateId: "blank",
+    created: 1,
+    updated: 1,
+    sessionID: "ses-test",
+    sessionDirectory: null,
+    previousSessions: [],
+  };
+}
+
+function team(id: string, name: string, leadID: string): TeamView {
+  return {
+    id,
+    name,
+    emoji: "👥",
+    color: "#a78bfa",
+    description: "",
+    goal: "",
+    memberIDs: [leadID],
+    leadID,
+    directory: null,
+    created: 1,
+    updated: 1,
+    sessionID: null,
+    sessionDirectory: null,
+    memberSessions: {},
+    delegationSessions: [],
+  };
+}
+
+function makeSignal() {
+  return { Connect: () => ({ Disconnect: () => undefined }), Once: () => ({ Disconnect: () => undefined }), Wait: async () => undefined };
+}
+
+type FakeEditor = {
+  Text: () => string;
+  SetText: (text: string) => void;
+  Version: () => number;
+  Changed: { Connect: (fn: () => void) => { Disconnect: () => void } };
+};
+
+function makeEditor(initial = "", editors?: FakeEditor[]): FakeEditor {
+  let text = initial;
+  let version = 0;
+  const editor: FakeEditor = {
+    Text: () => text,
+    SetText: (next: string) => {
+      text = next;
+      version += 1;
+    },
+    Version: () => version,
+    Changed: { Connect: () => ({ Disconnect: () => undefined }) },
+  };
+  editors?.push(editor);
+  return editor;
+}
+
+type FakeRpcHandler = (input: any) => any | Promise<any>;
+type FakeHostOptions = {
+  agents?: AgentView[];
+  teams?: TeamView[];
+  skills?: Array<{ id: string; name: string; description: string }>;
+  models?: Array<{ providerID: string; id: string; name: string; variants: string[] }>;
+  rpc?: Record<string, FakeRpcHandler>;
+  confirm?: () => Promise<boolean>;
+  select?: (opts: any) => Promise<string | null>;
+  menu?: (opts: any) => Promise<string | null>;
+  workspace?: Partial<{ pickFile: () => Promise<string[] | null>; pickDirectory: () => Promise<string | null>; saveFile: (name: string, content: string) => Promise<boolean> }>;
+  sessionGet?: (sessionID: string, server?: string) => any;
+  repairs?: Array<{ kind: string; id: string; label: string; agentId?: string; teamId?: string; txId?: string }>;
+  list?: (data: any) => any;
+};
+
+function installTaskStub() {
+  (globalThis as any).task = {
+    wait: () => new Promise(() => undefined),
+    spawn: (fn: (...args: any[]) => any, ...args: any[]) => fn(...args),
+    defer: (fn: (...args: any[]) => any, ...args: any[]) => fn(...args),
+    delay: () => undefined,
+    cancel: () => undefined,
+    signal: new AbortController().signal,
+  };
+}
+
+function setupFakeHost(options: FakeHostOptions = {}) {
+  let version = 0;
+  const data = {
+    agents: options.agents ?? [agent("agent-alpha", "Alpha")],
+    teams: options.teams ?? [team("team-alpha", "Alpha-Team", "agent-alpha")],
+    meta: { skills: options.skills ?? [], models: options.models ?? [], defaultDirectory: "/tmp/work" },
+    repairs: options.repairs ?? [],
+  };
+  const opened: string[] = [];
+  const openSpecs: any[] = [];
+  const calls: string[] = [];
+  const rpcCalls: Array<{ method: string; input: any }> = [];
+  const panels: any[] = [];
+  const dialogs: any[] = [];
+  const commands: any[] = [];
+  const menuItems: any[] = [];
+  const titlebar: any[] = [];
+  const editors: FakeEditor[] = [];
+  const toasts: Array<{ title: string; description?: string; variant?: string }> = [];
+  const notifications: any[] = [];
+  const dialogCalls: Array<{ method: string; args: any[] }> = [];
+  const workspaceCalls: Array<{ method: string; args: any[] }> = [];
+  const sessionLookups: Array<{ sessionID: string; server?: string }> = [];
+  const eventSubscriptions: Array<{ prefix: string; options: any }> = [];
+  const eventCallbacks = new Map<string, Array<(event: any) => void>>();
+  const requestCalls: Array<{ method: string; path: string; body?: any; options?: any }> = [];
+  let menuHandler = options.menu ?? (async () => null);
+
+  const eventSignal = (prefix: string, optionsArg?: any) => {
+    eventSubscriptions.push({ prefix, options: optionsArg });
+    return {
+      Connect: (callback: (event: any) => void) => {
+        const list = eventCallbacks.get(prefix) ?? [];
+        list.push(callback);
+        eventCallbacks.set(prefix, list);
+        return { Disconnect: () => undefined };
+      },
+      Once: (_callback: (event: any) => void) => ({ Disconnect: () => undefined }),
+      Wait: async () => undefined,
+    };
+  };
+
+  const defaultRpc: Record<string, FakeRpcHandler> = {
+    save: (input) => ({ id: input?.id ?? "agent-new", ...input?.input }),
+    saveTeam: (input) => ({ id: input?.id ?? "team-new", ...input?.input }),
+    newChat: () => ({ sessionID: "session-new", directory: "/tmp/work" }),
+    ensureSession: () => ({ sessionID: "session-new", directory: "/tmp/work" }),
+    run: () => ({ sessionID: "session-new", directory: "/tmp/work" }),
+    runTeam: () => ({ sessionID: "team-session-new", directory: "/tmp/work" }),
+    teamSession: () => ({ sessionID: "team-session-new", directory: "/tmp/work" }),
+    getTeamBoard: () => ({ board: "Standard-Board", messages: "Standard-Nachrichten" }),
+    setTeamBoard: (input) => ({ board: input?.board ?? "", messages: "" }),
+    listChats: () => ({ chats: [] }),
+    exportAgent: () => ({ filename: "agent.json", data: "{}" }),
+    importAgent: () => ({ id: "agent-imported", name: "Importiert" }),
+    importFile: () => ({ id: "agent-imported", name: "Importiert" }),
+  };
+
+  const ctx: any = {
+    id: "agent-sidebar",
+    half: "window",
+    contract: "1.23",
+    options: {},
+    CreateSignal: () => ({
+      Version: () => version,
+      Fire: () => {
+        version += 1;
+      },
+      Connect: makeSignal().Connect,
+      Once: makeSignal().Once,
+      Wait: makeSignal().Wait,
+    }),
+    CreateEditor: (initial = "") => makeEditor(initial, editors),
+    BindHotState: () => undefined,
+    GetService: (name: string) => {
+      if (name === "Server") {
+        return {
+          RpcAsync: async (_rpc: string, method: string, input: any = {}) => {
+            calls.push(method);
+            rpcCalls.push({ method, input });
+            if (method === "list") {
+              const override = options.list ? await options.list(data) : undefined;
+              if (override !== undefined) return override;
+              return { ok: true, status: 200, json: { output: data }, text: "" };
+            }
+            const handler = options.rpc?.[method] ?? defaultRpc[method];
+            if (!handler) return { ok: true, status: 200, json: { output: {} }, text: "" };
+            const result = await handler(input);
+            if (result && typeof result === "object" && typeof result.ok === "boolean") return result;
+            return { ok: true, status: 200, json: { output: result }, text: "" };
+          },
+          RequestAsync: async (method: string, path: string, body?: any, requestOptions?: any) => {
+            requestCalls.push({ method, path, body, options: requestOptions });
+            return { ok: true, status: 200, json: {}, text: "" };
+          },
+          OnEvent: (prefix: string, eventOptions?: any) => eventSignal(prefix, eventOptions),
+          Connected: makeSignal(),
+        };
+      }
+      if (name === "Sessions") {
+        return {
+          Get: (sessionID: string, server?: string) => {
+            sessionLookups.push({ sessionID, server });
+            return options.sessionGet ? options.sessionGet(sessionID, server) : null;
+          },
+          Routed: () => null,
+          Changed: makeSignal(),
+          RoutedChanged: makeSignal(),
+        };
+      }
+      if (name === "Tabs") {
+        return {
+          Open: (spec: any) => {
+            opened.push(spec.sessionId);
+            openSpecs.push(spec);
+            return "tab-1";
+          },
+        };
+      }
+      if (name === "Layout") {
+        return {
+          PanelState: () => "closed",
+          TogglePanel: (panelId: string, opts: any) => dialogCalls.push({ method: "TogglePanel", args: [panelId, opts] }),
+          OpenPanel: (panelId: string, opts: any) => dialogCalls.push({ method: "OpenPanel", args: [panelId, opts] }),
+        };
+      }
+      if (name === "Dialog") {
+        return {
+          Open: (id: string) => {
+            dialogCalls.push({ method: "Open", args: [id] });
+          },
+          Close: () => {
+            dialogCalls.push({ method: "Close", args: [] });
+          },
+          ConfirmAsync: async (opts: any) => {
+            dialogCalls.push({ method: "ConfirmAsync", args: [opts] });
+            return options.confirm ? options.confirm() : false;
+          },
+          SelectAsync: async (opts: any) => {
+            dialogCalls.push({ method: "SelectAsync", args: [opts] });
+            return options.select ? options.select(opts) : null;
+          },
+        };
+      }
+      if (name === "Toast") {
+        return {
+          Show: (spec: any) => {
+            toasts.push(spec);
+            return { Dismiss: () => undefined, Update: () => undefined };
+          },
+        };
+      }
+      if (name === "Menu") {
+        return {
+          OpenAsync: async (spec: any) => {
+            dialogCalls.push({ method: "MenuOpenAsync", args: [spec] });
+            return menuHandler(spec);
+          },
+        };
+      }
+      if (name === "Notifications") {
+        return {
+          Notify: (spec: any) => {
+            notifications.push(spec);
+          },
+        };
+      }
+      if (name === "Workspace") {
+        return {
+          PickFileAsync: async (...args: any[]) => {
+            workspaceCalls.push({ method: "PickFile", args });
+            return options.workspace?.pickFile ? options.workspace.pickFile() : null;
+          },
+          PickDirectoryAsync: async (...args: any[]) => {
+            workspaceCalls.push({ method: "PickDirectory", args });
+            return options.workspace?.pickDirectory ? options.workspace.pickDirectory() : null;
+          },
+          SaveFileAsAsync: async (...args: any[]) => {
+            workspaceCalls.push({ method: "SaveFile", args });
+            return options.workspace?.saveFile ? options.workspace.saveFile(args[0], args[1]) : false;
+          },
+        };
+      }
+      throw new Error(`unexpected service ${name}`);
+    },
+    AddPanel: (spec: any) => {
+      panels.push(spec);
+      return { Withdraw: () => undefined, Refresh: () => undefined };
+    },
+    AddDialog: (spec: any) => {
+      dialogs.push(spec);
+      return { Withdraw: () => undefined, Refresh: () => undefined };
+    },
+    AddCommand: (spec: any) => {
+      commands.push(spec);
+      return { Withdraw: () => undefined, Refresh: () => undefined };
+    },
+    AddMenuItem: (spec: any) => {
+      menuItems.push(spec);
+      return { Withdraw: () => undefined, Refresh: () => undefined };
+    },
+    AddTitlebarItem: (spec: any) => {
+      titlebar.push(spec);
+      return { Withdraw: () => undefined, Refresh: () => undefined };
+    },
+  };
+
+  const view = {
+    dark: false,
+    reducedMotion: false,
+    Memo: (_key: string, _version: string, build: () => any) => build(),
+    Handler: (fn: any) => fn,
+  };
+  const props = {
+    sessionId: "ses-test",
+    directory: "/tmp/work",
+    active: true,
+    placement: "side",
+    width: 400,
+    height: 700,
+  };
+  return {
+    ctx,
+    view,
+    props,
+    data,
+    panels,
+    dialogs,
+    commands,
+    menuItems,
+    titlebar,
+    editors,
+    opened,
+    openSpecs,
+    calls,
+    rpcCalls,
+    toasts,
+    notifications,
+    dialogCalls,
+    workspaceCalls,
+    sessionLookups,
+    eventSubscriptions,
+    requestCalls,
+    emitEvent(prefix: string, event: any) {
+      for (const callback of eventCallbacks.get(prefix) ?? []) callback(event);
+    },
+    setMenuHandler(handler: (opts: any) => Promise<string | null>) {
+      menuHandler = handler;
+    },
+  };
+}
+
+async function loadGui(): Promise<any> {
+  const modulePath = "../gui/init.js";
+  const mod = await import(/* @vite-ignore */ modulePath);
+  return mod.default;
+}
+
+async function flushPromises(times = 4): Promise<void> {
+  for (let i = 0; i < times; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function findButton(host: any, text: string): any {
+  const tree = host.panels[0].render(host.view, host.props);
+  const node = collect(tree).find(
+    (item) =>
+      (item.type === "button" && item.args?.[0]?.text === text) ||
+      (item.type === "iconButton" && item.args?.[0]?.label === text) ||
+      ((item.type === "frame" || item.type === "box") && item.args?.[0]?.label === text),
+  );
+  if (!node) throw new Error(`control not found: ${text}`);
+  return node.args[0];
+}
+
+function collect(node: any, out: any[] = []): any[] {
+  if (!node || typeof node !== "object") return out;
+  if (Array.isArray(node)) {
+    for (const child of node) collect(child, out);
+    return out;
+  }
+  if (typeof node.type === "string") out.push(node);
+  for (const arg of node.args ?? []) {
+    collect(arg, out);
+  }
+  return out;
+}
+
+describe("Psychoscript GUI smoke test", () => {
+  it("registers panel, command, menu, titlebar and dialog and renders list, templates and editor", async () => {
+    const modulePath = "../gui/init.js";
+    const { default: gui } = await import(/* @vite-ignore */ modulePath);
+    const host = setupFakeHost();
+    (globalThis as any).task = {
+      wait: () => new Promise(() => undefined),
+      spawn: (fn: (...args: any[]) => any, ...args: any[]) => fn(...args),
+      defer: (fn: (...args: any[]) => any, ...args: any[]) => fn(...args),
+      delay: () => undefined,
+      cancel: () => undefined,
+      signal: new AbortController().signal,
+    };
+    gui.setup(host.ctx);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.panels).toHaveLength(1);
+    expect(host.commands.map((item) => item.id)).toContain("open");
+    expect(host.menuItems.map((item) => item.id)).toContain("agents");
+    expect(host.titlebar.map((item) => item.id)).toContain("agents");
+    expect(host.dialogs.map((item) => item.id)).toContain("skill-editor");
+    expect(host.calls).toContain("list");
+
+    const panel = host.panels[0];
+    const tree = panel.render(host.view, host.props);
+    expect(JSON.stringify(tree)).toContain("Alpha");
+
+    const tabsNode = collect(tree).find((node) => node.type === "tabs");
+    expect(tabsNode).toBeTruthy();
+    tabsNode.args[0].onChange({ value: "teams" });
+    const teamsTree = panel.render(host.view, host.props);
+    expect(JSON.stringify(teamsTree)).toContain("Alpha-Team");
+    collect(teamsTree)
+      .find((node) => node.type === "tabs")
+      .args[0].onChange({ value: "agents" });
+
+    const agentsTree = panel.render(host.view, host.props);
+    const newAgent = collect(agentsTree).find((node) => node.type === "iconButton" && node.args[0]?.label === "Neuer Agent");
+    expect(newAgent).toBeTruthy();
+    newAgent.args[0].onPress();
+    const templatesTree = panel.render(host.view, host.props);
+    expect(JSON.stringify(templatesTree)).toContain("Vorlage wählen");
+
+    const templateNode = collect(templatesTree).find((node) => node.type === "frame" && node.args[0]?.label === "Vorlage Team-Lead");
+    expect(templateNode).toBeTruthy();
+    templateNode.args[0].onPress();
+    const editorTree = panel.render(host.view, host.props);
+    expect(JSON.stringify(editorTree)).toContain("Neuer Agent");
+    expect(JSON.stringify(editorTree)).toContain("Aufgabe / System-Prompt");
+  });
+});
+
+describe("Psychoscript GUI actions (H23/W53/W54/W56)", () => {
+  it("saves an edited agent with the expected payload and shows failures inline", async () => {
+    const gui = await loadGui();
+    const saved: any[] = [];
+    const host = setupFakeHost({
+      rpc: {
+        save: (input) => {
+          saved.push(input);
+          return { id: input.id, ...input.input };
+        },
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+
+    findButton(host, "Details").onPress();
+    const nameEditor = host.editors.find((editor: any) => editor.Text() === "Alpha");
+    expect(nameEditor).toBeTruthy();
+    nameEditor!.SetText("Alpha Neu");
+    findButton(host, "Speichern").onPress();
+    await flushPromises();
+    expect(saved).toHaveLength(1);
+    expect(saved[0].id).toBe("agent-alpha");
+    expect(saved[0].input.name).toBe("Alpha Neu");
+    expect(saved[0]).toHaveProperty("memoryBase");
+    expect(host.toasts.some((toast: any) => toast.title === "Agent gespeichert")).toBe(true);
+    expect(JSON.stringify(host.panels[0].render(host.view, host.props))).toContain("Agenten");
+
+    // Failure keeps the editor open and shows the RPC error.
+    const failing = setupFakeHost({
+      rpc: {
+        save: () => ({ ok: false, status: 500, json: { message: "Speichern kaputt" }, text: "Speichern kaputt" }),
+      },
+    });
+    installTaskStub();
+    gui.setup(failing.ctx);
+    await flushPromises();
+    findButton(failing, "Details").onPress();
+    failing.editors.find((editor: any) => editor.Text() === "Alpha")!.SetText("Kaputt");
+    findButton(failing, "Speichern").onPress();
+    await flushPromises();
+    expect(JSON.stringify(failing.panels[0].render(failing.view, failing.props))).toContain("Speichern kaputt");
+    expect(JSON.stringify(failing.panels[0].render(failing.view, failing.props))).toContain("Agent bearbeiten");
+  });
+
+  it("opens and creates chats on the local server and surfaces chat errors", async () => {
+    const gui = await loadGui();
+    const host = setupFakeHost({
+      rpc: {
+        newChat: () => ({ sessionID: "session-new", directory: "/tmp/work" }),
+        ensureSession: () => ({ sessionID: "session-open", directory: "/tmp/work" }),
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    findButton(host, "Neuer Chat").onPress();
+    await flushPromises();
+    expect(host.rpcCalls.some((item) => item.method === "newChat" && item.input.id === "agent-alpha")).toBe(true);
+    expect(host.opened).toContain("session-new");
+    expect(host.openSpecs[0]).toMatchObject({ sessionId: "session-new", server: "local" });
+    expect(host.toasts.some((toast: any) => toast.title === "Neuer Chat")).toBe(true);
+
+    const failing = setupFakeHost({
+      rpc: {
+        newChat: () => ({ ok: false, status: 500, json: { message: "Chat kaputt" }, text: "Chat kaputt" }),
+      },
+    });
+    installTaskStub();
+    gui.setup(failing.ctx);
+    await flushPromises();
+    findButton(failing, "Neuer Chat").onPress();
+    await flushPromises();
+    expect(failing.toasts.some((toast: any) => toast.variant === "error" && toast.description === "Chat kaputt")).toBe(true);
+  });
+
+  it("loads the team board without accepting stale answers and saves the board with its base", async () => {
+    const gui = await loadGui();
+    const boardRequests: Array<{ id: string; resolve: (value: any) => void }> = [];
+    const host = setupFakeHost({
+      teams: [
+        { ...team("team-a", "Team A", "agent-alpha") },
+        { ...team("team-b", "Team B", "agent-alpha") },
+      ],
+      rpc: {
+        getTeamBoard: (input) =>
+          new Promise((resolve) => {
+            boardRequests.push({ id: input.id, resolve });
+          }),
+        setTeamBoard: (input) => ({ board: input.board, messages: "" }),
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    const tree = host.panels[0].render(host.view, host.props);
+    const tabs = collect(tree).find((node) => node.type === "tabs");
+    tabs.args[0].onChange({ value: "teams" });
+    findButton(host, "Team Team A bearbeiten").onPress();
+    await flushPromises();
+    expect(boardRequests.map((item) => item.id)).toEqual(["team-a"]);
+    // Open Team B before Team A's board response arrives.
+    findButton(host, "Zurück").onPress();
+    findButton(host, "Team Team B bearbeiten").onPress();
+    await flushPromises();
+    expect(boardRequests.map((item) => item.id)).toEqual(["team-a", "team-b"]);
+    boardRequests[1].resolve({ board: "Board B", messages: "Nachrichten B" });
+    await flushPromises();
+    boardRequests[0].resolve({ board: "Board A", messages: "Nachrichten A" });
+    await flushPromises();
+    const editorText = JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(editorText).toContain("Nachrichten B");
+    expect(editorText).not.toContain("Nachrichten A");
+    expect(host.editors.some((item: any) => item.Text() === "Board B")).toBe(true);
+    expect(host.editors.some((item: any) => item.Text() === "Board A")).toBe(false);
+    const boardEditor = host.editors.find((item: any) => item.Text() === "Board B");
+    expect(boardEditor).toBeTruthy();
+    boardEditor!.SetText("Board B neu");
+    findButton(host, "Team-Board speichern").onPress();
+    await flushPromises();
+    const setCall = host.rpcCalls.find((item) => item.method === "setTeamBoard");
+    expect(setCall?.input).toMatchObject({ id: "team-b", board: "Board B neu", base: "Board B" });
+  });
+
+  it("preserves interval and timezone triggers when only unrelated fields are edited (W53)", async () => {
+    const gui = await loadGui();
+    const saved: any[] = [];
+    const intervalAgent = {
+      ...agent("agent-interval", "Intervall"),
+      routine: {
+        enabled: true,
+        trigger: { type: "every" as const, every: "2 hours", tz: "Europe/Berlin" },
+        prompt: "Alle zwei Stunden",
+        automationId: "aut-1",
+        status: "active",
+      },
+    };
+    const cronAgent = {
+      ...agent("agent-cron", "Cron"),
+      routine: {
+        enabled: true,
+        trigger: { type: "cron" as const, cron: "15 6 * * *", tz: "UTC" },
+        prompt: "Cron Prompt",
+        automationId: "aut-2",
+        status: "active",
+      },
+    };
+    const host = setupFakeHost({
+      agents: [intervalAgent, cronAgent],
+      rpc: {
+        save: (input) => {
+          saved.push(input);
+          return { id: input.id, ...input.input };
+        },
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+
+    const trees = () => host.panels[0].render(host.view, host.props);
+    const detailButtons = collect(trees()).filter((node) => node.type === "button" && node.args[0]?.text === "Details");
+    detailButtons[0].args[0].onPress();
+    host.editors.find((item: any) => item.Text() === "Intervall")!.SetText("Intervall Neu");
+    findButton(host, "Speichern").onPress();
+    await flushPromises();
+    expect(saved[0].input.routine.trigger).toEqual({ type: "every", every: "2 hours", tz: "Europe/Berlin" });
+
+    const detailButtons2 = collect(trees()).filter((node) => node.type === "button" && node.args[0]?.text === "Details");
+    detailButtons2[1].args[0].onPress();
+    host.editors.find((item: any) => item.Text() === "Cron")!.SetText("Cron Neu");
+    findButton(host, "Speichern").onPress();
+    await flushPromises();
+    expect(saved[1].input.routine.trigger).toEqual({ type: "cron", cron: "15 6 * * *", tz: "UTC" });
+  });
+
+  it("subscribes to events only on the local server and uses the payload request id for notifications (W56)", async () => {
+    const gui = await loadGui();
+    const host = setupFakeHost({
+      agents: [{ ...agent("agent-alpha", "Alpha"), sessionID: "session-shared" }],
+      teams: [],
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    expect(host.eventSubscriptions.length).toBeGreaterThanOrEqual(3);
+    for (const subscription of host.eventSubscriptions) {
+      expect(subscription.options).toMatchObject({ server: "local" });
+      expect(subscription.options.allServers).toBeUndefined();
+    }
+    host.emitEvent("permission.asked", {
+      type: "permission.asked",
+      serverId: "local",
+      data: { id: "per-1", sessionID: "session-shared", action: "shell", resources: ["rm"] },
+    });
+    host.emitEvent("permission.asked", {
+      type: "permission.asked",
+      serverId: "local",
+      data: { id: "per-2", sessionID: "session-shared", action: "shell", resources: ["rm"] },
+    });
+    await flushPromises();
+    expect(host.notifications.map((item: any) => item.id)).toEqual(["as-perm-per-1", "as-perm-per-2"]);
+    expect(host.notifications[0].server).toBe("local");
+    expect(host.notifications[0].sessionId).toBe("session-shared");
+    // session lookup is bound to the local server as well
+    const tree = host.panels[0].render(host.view, host.props);
+    expect(tree).toBeTruthy();
+    expect(host.sessionLookups.every((item) => item.server === "local")).toBe(true);
+  });
+});
+
+function makeSaved(base: AgentView, name: string): AgentView {
+  return { ...base, name };
+}
+
+
+describe("Psychoscript GUI review-8 coverage (W64/W65/H24/H26)", () => {
+  it("opens an existing chat via ensureSession and surfaces failures", async () => {
+    const gui = await loadGui();
+    const host = setupFakeHost({
+      rpc: { ensureSession: () => ({ sessionID: "session-existing", directory: "/tmp/work" }) },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    findButton(host, "Alpha öffnen").onPress();
+    await flushPromises();
+    expect(host.rpcCalls.some((item) => item.method === "ensureSession" && item.input.id === "agent-alpha")).toBe(true);
+    expect(host.openSpecs[0]).toMatchObject({ sessionId: "session-existing", server: "local" });
+
+    const failing = setupFakeHost({
+      rpc: { ensureSession: () => ({ ok: false, status: 500, json: { message: "Chat weg" }, text: "Chat weg" }) },
+    });
+    installTaskStub();
+    gui.setup(failing.ctx);
+    await flushPromises();
+    findButton(failing, "Alpha öffnen").onPress();
+    await flushPromises();
+    expect(failing.toasts.some((toast: any) => toast.variant === "error" && toast.description === "Chat weg")).toBe(true);
+  });
+
+  it("keeps the board editor disabled after a failed load, retries and surfaces save conflicts", async () => {
+    const gui = await loadGui();
+    let boardCalls = 0;
+    let saveCalls = 0;
+    const host = setupFakeHost({
+      teams: [team("team-a", "Team A", "agent-alpha")],
+      rpc: {
+        getTeamBoard: () => {
+          boardCalls += 1;
+          if (boardCalls === 1) return { ok: false, status: 500, json: { message: "Board-Laden kaputt" }, text: "Board-Laden kaputt" };
+          return { board: "Board gut", messages: "Nachricht gut" };
+        },
+        setTeamBoard: (input) => {
+          saveCalls += 1;
+          if (saveCalls === 1) return { ok: false, status: 409, json: { message: "Board-Konflikt" }, text: "Board-Konflikt" };
+          return { board: input.board, messages: "" };
+        },
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    const tabs = collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs");
+    tabs.args[0].onChange({ value: "teams" });
+    findButton(host, "Team Team A bearbeiten").onPress();
+    await flushPromises();
+    let tree = collect(host.panels[0].render(host.view, host.props));
+    expect(JSON.stringify(tree)).toContain("Board-Laden kaputt");
+    const boardField = () => collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "field" && node.args[0]?.multiline && node.args[0]?.mono);
+    expect(boardField().args[0].disabled).toBe(true);
+    expect(collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "button" && node.args[0]?.text === "Team-Board speichern").args[0].disabled).toBe(true);
+
+    findButton(host, "Erneut laden").onPress();
+    await flushPromises();
+    expect(boardField().args[0].disabled).toBe(false);
+    const boardEditor = host.editors.find((item: any) => item.Text() === "Board gut");
+    expect(boardEditor).toBeTruthy();
+    boardEditor!.SetText("Board neu");
+    findButton(host, "Team-Board speichern").onPress();
+    await flushPromises();
+    expect(JSON.stringify(collect(host.panels[0].render(host.view, host.props)))).toContain("Board-Konflikt");
+    findButton(host, "Team-Board speichern").onPress();
+    await flushPromises();
+    const saveCallsList = host.rpcCalls.filter((item) => item.method === "setTeamBoard");
+    expect(saveCallsList).toHaveLength(2);
+    expect(saveCallsList[1].input).toMatchObject({ id: "team-a", board: "Board neu", base: "Board gut" });
+    expect(host.toasts.some((toast: any) => toast.title === "Team-Board gespeichert")).toBe(true);
+    expect(JSON.stringify(host.panels[0].render(host.view, host.props))).not.toContain("Board-Konflikt");
+  });
+
+  it("ignores delayed save success or failure responses after switching to another editor (W64)", async () => {
+    const gui = await loadGui();
+    const alpha = agent("agent-alpha", "Alpha");
+    const beta = agent("agent-beta", "Beta");
+    let resolveSave: (value: any) => void = () => undefined;
+    let rejectSave: (value: any) => void = () => undefined;
+    let pendingMode: "resolve" | "fail" = "resolve";
+    const host = setupFakeHost({
+      agents: [alpha, beta],
+      teams: [],
+      rpc: {
+        save: () =>
+          new Promise((resolve) => {
+            if (pendingMode === "resolve") resolveSave = resolve;
+            else rejectSave = resolve;
+          }),
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props))
+      .filter((node) => node.type === "button" && node.args[0]?.text === "Details")[0]
+      .args[0].onPress();
+    findButton(host, "Speichern").onPress();
+    await flushPromises();
+    findButton(host, "Zurück").onPress();
+    collect(host.panels[0].render(host.view, host.props))
+      .filter((node) => node.type === "button" && node.args[0]?.text === "Details")[1]
+      .args[0].onPress();
+    resolveSave({ ok: true, status: 200, json: { output: makeSaved(alpha, "Alpha Neu") }, text: "" });
+    await flushPromises();
+    expect(host.editors.some((item: any) => item.Text() === "Beta")).toBe(true);
+    expect(JSON.stringify(host.panels[0].render(host.view, host.props))).toContain("Agent bearbeiten");
+    expect(host.toasts.some((toast: any) => toast.title === "Agent gespeichert")).toBe(false);
+
+    pendingMode = "fail";
+    findButton(host, "Speichern").onPress();
+    await flushPromises();
+    findButton(host, "Zurück").onPress();
+    collect(host.panels[0].render(host.view, host.props))
+      .filter((node) => node.type === "button" && node.args[0]?.text === "Details")[0]
+      .args[0].onPress();
+    rejectSave({ ok: false, status: 500, json: { message: "Verspäteter Fehler" }, text: "Verspäteter Fehler" });
+    await flushPromises();
+    const text = JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(text).not.toContain("Verspäteter Fehler");
+    expect(host.editors.some((item: any) => item.Text() === "Alpha")).toBe(true);
+  });
+
+  it("shows open repair cases from list even when no agent record exists (H26)", async () => {
+    const gui = await loadGui();
+    const host = setupFakeHost({
+      agents: [],
+      teams: [],
+      repairs: [{ kind: "routine", id: "tx-orphan", agentId: "bot-orphan", label: "Offener Routine-Reparaturfall tx-orphan (Agent bot-orphan)" }],
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    const text = JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(text).toContain("Offene Reparaturfälle");
+    expect(text).toContain("tx-orphan");
+  });
+});
+
+function findDialogButton(host: any, dialogId: string, text: string): any {
+  const dialog = host.dialogs.find((item: any) => item.id === dialogId);
+  if (!dialog) throw new Error(`dialog not found: ${dialogId}`);
+  const node = collect(dialog.render()).find(
+    (item) =>
+      (item.type === "button" && item.args?.[0]?.text === text) ||
+      (item.type === "iconButton" && item.args?.[0]?.label === text),
+  );
+  if (!node) throw new Error(`dialog control not found: ${text}`);
+  return node.args[0];
+}
+
+describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
+  it("clears stale board errors after a successful retry and documents loading states", async () => {
+    const gui = await loadGui();
+    let loadCount = 0;
+    const host = setupFakeHost({
+      teams: [team("team-a", "Team A", "agent-alpha")],
+      rpc: {
+        getTeamBoard: () => {
+          loadCount += 1;
+          if (loadCount === 1) return { ok: false, status: 500, json: { message: "Alt geladen kaputt" }, text: "Alt geladen kaputt" };
+          return { board: "Board gut", messages: "Nachricht gut" };
+        },
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "teams" });
+    findButton(host, "Team Team A bearbeiten").onPress();
+    await flushPromises();
+    let text = JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(text).toContain("Alt geladen kaputt");
+    findButton(host, "Erneut laden").onPress();
+    await flushPromises();
+    text = JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(text).not.toContain("Alt geladen kaputt");
+    expect(host.editors.some((item: any) => item.Text() === "Board gut")).toBe(true);
+  });
+
+  it("ignores a stale board load error and delayed board save results after navigation", async () => {
+    const gui = await loadGui();
+    let resolveA: (value: any) => void = () => undefined;
+    let rejectA: (value: any) => void = () => undefined;
+    let resolveBoardSave: (value: any) => void = () => undefined;
+    let boardSaveCalls = 0;
+    const host = setupFakeHost({
+      teams: [team("team-a", "Team A", "agent-alpha"), team("team-b", "Team B", "agent-alpha")],
+      rpc: {
+        getTeamBoard: (input) => {
+          if (input.id === "team-a") {
+            return new Promise((resolve, reject) => {
+              // First call is used for the delayed success/error test below.
+              if (rejectA) {
+                resolveA = resolve;
+                rejectA = reject;
+              } else resolve({ board: "Board A", messages: "" });
+              rejectA = reject;
+            });
+          }
+          return { board: "Board B", messages: "Nachrichten B" };
+        },
+        setTeamBoard: () =>
+          new Promise((resolve) => {
+            boardSaveCalls += 1;
+            resolveBoardSave = resolve;
+          }),
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "teams" });
+    findButton(host, "Team Team A bearbeiten").onPress();
+    await flushPromises();
+    // Navigate away before Team A's delayed error answer arrives.
+    findButton(host, "Zurück").onPress();
+    findButton(host, "Team Team B bearbeiten").onPress();
+    await flushPromises();
+    rejectA({ ok: false, status: 500, json: { message: "Verspäteter Board-Fehler" }, text: "Verspäteter Board-Fehler" });
+    await flushPromises();
+    let text = JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(text).not.toContain("Verspäteter Board-Fehler");
+    expect(host.editors.some((item: any) => item.Text() === "Board B")).toBe(true);
+
+    // Start a delayed board save for Team B, then leave the editor before it resolves.
+    findButton(host, "Team-Board speichern").onPress();
+    await flushPromises();
+    expect(boardSaveCalls).toBe(1);
+    findButton(host, "Zurück").onPress();
+    resolveBoardSave({ board: "Board B gespeichert", messages: "" });
+    await flushPromises();
+    text = JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(text).not.toContain("Team-Board gespeichert");
+    expect(host.toasts.some((toast: any) => toast.title === "Team-Board gespeichert")).toBe(false);
+    void resolveA;
+  });
+
+  it("ignores a delayed failed board save response after navigation and clears nothing globally", async () => {
+    const gui = await loadGui();
+    let rejectSave: (value: any) => void = () => undefined;
+    const host = setupFakeHost({
+      teams: [team("team-a", "Team A", "agent-alpha"), team("team-b", "Team B", "agent-alpha")],
+      rpc: {
+        getTeamBoard: (input) => ({ board: `Board ${input.id}`, messages: "" }),
+        setTeamBoard: () =>
+          new Promise((_resolve, reject) => {
+            rejectSave = reject;
+          }),
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "teams" });
+    findButton(host, "Team Team A bearbeiten").onPress();
+    await flushPromises();
+    findButton(host, "Team-Board speichern").onPress();
+    await flushPromises();
+    findButton(host, "Zurück").onPress();
+    rejectSave({ ok: false, status: 409, json: { message: "Verspäteter Board-Speicherfehler" }, text: "Verspäteter Board-Speicherfehler" });
+    await flushPromises();
+    const text = JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(text).not.toContain("Verspäteter Board-Speicherfehler");
+    expect(host.toasts.some((toast: any) => String(toast.description ?? "").includes("Verspäteter"))).toBe(false);
+  });
+
+  it("ignores delayed team save success and failure after leaving the team editor", async () => {
+    const gui = await loadGui();
+    let resolveSave: (value: any) => void = () => undefined;
+    let rejectSave: (value: any) => void = () => undefined;
+    let mode: "resolve" | "reject" = "resolve";
+    let calls = 0;
+    const host = setupFakeHost({
+      teams: [team("team-a", "Team A", "agent-alpha")],
+      rpc: {
+        saveTeam: () =>
+          new Promise((resolve, reject) => {
+            calls += 1;
+            if (mode === "resolve") resolveSave = resolve;
+            else rejectSave = reject;
+          }),
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "teams" });
+    findButton(host, "Team Team A bearbeiten").onPress();
+    await flushPromises();
+    findButton(host, "Speichern").onPress();
+    await flushPromises();
+    findButton(host, "Zurück").onPress();
+    resolveSave({ id: "team-a", name: "Team A Neu", memberIDs: ["agent-alpha"], leadID: "agent-alpha" });
+    await flushPromises();
+    expect(calls).toBe(1);
+    expect(host.toasts.some((toast: any) => toast.title === "Team gespeichert")).toBe(false);
+    expect(JSON.stringify(host.panels[0].render(host.view, host.props))).toContain("Team A");
+
+    mode = "reject";
+    findButton(host, "Team Team A bearbeiten").onPress();
+    await flushPromises();
+    findButton(host, "Speichern").onPress();
+    await flushPromises();
+    findButton(host, "Zurück").onPress();
+    rejectSave({ ok: false, status: 500, json: { message: "Verspäteter Team-Fehler" }, text: "Verspäteter Team-Fehler" });
+    await flushPromises();
+    expect(calls).toBe(2);
+    expect(JSON.stringify(host.panels[0].render(host.view, host.props))).not.toContain("Verspäteter Team-Fehler");
+    expect(host.toasts.some((toast: any) => toast.description === "Verspäteter Team-Fehler")).toBe(false);
+  });
+
+  it("validates the skill dialog, edits a custom skill and saves it in the payload", async () => {
+    const gui = await loadGui();
+    const saved: any[] = [];
+    const host = setupFakeHost({
+      rpc: {
+        save: (input) => {
+          saved.push(input);
+          return { id: input.id, ...input.input };
+        },
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    findButton(host, "Details").onPress();
+    findButton(host, "Eigenen Skill hinzufügen").onPress();
+    expect(host.dialogCalls.some((call: any) => call.method === "Open" && call.args[0] === "skill-editor")).toBe(true);
+    // Empty name is rejected and the dialog stays open.
+    host.editors[19].SetText("Inhalt");
+    findDialogButton(host, "skill-editor", "Übernehmen").onPress();
+    expect(host.toasts.some((toast: any) => toast.variant === "error" && /Namen/.test(toast.description))).toBe(true);
+    expect(host.dialogCalls.some((call: any) => call.method === "Close")).toBe(false);
+    // Empty content is rejected as well.
+    host.editors[16].SetText("Mein Skill");
+    host.editors[19].SetText("");
+    findDialogButton(host, "skill-editor", "Übernehmen").onPress();
+    expect(host.toasts.some((toast: any) => toast.variant === "error" && /Inhalt/.test(toast.description))).toBe(true);
+    expect(host.dialogCalls.some((call: any) => call.method === "Close")).toBe(false);
+    host.editors[17].SetText("mein-skill");
+    host.editors[18].SetText("Beschreibung");
+    host.editors[19].SetText("Anleitung");
+    findDialogButton(host, "skill-editor", "Übernehmen").onPress();
+    expect(host.dialogCalls.some((call: any) => call.method === "Close")).toBe(true);
+    let text = JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(text).toContain("Mein Skill");
+    findButton(host, "Skill bearbeiten").onPress();
+    host.editors[16].SetText("Mein Skill Neu");
+    findDialogButton(host, "skill-editor", "Übernehmen").onPress();
+    findButton(host, "Speichern").onPress();
+    await flushPromises();
+    expect(saved).toHaveLength(1);
+    expect(saved[0].input.customSkills).toEqual([
+      { id: "mein-skill", name: "Mein Skill Neu", description: "Beschreibung", content: "Anleitung" },
+    ]);
+  });
+
+  it("exports and imports agents through workspace capabilities and handles cancellations and errors", async () => {
+    const gui = await loadGui();
+    let saveFileOk = true;
+    let importFail = false;
+    let pick: string[] | null = ["/tmp/agent.json"];
+    const host = setupFakeHost({
+      workspace: {
+        saveFile: async () => saveFileOk,
+        pickFile: async () => pick,
+      },
+      rpc: {
+        exportAgent: () => ({ filename: "alpha.json", data: "{\"name\":\"Alpha\"}" }),
+        importFile: (input) => {
+          if (importFail) return { ok: false, status: 500, json: { message: "Import kaputt" }, text: "Import kaputt" };
+          return { id: "agent-imported", name: "Importiert", input };
+        },
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    host.setMenuHandler(async () => "export");
+    findButton(host, "Mehr").onPress();
+    await flushPromises();
+    expect(host.workspaceCalls.some((call: any) => call.method === "SaveFile")).toBe(true);
+    expect(host.rpcCalls.some((call: any) => call.method === "exportAgent" && call.input.id === "agent-alpha")).toBe(true);
+    expect(host.toasts.some((toast: any) => toast.title === "Agent exportiert")).toBe(true);
+    // Cancelled save reports no export toast.
+    saveFileOk = false;
+    findButton(host, "Mehr").onPress();
+    await flushPromises();
+    expect(host.toasts.filter((toast: any) => toast.title === "Agent exportiert")).toHaveLength(1);
+    // A rejected Workspace save surfaces as an error instead of a success toast.
+    const failingExport = setupFakeHost({
+      workspace: {
+        saveFile: async () => {
+          throw new Error("Workspace-Speichern verweigert");
+        },
+      },
+      rpc: { exportAgent: () => ({ filename: "alpha.json", data: "{}" }) },
+    });
+    installTaskStub();
+    gui.setup(failingExport.ctx);
+    await flushPromises();
+    failingExport.setMenuHandler(async () => "export");
+    findButton(failingExport, "Mehr").onPress();
+    await flushPromises();
+    expect(JSON.stringify(failingExport.panels[0].render(failingExport.view, failingExport.props))).toContain(
+      "Workspace-Speichern verweigert",
+    );
+
+    findButton(host, "Agent importieren").onPress();
+    await flushPromises();
+    expect(host.rpcCalls.some((call: any) => call.method === "importFile" && call.input.path === "/tmp/agent.json")).toBe(true);
+    expect(host.toasts.some((toast: any) => toast.title === "Agent importiert")).toBe(true);
+
+    // Cancelled picker and RPC failures surface cleanly.
+    pick = null;
+    await findButton(host, "Agent importieren").onPress();
+    await flushPromises();
+    const before = host.rpcCalls.filter((call: any) => call.method === "importFile").length;
+    expect(before).toBe(1);
+    pick = ["/tmp/kaputt.json"];
+    importFail = true;
+    await findButton(host, "Agent importieren").onPress();
+    await flushPromises();
+    expect(JSON.stringify(host.panels[0].render(host.view, host.props))).toContain("Import kaputt");
+  });
+
+  it("respects confirm dialogs for agent and team deletion", async () => {
+    const gui = await loadGui();
+    let confirmed = false;
+    const host = setupFakeHost({
+      teams: [team("team-a", "Team A", "agent-alpha")],
+      confirm: async () => confirmed,
+      rpc: {
+        remove: () => ({ ok: true }),
+        removeTeam: () => ({ ok: true }),
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    host.setMenuHandler(async () => "delete");
+    findButton(host, "Mehr").onPress();
+    await flushPromises();
+    expect(host.dialogCalls.some((call: any) => call.method === "ConfirmAsync")).toBe(true);
+    expect(host.rpcCalls.some((call: any) => call.method === "remove")).toBe(false);
+    confirmed = true;
+    findButton(host, "Mehr").onPress();
+    await flushPromises();
+    expect(host.rpcCalls.some((call: any) => call.method === "remove" && call.input.id === "agent-alpha")).toBe(true);
+    expect(host.toasts.some((toast: any) => toast.title === "Agent gelöscht")).toBe(true);
+
+    collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "teams" });
+    confirmed = false;
+    findButton(host, "Mehr").onPress();
+    await flushPromises();
+    expect(host.rpcCalls.some((call: any) => call.method === "removeTeam")).toBe(false);
+    confirmed = true;
+    findButton(host, "Mehr").onPress();
+    await flushPromises();
+    expect(host.rpcCalls.some((call: any) => call.method === "removeTeam" && call.input.id === "team-a")).toBe(true);
+    expect(host.toasts.some((toast: any) => toast.title === "Team gelöscht")).toBe(true);
+  });
+
+  it("shows a rejected host capability as an error banner without losing the panel or actions", async () => {
+    const gui = await loadGui();
+    const host = setupFakeHost({
+      list: () => ({ ok: false, status: 403, json: { message: "Capability server-write wurde verweigert" }, text: "" }),
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    expect(host.panels).toHaveLength(1);
+    const text = JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(text).toContain("Capability server-write wurde verweigert");
+    expect(text).toContain("Agents");
+    expect(text).toContain("Neuer Agent");
+    // A workspace capability rejection is surfaced too instead of throwing out of the GUI.
+    const gui2 = await loadGui();
+    const workspaceHost = setupFakeHost({
+      workspace: {
+        pickFile: async () => {
+          throw new Error("Capability workspace-write verweigert");
+        },
+      },
+    });
+    installTaskStub();
+    gui2.setup(workspaceHost.ctx);
+    await flushPromises();
+    await findButton(workspaceHost, "Agent importieren").onPress();
+    await flushPromises();
+    expect(JSON.stringify(workspaceHost.panels[0].render(workspaceHost.view, workspaceHost.props))).toContain(
+      "Capability workspace-write verweigert",
+    );
+  });
+});

@@ -1,0 +1,33 @@
+# Secrets — nie committen
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+credentials*.json
+serviceAccount*.json
+
+# Abhängigkeiten & Build-Artefakte
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Betrieb & Logs
+*.log
+logs/
+.DS_Store
+Thumbs.db
+*.bak
+*.bak-*
+src/index.ts.bak*
+
+# Editor / lokal
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.local
+*.swp

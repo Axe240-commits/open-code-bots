@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+// Host-Smoke-Test: prüft das Plugin gegen den echten OpenCode-Host statt gegen Mocks.
+// Startet einen isolierten Server (eigene Config-, Daten-, State- und Cache-Ordner in einem
+// temporären Verzeichnis) und ruft dieselben RPC-Methoden auf wie die GUI. Es werden keine
+// Modelle aufgerufen und keine vorhandenen Bots, Chats oder Zugangsdaten gelesen.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "open-code-bots-host-")));
+const dir = (name) => path.join(root, name);
+const password = randomBytes(24).toString("hex");
+const env = {
+  PATH: process.env.PATH,
+  HOME: dir("home"),
+  TMPDIR: process.env.TMPDIR,
+  XDG_CONFIG_HOME: dir("config"),
+  XDG_DATA_HOME: dir("data"),
+  XDG_STATE_HOME: dir("state"),
+  XDG_CACHE_HOME: dir("cache"),
+  OPENCODE_PASSWORD: password,
+};
+const work = dir("work");
+const pluginData = path.join(dir("config"), "opencode", "agent-sidebar");
+for (const name of ["home", "config/opencode/plugins", "data", "state", "cache", "work"]) {
+  await fs.mkdir(dir(name), { recursive: true });
+}
+await fs.symlink(repo, path.join(dir("config"), "opencode/plugins/agent-sidebar"));
+
+let server = null;
+let base = "";
+async function start() {
+  const child = spawn("opencode", ["serve", "--port", "0"], { cwd: work, env, stdio: ["ignore", "pipe", "pipe"] });
+  server = child;
+  base = await new Promise((resolve, reject) => {
+    let log = "";
+    const timer = setTimeout(() => reject(new Error("OpenCode-Server antwortet nicht")), 30_000);
+    const onData = (chunk) => {
+      log += chunk;
+      const match = /listening on (http:\/\/[^\s]+)/.exec(log);
+      if (match) {
+        clearTimeout(timer);
+        resolve(match[1]);
+      }
+    };
+    child.stdout.on("data", onData);
+    child.stderr.on("data", onData);
+    child.once("error", reject);
+    child.once("exit", (code) => reject(new Error(`OpenCode-Server beendet (Exit ${code})`)));
+  });
+  // Plugins werden erst nach dem Serverstart geladen.
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const { status, data } = await request("POST", "/api/rpc/agent-sidebar/list", { input: {} });
+    if (status === 200) return;
+    if (data?.type !== "rpc.unavailable" || Date.now() > deadline) {
+      throw new Error(`Plugin nicht verfügbar: HTTP ${status} ${JSON.stringify(data)}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+async function stop() {
+  const child = server;
+  server = null;
+  if (!child || child.exitCode !== null) return;
+  const done = new Promise((resolve) => child.once("exit", resolve));
+  child.kill("SIGTERM");
+  const timer = setTimeout(() => child.kill("SIGKILL"), 5_000);
+  await done;
+  clearTimeout(timer);
+}
+async function request(method, route, body, directory = work) {
+  const url = new URL(route, base);
+  url.searchParams.set("location[directory]", directory);
+  const response = await fetch(url, {
+    method,
+    headers: {
+      "content-type": "application/json",
+      authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return { status: response.status, data: text ? JSON.parse(text) : null };
+}
+async function rpc(method, input = {}) {
+  const { status, data } = await request("POST", `/api/rpc/agent-sidebar/${method}`, { input });
+  if (status !== 200) throw new Error(`${method}: HTTP ${status} ${JSON.stringify(data)}`);
+  return data.output;
+}
+async function automations() {
+  const { status, data } = await request("GET", "/api/experimental/automation");
+  assert.equal(status, 200, `Automationsliste: HTTP ${status} ${JSON.stringify(data)}`);
+  return data.data ?? data;
+}
+async function sessionExists(id) {
+  const { status } = await request("GET", `/api/session/${id}`);
+  assert.ok(status === 200 || status === 404, `Session ${id}: HTTP ${status}`);
+  return status === 200;
+}
+async function step(name, run) {
+  await run();
+  console.log(`✓ ${name}`);
+}
+
+const agentInput = (name, extra = {}) => ({
+  name,
+  emoji: "🤖",
+  avatar: null,
+  color: "#7aa2ff",
+  description: "Host-Smoke-Test",
+  task: "Nichts tun",
+  runPrompt: "Los",
+  model: null,
+  directory: null,
+  preset: "readonly",
+  customPermissions: { read: "allow", edit: "ask", shell: "ask", web: "allow", subagent: "ask", skill: "allow" },
+  skills: [],
+  customSkills: [],
+  memory: "",
+  routine: null,
+  ...extra,
+});
+const routine = (prompt, enabled = true) => ({ enabled, trigger: { type: "cron", cron: "0 4 1 1 *" }, prompt });
+const view = async (id) => (await rpc("list")).agents.find((item) => item.id === id);
+const targets = (list) => list.map((item) => item.action?.to?.session);
+
+try {
+  await start();
+  let bot;
+  let helper;
+  let team;
+  let teamSession;
+  const chats = [];
+
+  await step("Bot mit Skill, Memory und Routine anlegen", async () => {
+    bot = await rpc("save", {
+      input: agentInput("Smoke", {
+        memory: "Merksatz",
+        customSkills: [{ id: "probe", name: "Probe", description: "Probe", content: "Inhalt" }],
+        routine: routine("Alt"),
+      }),
+    });
+    const list = await automations();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].id, bot.routine.automationId);
+    assert.deepEqual(targets(list), [bot.sessionID]);
+    assert.match(list[0].state.agentSidebarCreateId, /^aut-create-/);
+    assert.ok(await sessionExists(bot.sessionID));
+    chats.push(bot.sessionID);
+  });
+
+  await step("Routine ändern ersetzt genau eine Automation", async () => {
+    const before = bot.routine.automationId;
+    bot = await rpc("save", { id: bot.id, input: agentInput("Smoke", { memory: "Merksatz", routine: routine("Neu") }) });
+    const list = await automations();
+    assert.equal(list.length, 1);
+    assert.notEqual(list[0].id, before);
+    assert.equal(list[0].action.prompt, "Neu");
+  });
+
+  await step("Neuer Chat hängt die Routine um und behält den alten Chat", async () => {
+    const result = await rpc("newChat", { id: bot.id });
+    bot = await view(bot.id);
+    assert.equal(bot.sessionID, result.sessionID);
+    assert.deepEqual(targets(await automations()), [result.sessionID]);
+    assert.deepEqual((await rpc("listChats", { id: bot.id })).chats.map((item) => item.id), chats);
+    chats.push(result.sessionID);
+  });
+
+  await step("Memory-Konflikt wird erkannt", async () => {
+    await rpc("setMemory", { id: bot.id, memory: "Zweiter Stand", base: "Merksatz" });
+    await assert.rejects(rpc("setMemory", { id: bot.id, memory: "Dritter", base: "Merksatz" }), /inzwischen geändert/);
+    assert.equal((await rpc("get", { id: bot.id })).memory, "Zweiter Stand");
+  });
+
+  await step("Export, Import und Duplizieren ohne aktive Zweitroutine", async () => {
+    const exported = await rpc("exportAgent", { id: bot.id });
+    const file = path.join(work, "bot.json");
+    await fs.writeFile(file, typeof exported.data === "string" ? exported.data : JSON.stringify(exported));
+    helper = await rpc("importFile", { path: file });
+    assert.equal(helper.routine?.enabled ?? false, false);
+    const copy = await rpc("duplicate", { id: bot.id });
+    assert.equal((await automations()).length, 1);
+    await rpc("remove", { id: copy.id });
+  });
+
+  await step("Team mit Lead, Board und Team-Chat", async () => {
+    team = await rpc("saveTeam", { input: { name: "Smoke-Team", memberIDs: [bot.id, helper.id], leadID: helper.id } });
+    const { board } = await rpc("getTeamBoard", { id: team.id });
+    await rpc("setTeamBoard", { id: team.id, board: "Aufgabe 1", base: board });
+    assert.equal((await rpc("getTeamBoard", { id: team.id })).board.trim(), "Aufgabe 1");
+    teamSession = (await rpc("teamSession", { id: team.id })).sessionID;
+    assert.ok(await sessionExists(teamSession));
+  });
+
+  await step("Neustart erhält alles ohne Reparaturfall oder Doppelanlage", async () => {
+    const before = { bot: await view(bot.id), automations: (await automations()).map((item) => item.id) };
+    await stop();
+    await start();
+    const list = await rpc("list");
+    assert.deepEqual(list.repairs ?? [], []);
+    const after = list.agents.find((item) => item.id === bot.id);
+    assert.equal(after.sessionID, before.bot.sessionID);
+    assert.equal(after.routine.automationId, before.bot.routine.automationId);
+    assert.deepEqual((await automations()).map((item) => item.id), before.automations);
+    assert.equal((await rpc("teamSession", { id: team.id })).sessionID, teamSession);
+  });
+
+  await step("Absturz nach der Löschung stellt die alte Routine genau einmal wieder her (K153)", async () => {
+    const old = await view(bot.id);
+    const [live] = await automations();
+    await stop();
+    const stored = JSON.parse(await fs.readFile(path.join(pluginData, "agents.json"), "utf8"));
+    const record = stored.agents.find((item) => item.id === bot.id);
+    const snapshot = {
+      sessionID: record.sessionID,
+      sessionDirectory: record.sessionDirectory,
+      previousSessions: record.previousSessions,
+      name: record.name,
+    };
+    const txId = `${bot.id}-smoke`;
+    await fs.mkdir(path.join(pluginData, "routine-journals"), { recursive: true });
+    await start();
+    // Der laufende Server hat noch kein Journal gesehen; Löschung und Journal bilden den Absturz nach.
+    const removed = await request("DELETE", `/api/experimental/automation/${live.id}`);
+    assert.ok(removed.status < 300, `Automation löschen: HTTP ${removed.status}`);
+    await stop();
+    await fs.writeFile(
+      path.join(pluginData, "routine-journals", `${txId}.json`),
+      JSON.stringify({
+        version: 3,
+        txId,
+        agentId: bot.id,
+        createdAt: Date.now(),
+        oldRecord: { ...snapshot, routine: record.routine },
+        newRecord: { ...snapshot, routine: { ...record.routine, prompt: "Abgebrochen", automationId: null } },
+        oldAutomationId: live.id,
+        newAutomationId: null,
+        createdRecord: null,
+        recoveredOldAutomationId: null,
+        abortGuard: true,
+        deleteStarted: true,
+      }),
+    );
+    await start();
+    bot = await view(bot.id);
+    const list = await automations();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].id, bot.routine.automationId);
+    assert.notEqual(list[0].id, live.id);
+    assert.equal(list[0].action.prompt, old.routine.prompt);
+    assert.deepEqual(await fs.readdir(path.join(pluginData, "routine-journals")), []);
+  });
+
+  await step("Zwei offene Ordner teilen sich denselben Stand", async () => {
+    const other = dir("other");
+    await fs.mkdir(other);
+    const inOther = async (method, input = {}) => {
+      const deadline = Date.now() + 30_000;
+      for (;;) {
+        const { status, data } = await request("POST", `/api/rpc/agent-sidebar/${method}`, { input }, other);
+        if (status === 200) return data.output;
+        if (data?.type !== "rpc.unavailable" || Date.now() > deadline) {
+          throw new Error(`${method}: HTTP ${status} ${JSON.stringify(data)}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    };
+    const count = (await rpc("list")).agents.length;
+    assert.equal((await inOther("list")).agents.length, count);
+    const second = await inOther("save", { input: agentInput("Zweiter Ordner") });
+    const first = await rpc("save", { input: agentInput("Erster Ordner") });
+    assert.equal((await inOther("list")).agents.length, count + 2);
+    const disk = JSON.parse(await fs.readFile(path.join(pluginData, "agents.json"), "utf8")).agents.map((x) => x.id);
+    assert.ok(disk.includes(first.id) && disk.includes(second.id));
+    await inOther("remove", { id: first.id });
+    await rpc("remove", { id: second.id });
+    assert.equal((await inOther("list")).agents.length, count);
+  });
+
+  await step("Lead löschen übergibt den Team-Chat", async () => {
+    await rpc("remove", { id: helper.id });
+    const [remaining] = (await rpc("list")).teams;
+    assert.deepEqual(remaining.memberIDs, [bot.id]);
+    assert.ok(await sessionExists(teamSession));
+  });
+
+  await step("Team und Bot löschen räumt Chats und Automation auf", async () => {
+    await rpc("removeTeam", { id: team.id });
+    assert.equal(await sessionExists(teamSession), false);
+    await rpc("remove", { id: bot.id });
+    assert.deepEqual(await automations(), []);
+    assert.equal(await sessionExists(bot.sessionID), false);
+    const list = await rpc("list");
+    assert.deepEqual([list.agents, list.teams, list.repairs ?? []], [[], [], []]);
+  });
+  console.log("Host-Smoke-Test bestanden.");
+} catch (error) {
+  console.error(`✗ ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+} finally {
+  await stop();
+  await fs.rm(root, { recursive: true, force: true });
+}

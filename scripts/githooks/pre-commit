@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Gate-0-Guard: Kein Commit, der Secrets enthält. Fail-closed:
+# Ohne installiertes gitleaks wird der Commit blockiert (Installieren, nicht umgehen).
+set -euo pipefail
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "BLOCKIERT: gitleaks ist nicht installiert — Secret-Scan kann nicht laufen." >&2
+  echo "Installieren mit:  brew install gitleaks   (macOS)" >&2
+  exit 1
+fi
+
+if gitleaks git --help >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --config .gitleaks.toml
+else
+  gitleaks protect --staged --redact --config .gitleaks.toml
+fi

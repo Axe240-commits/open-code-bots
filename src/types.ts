@@ -1,0 +1,170 @@
+export type Effect = "allow" | "ask" | "deny";
+
+export type Rule = {
+  action: string;
+  resource: string;
+  effect: Effect;
+};
+
+export type PresetId = "readonly" | "review" | "cautious" | "balanced" | "autonomous" | "custom";
+
+export type CustomPermissionKey = "read" | "edit" | "shell" | "web" | "subagent" | "skill";
+
+export type CustomPermissions = Record<CustomPermissionKey, Effect>;
+
+export type ModelChoice = {
+  providerID: string;
+  id: string;
+  variant?: string;
+};
+
+export type Trigger =
+  | { type: "cron"; cron: string; tz?: string }
+  | { type: "every"; every: string; tz?: string };
+
+export type RoutineInput = {
+  enabled: boolean;
+  trigger: Trigger;
+  prompt: string;
+  name?: string;
+};
+
+export type RoutineView = RoutineInput & {
+  automationId: string | null;
+  status?: string;
+  nextDueAt?: string;
+  lastRunAt?: string;
+  lastOutcome?: string;
+};
+
+export type CustomSkill = {
+  id: string;
+  name: string;
+  description: string;
+  content: string;
+};
+
+export type AgentInput = {
+  name: string;
+  emoji: string;
+  avatar?: string | null;
+  color: string;
+  description: string;
+  task: string;
+  runPrompt: string;
+  model: ModelChoice | null;
+  directory: string | null;
+  preset: PresetId;
+  customPermissions: CustomPermissions;
+  skills: string[];
+  customSkills: CustomSkill[];
+  memory: string;
+  routine: RoutineInput | null;
+  templateId?: string;
+};
+
+export type AgentRecord = Omit<AgentInput, "routine" | "memory"> & {
+  id: string;
+  created: number;
+  updated: number;
+  routine: (RoutineInput & { automationId?: string | null; automationName?: string }) | null;
+  sessionID: string | null;
+  sessionDirectory: string | null;
+  previousSessions: string[];
+};
+
+export type AgentView = AgentInput & {
+  id: string;
+  created: number;
+  updated: number;
+  sessionID: string | null;
+  sessionDirectory: string | null;
+  previousSessions: string[];
+  routine: RoutineView | null;
+  /** W49: ID of an open routine repair journal affecting this agent, if any. */
+  repairTxId?: string | null;
+};
+
+export type ChatInfo = {
+  id: string;
+  title: string;
+  created: number | null;
+};
+
+export type ModelOption = {
+  providerID: string;
+  id: string;
+  name: string;
+  variants: string[];
+};
+
+export type SkillOption = {
+  id: string;
+  name: string;
+  description: string;
+};
+
+export type MetaView = {
+  skills: SkillOption[];
+  models: ModelOption[];
+  defaultDirectory: string;
+};
+
+export type RepairView = {
+  kind: "routine" | "deletion" | "team" | "session" | "delegation" | "skill";
+  id: string;
+  label: string;
+  agentId?: string;
+  teamId?: string;
+  txId?: string;
+};
+
+export type ListResult = {
+  agents: AgentView[];
+  teams: TeamView[];
+  meta: MetaView;
+  repairs?: RepairView[];
+};
+
+export type TeamInput = {
+  name: string;
+  emoji: string;
+  color: string;
+  description: string;
+  goal: string;
+  memberIDs: string[];
+  leadID: string | null;
+  directory: string | null;
+};
+
+export type TeamRecord = TeamInput & {
+  id: string;
+  created: number;
+  updated: number;
+  sessionID: string | null;
+  sessionDirectory: string | null;
+};
+
+export type TeamView = TeamRecord & {
+  memberSessions: Record<string, string>;
+  delegationSessions: Array<{ sessionID: string; memberId: string }>;
+};
+
+export type TeamBoard = {
+  board: string;
+  messages: string;
+};
+
+export type RunTeamResult = RunResult;
+
+export type RunResult = {
+  sessionID: string;
+  directory: string;
+};
+
+export type ExportPayload = {
+  format: "opencode-agent-sidebar";
+  version: 1;
+  exportedAt: string;
+  agent: AgentInput;
+};
