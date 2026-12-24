@@ -289,8 +289,8 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [x] Badge/Benachrichtigung bei neuen Freigaben und Fehlern, sparsam: ein Hinweis je Agent oder Team, derselbe Fehler nicht wiederholt.
 - [x] Run-Erfassung über Session-Events (`started` / `succeeded` / `failed` / `interrupted`) in `runs.json`; Begrenzung 100 pro Agent und Team, 500 gesamt (laufende bleiben immer). Abrufbar über den RPC `listRuns`, angezeigt in der Zentrale.
 - [x] Kosten/Tokens nach Abschluss aus der Session lesen und speichern; bei Delegationen vor dem Löschen der temporären Session.
-- [ ] Limits pro Agent und Team: max. Kosten/Lauf, max. Kosten/Tag, max. Läufe/Tag, dazu max. Tokens/Lauf und Tokens/Tag, weil OpenCode bei vielen Modellen den Preis 0 meldet.
-- [ ] Limits vor dem Start prüfen, während des Laufs per Watchdog überwachen, bei Überschreitung abbrechen; bei Teams Lead- und Mitglieder-Sessions gemeinsam zählen.
+- [x] Limits pro Agent und Team: max. Kosten/Lauf, max. Kosten/Tag, max. Läufe/Tag, dazu max. Tokens/Lauf und Tokens/Tag, weil OpenCode bei vielen Modellen den Preis 0 meldet.
+- [x] Limits vor dem Start prüfen, während des Laufs per Watchdog überwachen, bei Überschreitung abbrechen; bei Teams Lead- und Mitglieder-Sessions gemeinsam zählen.
 - [ ] Fehlerzustände: Session nicht erreichbar, Event-Stream abgebrochen, Kosten nicht verfügbar.
 - [ ] Rechte von Subagenten: Ein Subagent arbeitet mit eigenen Rechten und kann mehr dürfen als der Bot, der ihn startet (gemessen, siehe `docs/OPENCODE-API.md`). Prüfen, ob sich das Preset des Bots übertragen lässt.
 

@@ -37,6 +37,9 @@ export const Agents = Rpc.define({
     stopTeam: method,
     /** Recorded runs, newest first; optionally only those of one bot or team. */
     listRuns: method,
+    /** Limits of a bot or team and what it has used today. */
+    getLimits: method,
+    setLimits: method,
     /** Open approvals and forms of bots, teams and subtasks. */
     listRequests: method,
     /** Answers one of these approvals with `once`, `always` or `reject`. */

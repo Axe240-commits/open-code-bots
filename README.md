@@ -80,6 +80,18 @@ Give an agent a schedule (cron or interval) and a task. Routines use OpenCode's 
 
 The **Control center** tab also shows what is running and the latest runs of agents, teams and team subtasks: trigger, start, duration, result and usage. Select a run to see its details, with a button that opens its chat; the temporary chats of finished subtasks are deleted. The newest 100 runs per agent, 100 per team and 500 in total are kept, plus any that are still running. Runs from before the run history was introduced are not added. Many models report no price, which is shown as "No price reported" and does not mean the run was free. Runs can be missing if the connection to the event stream was interrupted.
 
+### Limits
+
+In the editor of an agent or team, **Limits** sets how many tokens and how much money a run and a day may use, and how many runs there may be per day. Empty fields mean no limit.
+
+- At a limit the run is stopped, with its subtasks and subagents. You get a notification, and the control center shows the reason.
+- OpenCode reports usage after each step of the model including its tools, and before stopping the plugin checks that it hits the right run. So a run may go a little beyond its limit, usually by one step, or by more if OpenCode answers slowly.
+- A subagent that still works in the background is stopped as well. The control center does not show that yet.
+- When a daily limit is reached, **Run now** starts nothing. OpenCode itself starts routines and chat messages; such runs are stopped right after they begin.
+- In a team, the lead and the members count together. An agent's limit applies to its own chats and routines, not to its work in a team.
+- Tokens read again from the cache do not count. Many models report no price; only the limits for tokens and runs work for them.
+- Counting starts with the first limit you set, and a day starts at midnight. Nothing is watched while OpenCode or the plugin is not running. If the connection to the events of OpenCode breaks for a moment, runs that lie entirely within this gap are missing.
+
 ## Data & privacy
 
 The plugin keeps its data in `~/.config/opencode/agent-sidebar/`: agents, teams, run history, memory, custom skills, team boards, and journals used to recover after a crash. Chats are stored by OpenCode itself; the plugin only keeps references to them, so a backup of this folder does not include chat contents.

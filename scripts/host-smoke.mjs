@@ -480,6 +480,83 @@ try {
     assert.equal((await waitForRun(runner.id, 5, "interrupted")).reason, "user");
   });
 
+  await step("Limits stoppen Läufe samt Subagenten und verhindern neue Starts", async () => {
+    const other = dir("other");
+    await fs.writeFile(path.join(other, "bremse.txt"), "LANGSAM");
+    // Ein Schritt braucht 120 Tokens. Der Schritt nach dem Lesen dauert lange, dort muss der Abbruch kommen.
+    const slow = tool("read", { path: path.join(other, "bremse.txt") });
+    const limited = await rpc("save", { input: agentInput("Begrenzt", { directory: other, routine: routine("LANGSAM") }) });
+    const set = (limits) => rpc("setLimits", { agentId: limited.id, limits });
+    const active = async (id) => {
+      const { data } = await request("GET", `/api/session/${id}`);
+      const { busy, idle } = (data.data ?? data).time;
+      return !(idle >= busy);
+    };
+    await set({ runTokens: 100 });
+    const { sessionID } = await rpc("run", { id: limited.id, prompt: slow });
+    const stopped = await waitForRun(limited.id, 1, "interrupted");
+    assert.equal(stopped.reason, "limit-runTokens");
+    assert.ok(stopped.ended - stopped.started < 10_000);
+    assert.equal(await active(sessionID), false);
+
+    // Der Bot allein bleibt unter dem Limit, erst mit dem Subagenten im Hintergrund ist es erreicht.
+    await set({ runTokens: 300 });
+    await rpc("save", { id: limited.id, input: agentInput("Begrenzt", { directory: other, preset: "autonomous", routine: routine("LANGSAM") }) });
+    const parent = await rpc("run", { id: limited.id, prompt: tool("subagent", { agent: "fragend", description: "Teil", prompt: slow }) });
+    const deadline = Date.now() + 10_000;
+    let subagent;
+    while (subagent?.outcome !== "interrupted") {
+      if (Date.now() > deadline) throw new Error(`Der Subagent wurde nicht gestoppt: ${JSON.stringify(subagent)}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const { data } = await request("GET", `/api/session?parentID=${parent.sessionID}`, undefined, other);
+      [subagent] = (data.data ?? data).filter((item) => item.parentID === parent.sessionID);
+    }
+    assert.equal(subagent.tokens.input, 100);
+    // OpenCode meldet dem Bot das Ende des Subagenten; das kann einen weiteren Lauf auslösen.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+
+    // Ein Knopfdruck startet nichts mehr, eine Routine wird gleich gestoppt.
+    const { used } = await rpc("getLimits", { agentId: limited.id });
+    const count = (await runsOf(limited.id)).length;
+    console.log(`  Heute gezählt: ${JSON.stringify(used)}, Läufe in der Historie: ${count}`);
+    assert.equal(used.runs, count);
+    // Der Subagent (120) steht nicht in der Historie des Bots.
+    assert.equal(used.tokens, (await runsOf(limited.id)).reduce((sum, run) => sum + run.usage.input + run.usage.output, 120));
+    await set({ dayRuns: count });
+    await assert.rejects(rpc("run", { id: limited.id }), /Die Zahl der Läufe für heute ist erreicht/);
+    assert.equal((await runsOf(limited.id)).length, count);
+    const target = (await automations()).find((item) => JSON.stringify(item).includes("LANGSAM"));
+    assert.equal((await request("POST", `/api/experimental/automation/${target.id}/run`, {}, other)).status, 200);
+    const routineRun = await waitForRun(limited.id, count + 1, "interrupted");
+    assert.deepEqual([routineRun.trigger, routineRun.reason], ["routine", "limit-dayRuns"]);
+    await set({});
+    await rpc("run", { id: limited.id });
+    await waitForRun(limited.id, count + 2, "succeeded");
+    await rpc("remove", { id: limited.id });
+
+    // Beim Team zählt das Mitglied mit, und beide werden gestoppt. Der Lead steht noch bei 0, solange er wartet.
+    const lead = await rpc("save", { input: agentInput("Leitung", { directory: other, preset: "autonomous" }) });
+    const member = await rpc("save", { input: agentInput("Mitglied", { directory: other }) });
+    const group = await rpc("saveTeam", { input: { name: "Begrenzt", emoji: "👥", color: "#7aa2ff", description: "", goal: "Ziel", memberIDs: [lead.id, member.id], leadID: lead.id, directory: other } });
+    await rpc("setLimits", { teamId: group.id, limits: { runTokens: 100 } });
+    await rpc("runTeam", { id: group.id, prompt: tool("agent_sidebar_team_delegate", { member: member.id, task: slow }) });
+    const end = Date.now() + 10_000;
+    let teamRuns = [];
+    while (!(teamRuns.length === 2 && teamRuns.every((run) => run.outcome === "interrupted"))) {
+      if (Date.now() > end) throw new Error(`Der Team-Lauf wurde nicht gestoppt: ${JSON.stringify(teamRuns)}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      teamRuns = (await rpc("listRuns", { teamId: group.id })).runs;
+    }
+    assert.deepEqual(teamRuns.map((run) => [run.kind, run.reason]).sort(), [["member", "limit-runTokens"], ["team", "limit-runTokens"]]);
+    const { tokens, runs } = (await rpc("getLimits", { teamId: group.id })).used;
+    console.log(`  Team heute: ${tokens} Tokens, ${runs} Lauf`);
+    // Historie und Limits zählen getrennt und müssen sich einig sein.
+    assert.deepEqual([tokens, runs], [teamRuns.reduce((sum, run) => sum + run.usage.input + run.usage.output, 0), 1]);
+    await rpc("removeTeam", { id: group.id });
+    await rpc("remove", { id: member.id });
+    await rpc("remove", { id: lead.id });
+  });
+
   await step("Lauf in einem zweiten Ordner wird genau einmal erfasst", async () => {
     const elsewhere = await rpc("save", { input: agentInput("Woanders", { directory: dir("other") }) });
     await rpc("run", { id: elsewhere.id });

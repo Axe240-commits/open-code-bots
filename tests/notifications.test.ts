@@ -207,6 +207,16 @@ describe("notices about errors", () => {
     expect(notices.unseen()).toBe(2);
   });
 
+  it("announces a run that was stopped at a limit once, but no other interruption", () => {
+    const limited = (id: string, patch = {}) => run(id, "interrupted", { reason: "limit-dayRuns", ...patch });
+    const first = limited("r1");
+    const runs = [limited("r4", { kind: "member", teamId: "team-1" }), run("r3", "interrupted", { reason: "user" }), limited("r2"), first];
+    notices.runs([first]);
+    notices.runs(runs);
+    expect(sent).toMatchObject([{ id: "as-fail-r1", body: "Gestoppt: Zahl der Läufe pro Tag erreicht" }]);
+    expect(notices.unseen()).toBe(2);
+  });
+
   it("leaves failed subtasks to the lead but counts them", () => {
     const member = run("r1", "failed", { kind: "member", teamId: "team-1", sessionID: "ses-m" });
     notices.runs([member]);

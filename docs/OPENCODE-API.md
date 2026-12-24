@@ -97,3 +97,9 @@ Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem l
 - **`always`** speichert für jeden Eintrag in `save` eine Regel für das ganze Projekt, etwa `touch *`. Sie gilt danach auch für andere Bots in diesem Projekt.
 - **`reject`** ohne Nachricht beendet den Lauf (`interrupted`, `reason: "user"`).
 - **Subagenten** fragen in ihrer eigenen Session (`parentID` zeigt auf den Bot). Sie haben eigene Rechte: Der eingebaute Agent `general` führte Shell-Befehle ohne Nachfrage aus, obwohl der startende Bot das Preset „Vorsichtig“ hatte.
+
+**Limits** (im Host-Smoke-Test geprüft):
+
+- **Subagenten laufen im Hintergrund:** Der Lauf des Bots kann zu Ende sein, während sein Subagent noch arbeitet. Endet dieser, meldet OpenCode das dem Bot und löst damit einen weiteren Lauf aus. `src/limits.ts` zählt deshalb weiter, solange noch ein Subagent aktiv ist.
+- **Verbrauch je Schritt:** Er kommt erst, wenn auch die Werkzeuge des Schritts fertig sind. Ein Lead, der auf ein Mitglied wartet, steht so lange noch beim alten Stand.
+- **`ctx.session.interrupt`** stoppt auch einen Subagenten, dessen Bot nicht mehr läuft.

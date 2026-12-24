@@ -172,6 +172,21 @@ export type RunUsage = {
   cacheWrite: number;
 };
 
+/** Missing: no limit. */
+export type Limits = {
+  /** Tokens newly read and written, without those from the cache. */
+  runTokens?: number;
+  /** US dollars, as far as the model reports a price. */
+  runCost?: number;
+  dayTokens?: number;
+  dayCost?: number;
+  dayRuns?: number;
+};
+export type LimitKind = keyof Limits;
+/** Used today. */
+export type LimitUsage = { tokens: number; cost: number; runs: number };
+export type LimitsView = { limits: Limits; /** Null without a limit. */ used: LimitUsage | null; error: string | null };
+
 export type RunInfo = RunOwner & {
   id: string;
   sessionID: string;
@@ -181,7 +196,7 @@ export type RunInfo = RunOwner & {
   /** Null while running, or when the end was missed. */
   ended: number | null;
   outcome: "running" | "succeeded" | "failed" | "interrupted" | "unknown";
-  /** Why it was interrupted: user, shutdown, superseded or inactivity. */
+  /** Why it was interrupted: user, shutdown, superseded, inactivity or `limit-` and the kind of limit. */
   reason?: string;
   /** Kind of error, without its message. */
   error?: string;

@@ -212,6 +212,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     getTeamBoard: () => ({ board: "Standard-Board", messages: "Standard-Nachrichten" }),
     setTeamBoard: (input) => ({ board: input?.board ?? "", messages: "" }),
     listChats: () => ({ chats: [] }),
+    getLimits: () => ({ limits: {}, used: null, error: null }),
     exportAgent: () => ({ filename: "agent.json", data: "{}" }),
     importAgent: () => ({ id: "agent-imported", name: "Importiert" }),
     importFile: () => ({ id: "agent-imported", name: "Importiert" }),
@@ -695,11 +696,12 @@ describe("Psychoscript GUI actions (H23/W53/W54/W56)", () => {
 
   it("subscribes to events only on the local server and announces approvals and errors sparingly (W56)", async () => {
     const gui = await loadGui();
+    let unreadable: string | null = null;
     const lists: { requests: any[]; runs: any[] } = { requests: [], runs: [] };
     const host = setupFakeHost({
       agents: [{ ...agent("agent-alpha", "Alpha"), sessionID: "session-shared" }],
       teams: [],
-      rpc: { listRequests: () => ({ requests: lists.requests, incomplete: false }), listRuns: () => ({ runs: lists.runs, error: null }) },
+      rpc: { listRequests: () => ({ requests: lists.requests, incomplete: false }), listRuns: () => ({ runs: lists.runs, error: unreadable }) },
     });
     installTaskStub();
     gui.setup(host.ctx);
@@ -735,7 +737,15 @@ describe("Psychoscript GUI actions (H23/W53/W54/W56)", () => {
     host.emitEvent("session.execution.succeeded", { type: "session.execution.succeeded", serverId: "local", data: { sessionID: "session-other" } });
     await flushPromises();
     expect(badge()).toBe("1 Fehler");
+    // Nor while the history cannot be read (H140).
+    unreadable = "kaputt";
+    host.emitEvent("session.execution.succeeded", { type: "session.execution.succeeded", serverId: "local", data: { sessionID: "session-other" } });
+    await flushPromises();
     host.focus(true);
+    expect(badge()).toBe("1 Fehler");
+    unreadable = null;
+    host.emitEvent("session.execution.succeeded", { type: "session.execution.succeeded", serverId: "local", data: { sessionID: "session-other" } });
+    await flushPromises();
     expect(badge()).toBeUndefined();
     expect(host.titlebar[0].show().label).toBe("Agents");
     // session lookup is bound to the local server as well
@@ -1930,6 +1940,54 @@ describe("control center", () => {
     findButton(host, "Mehr anzeigen").onPress();
     expect(texts(host).filter((text) => text.startsWith("Lauf r"))).toHaveLength(25);
     expect(() => findButton(host, "Mehr anzeigen")).toThrow();
+  });
+});
+
+describe("limits of bots and teams", () => {
+  it("shows, checks and saves them on their own", async () => {
+    const gui = await loadGui();
+    const saved: any[] = [];
+    let failure = true;
+    const host = setupFakeHost({
+      agents: [agent("agent-alpha", "Alpha")],
+      teams: [team("team-a", "Team A", "agent-alpha")],
+      rpc: {
+        getLimits: (input) => {
+          if (failure) return { ok: false, status: 500, json: { message: "Datei kaputt" }, text: "Datei kaputt" };
+          return input.teamId ? { limits: { dayRuns: 3 }, used: { tokens: 0, cost: 0, runs: 0 }, error: null } : { limits: { runTokens: 5000 }, used: { tokens: 1200, cost: 0, runs: 2 }, error: null };
+        },
+        setLimits: (input) => (saved.push(input), { limits: input.limits, used: { tokens: 1200, cost: 0, runs: 2 }, error: null }),
+      },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    const nodes = () => collect(host.panels[0].render(host.view, host.props));
+    const field = (label: string) => nodes().find((node) => node.type === "col" && node.args[1]?.[0]?.args?.[0] === label).args[1][1].args[0];
+    findButton(host, "Details").onPress();
+    await flushPromises();
+    expect(JSON.stringify(nodes())).toContain("Datei kaputt");
+    expect(field("Tokens pro Lauf").disabled).toBe(true);
+    failure = false;
+    findButton(host, "Erneut laden").onPress();
+    await flushPromises();
+    expect(field("Tokens pro Lauf").editor.Text()).toBe("5000");
+    expect(JSON.stringify(nodes())).toContain("Heute verbraucht: 1.200 Tokens, 2 Läufe");
+    field("Kosten pro Tag in US-Dollar").editor.SetText("1.000");
+    findButton(host, "Limits speichern").onPress();
+    await flushPromises();
+    expect(saved).toEqual([]);
+    expect(JSON.stringify(nodes())).toContain("Bitte gib positive Zahlen ein");
+    field("Kosten pro Tag in US-Dollar").editor.SetText("2,50");
+    field("Tokens pro Lauf").editor.SetText("200.000");
+    findButton(host, "Limits speichern").onPress();
+    await flushPromises();
+    expect(saved).toEqual([{ agentId: "agent-alpha", limits: { runTokens: 200000, dayCost: 2.5 }, locale: "de" }]);
+    nodes().find((node) => node.type === "iconButton" && node.args[0].label === "Zurück").args[0].onPress();
+    nodes().find((node) => node.type === "tabs").args[0].onChange({ value: "teams" });
+    findButton(host, "Team Team A bearbeiten").onPress();
+    await flushPromises();
+    expect([field("Läufe pro Tag").editor.Text(), field("Tokens pro Lauf").editor.Text()]).toEqual(["3", ""]);
   });
 });
 
