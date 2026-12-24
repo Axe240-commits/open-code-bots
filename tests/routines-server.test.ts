@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AgentView } from "../src/types.js";
+import type { AgentView, TeamView } from "../src/types.js";
 import { createHarness, type Harness, type HarnessOptions } from "./harness.js";
 
 let h: Harness | null = null;
@@ -314,5 +314,86 @@ describe("several routines of a bot", () => {
     const { agents } = (await h!.rpc("list")) as { agents: AgentView[] };
     expect(agents[0]!.routines.map((item) => item.status)).toEqual(["paused", "missing"]);
     expect(h!.automations.size).toBe(1);
+  });
+});
+
+describe("routines of teams", () => {
+  const routine = (prompt: string, extra = {}) => ({ enabled: true, trigger, prompt, ...extra });
+  const teamNow = async (id: string) => ((await h!.rpc("list")) as { teams: TeamView[] }).teams.find((item) => item.id === id)!;
+  async function setUp() {
+    await start({ agents: [bot(), bot({ id: "bot-zwei", name: "Zwei", sessionID: null, sessionDirectory: null })] });
+    const team = (await h!.rpc("saveTeam", { input: { name: "Alpha", goal: "Wochenbericht", memberIDs: [BOT, "bot-zwei"], leadID: BOT } })) as TeamView;
+    const saved = (await h!.rpc("saveRoutine", { teamId: team.id, routine: routine("") })) as { id: string; team: TeamView };
+    return { id: team.id, routineId: saved.id, team: saved.team };
+  }
+
+  it("sets one up in the team chat, with the goal as its task", async () => {
+    const { id, team, routineId } = await setUp();
+    expect(team.routines).toMatchObject([{ id: routineId, name: "Team-Routine: Alpha", prompt: "Wochenbericht", status: "active" }]);
+    expect(live()).toEqual([["Wochenbericht", team.sessionID]]);
+    // The bots have none, and a routine cannot be reached through another owner.
+    expect((await view()).routines).toEqual([]);
+    const [base] = team.routines;
+    for (const other of [{ agentId: BOT }, { agentId: BOT, teamId: id }, { teamId: "team-x" }, {}]) {
+      await expect(h!.rpc("removeRoutine", { ...other, routineId, base })).rejects.toThrow();
+      await expect(h!.rpc("confirmRoutine", { ...other, routineId, automationId: base!.automationId, status: "active" })).rejects.toThrow();
+    }
+    await h!.rpc("confirmRoutine", { teamId: id, routineId, automationId: base!.automationId, status: "active" });
+    await h!.rpc("saveRoutine", { teamId: id, routineId, base, routine: { ...base, prompt: "Neu" } });
+    expect(live()).toEqual([["Neu", team.sessionID]]);
+  });
+
+  it("removes it, alone or together with the team", async () => {
+    const { id, team, routineId } = await setUp();
+    await h!.rpc("saveRoutine", { teamId: id, routine: routine("Zweite") });
+    const after = (await h!.rpc("removeRoutine", { teamId: id, routineId, base: team.routines[0] })) as { team: TeamView };
+    expect(after.team.routines.map((item) => item.prompt)).toEqual(["Zweite"]);
+    await h!.rpc("removeTeam", { id });
+    expect(live()).toEqual([]);
+    expect((await read("routines.json")).routines).toEqual([]);
+  });
+
+  it("keeps the chat ready for runs that OpenCode starts", async () => {
+    const { id, team } = await setUp();
+    const model = { providerID: "p", id: "neu" };
+    const lead = await view();
+    await h!.rpc("save", { id: BOT, memoryBase: lead.memory, input: { ...lead, model, routine: undefined } });
+    expect(h!.sessions.get(team.sessionID!)!.model).toMatchObject(model);
+    await h!.rpc("saveTeam", { id, input: { ...team, leadID: "bot-zwei" } });
+    expect(h!.sessions.get(team.sessionID!)!.agent).toBe("bot-zwei");
+    expect(String(h!.instructions.get(`${team.sessionID}:agents-sidebar-team`))).toMatch(/Zwei \(ID: bot-zwei, Rolle: Lead\)/);
+    // A chat that is gone is replaced, and the routine follows.
+    h!.sessions.delete(team.sessionID!);
+    await h!.rpc("saveTeam", { id, input: { ...team, name: "Beta" } }).catch(() => undefined);
+    await h!.rpc("teamSession", { id });
+    const { sessionID } = await teamNow(id);
+    expect(sessionID).not.toBe(team.sessionID);
+    expect(live()).toEqual([["Wochenbericht", sessionID]]);
+  });
+
+  it("starts every run of a routine with a fresh budget for subtasks, but not one from the chat", async () => {
+    const { team } = await setUp();
+    const sessionID = team.sessionID!;
+    h!.setPromptHandler(async (session) => {
+      if (session.agent === "bot-zwei") h!.addAssistantMessage(session, "Antwort");
+    });
+    const delegate = async () => String((await h!.tool("team_delegate", { member: "Zwei", task: "Los" }, { sessionID, agent: BOT, messageID: "m" })).content);
+    const begin = async (created: number, message: Record<string, unknown>) => {
+      h!.sessions.get(sessionID)!.messages.push({ time: { created: created + 1 }, content: [], ...message } as never);
+      h!.emitHostEvent("session.execution.started", { sessionID }, created);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    const automated = { type: "synthetic", metadata: { source: "automation" } };
+    const now = Date.now() + 10_000;
+    await begin(now, automated);
+    for (let i = 0; i < 8; i++) expect(await delegate()).toContain("Antwort");
+    expect(await delegate()).toMatch(/Delegationslimit/);
+    await begin(now + 1000, { type: "user" });
+    expect(await delegate()).toMatch(/Delegationslimit/);
+    await begin(now + 2000, automated);
+    // Started at the same time, they still count together.
+    const answers = await Promise.all(Array.from({ length: 10 }, delegate));
+    expect(answers.filter((text) => text.includes("Antwort"))).toHaveLength(8);
+    expect(await delegate()).toMatch(/Delegationslimit/);
   });
 });

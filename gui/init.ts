@@ -55,13 +55,15 @@ type Screen =
   | { mode: "templates" }
   | { mode: "edit"; isNew: boolean }
   | { mode: "team-edit"; isNew: boolean }
-  | { mode: "routines"; agentId: string }
+  | { mode: "routines"; target: RoutineTarget }
   | { mode: "routine" };
+
+type RoutineTarget = { agentId: string } | { teamId: string };
 
 /** The routine in the editor. Unlike a bot it is saved on its own, unless its bot is still being created. */
 type RoutineDraft = {
   /** `null`: it belongs to the bot that is being created, at `index` of its routines. */
-  agentId: string | null;
+  target: RoutineTarget | null;
   index: number;
   id: string | null;
   /** The routine as it was when the editor was opened, so that no other window is overwritten. */
@@ -644,12 +646,17 @@ export default plugin.defineWindow((ctx) => {
     updateDraft({ skills });
   }
 
-  /** Opens the editor for one routine: of a saved bot, or with `agent` = `null` of the bot that is being created. */
-  function openRoutine(agent: AgentView | null, routine: RoutineInput | null, index = -1) {
-    const runPrompt = state.view.mode === "edit" ? agentRunPromptEd.Text() : (agent?.runPrompt ?? "");
+  const targetOf = (host: AgentView | TeamView): RoutineTarget => ("memberIDs" in host ? { teamId: host.id } : { agentId: host.id });
+  const busyKey = (host: AgentView | TeamView) => ("memberIDs" in host ? `team:${host.id}` : host.id);
+  const routineHost = (target: RoutineTarget): AgentView | TeamView | undefined =>
+    "teamId" in target ? state.teams.find((item) => item.id === target.teamId) : state.agents.find((item) => item.id === target.agentId);
+
+  /** Opens the editor for one routine: of a saved bot or team, or with `agent` = `null` of the bot that is being created. */
+  function openRoutine(agent: AgentView | TeamView | null, routine: RoutineInput | null, index = -1) {
+    const runPrompt = state.view.mode === "edit" ? agentRunPromptEd.Text() : !agent ? "" : "memberIDs" in agent ? agent.goal : agent.runPrompt;
     const value = routine ? routineInput(routine) : defaultRoutine({ runPrompt });
     state.routineDraft = {
-      agentId: agent?.id ?? null,
+      target: agent ? targetOf(agent) : null,
       index,
       id: routine && "id" in routine ? String(routine.id) : null,
       base: routine ? clone(value) : null,
@@ -723,19 +730,19 @@ export default plugin.defineWindow((ctx) => {
     const draft = state.routineDraft;
     if (!draft || draft.saving) return;
     const value = readRoutineDraft(draft);
-    const { agentId } = draft;
-    if (agentId === null) {
+    const { target } = draft;
+    if (!target) {
       state.newRoutines = draft.index < 0 ? [...state.newRoutines, value] : state.newRoutines.map((item, i) => (i === draft.index ? value : item));
       closeRoutine();
       return;
     }
-    void finishRoutine(draft, () => storeRoutine(agentId, draft.id, value, draft.base));
+    void finishRoutine(draft, () => storeRoutine(target, draft.id, value, draft.base));
   }
 
   /** `base` is the routine as it was shown, so that no other window is overwritten. */
-  async function storeRoutine(agentId: string, routineId: string | null, routine: RoutineInput, base: RoutineInput | null) {
-    const saved = await rpcCall<{ id: string; agent: AgentView }>("saveRoutine", { agentId, routine, ...(routineId ? { routineId, base } : {}) });
-    const entry = saved.agent.routines.find((item) => item.id === saved.id);
+  async function storeRoutine(target: RoutineTarget, routineId: string | null, routine: RoutineInput, base: RoutineInput | null) {
+    const saved = await rpcCall<{ id: string; agent?: AgentView; team?: TeamView }>("saveRoutine", { ...target, routine, ...(routineId ? { routineId, base } : {}) });
+    const entry = (saved.team ?? saved.agent)?.routines.find((item) => item.id === saved.id);
     // It is stored, but OpenCode has not accepted it.
     if (entry?.status === "error") toast(routine.enabled ? t("The routine was saved, but could not be set up in OpenCode") : t("The routine is switched off, but may still run"), entry.error ?? undefined, "error");
     else toast(t("Routine saved"), routineTitle(routine), "success");
@@ -744,8 +751,8 @@ export default plugin.defineWindow((ctx) => {
   async function removeRoutine() {
     const draft = state.routineDraft;
     if (!draft || draft.saving) return;
-    const { agentId, id, base } = draft;
-    if (agentId === null) {
+    const { target, id, base } = draft;
+    if (!target) {
       state.newRoutines = state.newRoutines.filter((_, i) => i !== draft.index);
       closeRoutine();
       return;
@@ -759,8 +766,8 @@ export default plugin.defineWindow((ctx) => {
     });
     if (!confirmed || state.routineDraft !== draft || draft.saving) return;
     await finishRoutine(draft, async () => {
-      const { agent } = await rpcCall<{ agent: AgentView }>("removeRoutine", { agentId, routineId: id, base });
-      const left = agent.removingRoutines?.find((item) => item.id === id);
+      const { agent, team } = await rpcCall<{ agent?: AgentView; team?: TeamView }>("removeRoutine", { ...target, routineId: id, base });
+      const left = (team ?? agent)?.removingRoutines?.find((item) => item.id === id);
       if (left) toast(t("The routine may still run"), left.error ?? undefined, "error");
       else toast(t("Routine removed"), routineTitle(base), "success");
     });
@@ -815,10 +822,13 @@ export default plugin.defineWindow((ctx) => {
     notify();
   }
 
+  /** Also while one of its routines is open, because the user comes back to it. */
+  const isTeamOpen = () => state.view.mode === "team-edit" || (state.view.mode === "routine" && state.routineDraft?.back.mode === "team-edit");
+
   async function loadTeamBoardFor(teamID: string, generation: number) {
     try {
       const board = await rpcCall<{ board?: string; messages?: string }>("getTeamBoard", { id: teamID });
-      if (generation !== state.boardLoadGeneration || state.editingTeamId !== teamID || state.view.mode !== "team-edit") {
+      if (generation !== state.boardLoadGeneration || state.editingTeamId !== teamID || !isTeamOpen()) {
         return;
       }
       state.boardBase = board?.board ?? "";
@@ -828,7 +838,7 @@ export default plugin.defineWindow((ctx) => {
       state.boardError = null;
       notify();
     } catch (err) {
-      if (generation !== state.boardLoadGeneration || state.editingTeamId !== teamID || state.view.mode !== "team-edit") {
+      if (generation !== state.boardLoadGeneration || state.editingTeamId !== teamID || !isTeamOpen()) {
         return;
       }
       // W73: board errors are scoped to the board operation and replaced on a successful retry.
@@ -1305,14 +1315,14 @@ export default plugin.defineWindow((ctx) => {
   }
 
   /** Pauses, resumes or starts the automation of a routine, which only the interface can do. */
-  async function controlRoutine(agent: AgentView, routine: RoutineEntry, action: "pause" | "resume" | "run") {
+  async function controlRoutine(agent: AgentView | TeamView, routine: RoutineEntry, action: "pause" | "resume" | "run") {
     const automationID = routine.automationId;
     if (!automationID) return;
-    await withBusy(agent.id, async () => {
+    await withBusy(busyKey(agent), async () => {
       // This request goes past the plugin server. It is asked first: it refuses while the bots are blocked, and asks
       // OpenCode whether the automation still belongs to this routine.
       try {
-        await rpcCall("confirmRoutine", { agentId: agent.id, routineId: routine.id, automationId: automationID, status: routine.status });
+        await rpcCall("confirmRoutine", { ...targetOf(agent), routineId: routine.id, automationId: automationID, status: routine.status });
       } catch (err) {
         await refresh(false);
         // The blocked view already shows the reason.
@@ -1338,11 +1348,11 @@ export default plugin.defineWindow((ctx) => {
   }
 
   /** Switches a routine on, or sets it up once more after an error. */
-  async function setUpRoutine(agent: AgentView, routine: RoutineEntry) {
-    await withBusy(agent.id, async () => {
+  async function setUpRoutine(agent: AgentView | TeamView, routine: RoutineEntry) {
+    await withBusy(busyKey(agent), async () => {
       const base = routineInput(routine);
       try {
-        await storeRoutine(agent.id, routine.id, { ...base, enabled: true }, base);
+        await storeRoutine(targetOf(agent), routine.id, { ...base, enabled: true }, base);
       } finally {
         await refresh(false);
       }
@@ -1396,7 +1406,7 @@ export default plugin.defineWindow((ctx) => {
     await withBusy(`team:${team.id}`, async () => {
       const confirmed = await Dialog.ConfirmAsync({
         title: t("Delete team “{{name}}”?", { name: team.name }),
-        body: t("The team, its board and its chat will be deleted. The member agents are kept. This cannot be undone."),
+        body: t("The team, its board, its chat and its routines will be deleted. The member agents are kept. This cannot be undone."),
         confirmLabel: t("Delete"),
         destructive: true,
       });
@@ -1448,7 +1458,7 @@ export default plugin.defineWindow((ctx) => {
     else if (picked === "toggle-routine" && only) await controlRoutine(agent, only, only.status === "paused" ? "resume" : "pause");
     else if (picked === "routines") {
       state.error = null;
-      state.view = { mode: "routines", agentId: agent.id };
+      state.view = { mode: "routines", target: { agentId: agent.id } };
       notify();
     }
     else if (picked === "duplicate") await duplicateAgent(agent);
@@ -1462,6 +1472,7 @@ export default plugin.defineWindow((ctx) => {
       { id: "edit", title: t("Edit & team board"), icon: "pencil-line" },
       { id: "run", title: t("Run now"), icon: "bolt" },
       { id: "stop", title: t("Stop team"), icon: "stop" },
+      { id: "routines", title: t("Routines"), icon: "clock" },
       { kind: "separator" },
       { id: "delete", title: t("Delete team"), icon: "trash", danger: true },
     ];
@@ -1471,6 +1482,11 @@ export default plugin.defineWindow((ctx) => {
     else if (picked === "edit") await editTeam(team);
     else if (picked === "run") await runTeamNow(team);
     else if (picked === "stop") await stopTeamNow(team);
+    else if (picked === "routines") {
+      state.error = null;
+      state.view = { mode: "routines", target: { teamId: team.id } };
+      notify();
+    }
     else if (picked === "delete") await removeTeam(team);
   }
 
@@ -1923,6 +1939,7 @@ export default plugin.defineWindow((ctx) => {
     }
     const rows = state.teams.map((team) => {
       const status = teamStatusOf(team);
+      const routine = routineSummary(team);
       const lead = state.agents.find((item) => item.id === team.leadID);
       const members = team.memberIDs
         .map((id) => state.agents.find((item) => item.id === id))
@@ -1956,6 +1973,7 @@ export default plugin.defineWindow((ctx) => {
                 ...(lead ? [ui.badge({ text: `👑 Lead: ${lead.name}`, variant: "accent" })] : []),
                 ui.badge({ text: t("{{count}} members", { count: members.length }), variant: "neutral" }),
               ]),
+              ...(routine ? [ui.text(routine, { size: 11, color: "text-weaker", truncate: true })] : []),
               ui.row({ gap: 8, wrap: true }, members.map((member) => ui.row({ key: member.id, gap: 4, align: "center" }, [avatarNode(member.emoji, member.color, member.avatar, 18), ui.text(member.name, { size: 11, color: "text-weak" })]))),
             ]),
           ]),
@@ -2494,8 +2512,8 @@ export default plugin.defineWindow((ctx) => {
   // ---------- routines ----------
 
   /** Its routine has not been taken over yet, for example because of an open repair case. */
-  function isUnsettled(agent: AgentView): boolean {
-    return !!agent.routine && agent.routines.length === 0;
+  function isUnsettled(agent: AgentView | TeamView): boolean {
+    return "routine" in agent && !!agent.routine && agent.routines.length === 0;
   }
 
   function routineCard(key: string, title: string, badge: UiNode, details: string, error: string | null, actions: UiNode[]): UiNode {
@@ -2507,7 +2525,7 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
-  function addRoutineButton(agent: AgentView | null, disabled: boolean): UiNode {
+  function addRoutineButton(agent: AgentView | TeamView | null, disabled: boolean): UiNode {
     if ((agent?.routines ?? state.newRoutines).length >= MAX_ROUTINES) {
       return ui.text(t("There can be no more than {{count}} routines.", { count: MAX_ROUTINES }), { size: 11, color: "text-weaker", wrap: true });
     }
@@ -2516,9 +2534,9 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
-  function routineList(agent: AgentView): UiNode[] {
+  function routineList(agent: AgentView | TeamView): UiNode[] {
     if (isUnsettled(agent)) return [infoNote(t("The routine of this agent cannot be changed at the moment. Please settle the open repair case first."))];
-    const disabled = state.saving || state.busyId === agent.id;
+    const disabled = state.saving || state.busyId === busyKey(agent);
     const cards = agent.routines.map((routine) => {
       const button = (text: string, icon: "refresh" | "stop" | "bolt" | "pencil-line", onPress: () => void) =>
         ui.button({ text, icon, size: "small", variant: "ghost-muted", disabled, onPress });
@@ -2569,14 +2587,16 @@ export default plugin.defineWindow((ctx) => {
 
   const routineHint = () => t("The agent runs its task on its own and tells you when it is done or needs your approval.");
 
-  function renderRoutines(agentId: string): UiNode {
-    const agent = state.agents.find((item) => item.id === agentId);
+  const teamRoutineHint = () => t("The lead gets the task on a schedule, hands out subtasks and reports in the team chat. Every run may delegate up to 8 subtasks.");
+
+  function renderRoutines(target: RoutineTarget): UiNode {
+    const agent = routineHost(target);
     if (!agent) return renderListBody();
     return ui.col({ w: "full", h: "full" }, [
       header(t("Routines – {{name}}", { name: agent.name }), undefined, [], backToList),
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
         errorBanner(),
-        ui.text(routineHint(), { size: 11, color: "text-weaker", wrap: true }),
+        ui.text("teamId" in target ? teamRoutineHint() : routineHint(), { size: 11, color: "text-weaker", wrap: true }),
         ...routineList(agent),
       ]),
     ]);
@@ -2615,12 +2635,12 @@ export default plugin.defineWindow((ctx) => {
               ])
             : null,
           labeled(t("Task for every run"), ui.field({ editor: routinePromptEd, multiline: true, w: "full" })),
-          draft.agentId === null ? ui.text(t("The routine is saved together with the agent."), { size: 11, color: "text-weaker", wrap: true }) : null,
+          !draft.target ? ui.text(t("The routine is saved together with the agent."), { size: 11, color: "text-weaker", wrap: true }) : null,
         ]),
       ]),
       ui.divider(),
       ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
-        ui.button({ text: draft.agentId === null ? t("Apply") : t("Save"), variant: "contrast", loading: draft.saving, disabled: draft.saving, onPress: () => saveRoutineDraft() }),
+        ui.button({ text: !draft.target ? t("Apply") : t("Save"), variant: "contrast", loading: draft.saving, disabled: draft.saving, onPress: () => saveRoutineDraft() }),
         ui.button({ text: t("Cancel"), variant: "neutral", disabled: draft.saving, onPress: () => closeRoutine() }),
         ui.spacer(),
         draft.base ? ui.button({ text: t("Remove"), variant: "danger", size: "small", icon: "trash", disabled: draft.saving, onPress: () => void removeRoutine() }) : null,
@@ -2634,6 +2654,7 @@ export default plugin.defineWindow((ctx) => {
     const draft = state.teamDraft;
     if (!draft) return renderListBody();
     const isNew = state.view.mode === "team-edit" && state.view.isNew;
+    const original = state.teams.find((item) => item.id === state.editingTeamId);
     const memberOptions = draft.memberIDs
       .map((id) => state.agents.find((agent) => agent.id === id))
       .filter((agent): agent is AgentView => !!agent);
@@ -2708,6 +2729,11 @@ export default plugin.defineWindow((ctx) => {
             t("👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log."),
           ),
         ]),
+        section(
+          t("Routines"),
+          !state.editingTeamId ? [ui.text(t("Save the team first, then you can add routines."), { size: 11, color: "text-weaker", wrap: true })] : original ? routineList(original) : [infoNote(t("This team no longer exists."))],
+          original ? `${teamRoutineHint()} ${t("Changes to routines are saved at once.")}` : teamRoutineHint(),
+        ),
         limitsSection(!state.editingTeamId),
         state.editingTeamId
           ? section(t("Team board"), [
@@ -2771,7 +2797,6 @@ export default plugin.defineWindow((ctx) => {
               icon: "trash",
               disabled: state.saving,
               onPress: () => {
-                const original = state.teams.find((item) => item.id === state.editingTeamId);
                 if (original) void removeTeam(original, backToList);
               },
             })
@@ -2788,7 +2813,7 @@ export default plugin.defineWindow((ctx) => {
       if (state.view.mode === "templates") return renderTemplates();
       if (state.view.mode === "edit") return renderAgentEditor();
       if (state.view.mode === "team-edit") return renderTeamEditor();
-      if (state.view.mode === "routines") return renderRoutines(state.view.agentId);
+      if (state.view.mode === "routines") return renderRoutines(state.view.target);
       if (state.view.mode === "routine") return renderRoutineEditor();
       return renderListBody();
     })!;

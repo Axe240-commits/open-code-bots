@@ -47,6 +47,7 @@ function team(id: string): TeamView {
     sessionDirectory: null,
     memberSessions: {},
     delegationSessions: [],
+    routines: [],
   };
 }
 

@@ -669,20 +669,42 @@ try {
     const lead = await rpc("save", { input: agentInput("Leitung", { directory: other, preset: "autonomous" }) });
     const member = await rpc("save", { input: agentInput("Mitglied", { directory: other }) });
     const group = await rpc("saveTeam", { input: { name: "Begrenzt", emoji: "👥", color: "#7aa2ff", description: "", goal: "Ziel", memberIDs: [lead.id, member.id], leadID: lead.id, directory: other } });
+    // Eine Team-Routine: Der Lead verteilt eine Teilaufgabe, beide Läufe stehen in der Historie.
+    const others = (await automations()).length;
+    const { team: withRoutine } = await rpc("saveRoutine", {
+      teamId: group.id,
+      routine: { enabled: true, trigger: { type: "cron", cron: "0 9 * * 1" }, prompt: tool("agent_sidebar_team_delegate", { member: member.id, task: "Hallo" }) },
+    });
+    const [teamRoutine] = withRoutine.routines;
+    assert.equal(teamRoutine.status, "active", JSON.stringify(teamRoutine));
+    await rpc("confirmRoutine", { teamId: group.id, routineId: teamRoutine.id, automationId: teamRoutine.automationId, status: "active" });
+    assert.equal((await request("POST", `/api/experimental/automation/${teamRoutine.automationId}/run`, {}, other)).status, 200);
+    const until = Date.now() + 15_000;
+    let routineRuns = [];
+    while (!(routineRuns.length === 2 && routineRuns.every((run) => run.outcome === "succeeded"))) {
+      if (Date.now() > until) throw new Error(`Der Lauf der Team-Routine fehlt: ${JSON.stringify(routineRuns)}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      routineRuns = (await rpc("listRuns", { teamId: group.id })).runs;
+    }
+    assert.deepEqual(routineRuns.map((run) => [run.kind, run.trigger]).sort(), [["member", "delegation"], ["team", "routine"]]);
+    await rpc("removeRoutine", { teamId: group.id, routineId: teamRoutine.id, base: teamRoutine });
+    assert.equal((await automations()).length, others);
+    const earlier = new Set(routineRuns.map((run) => run.id));
     await rpc("setLimits", { teamId: group.id, limits: { runTokens: 100 } });
+    const before = (await rpc("getLimits", { teamId: group.id })).used;
     await rpc("runTeam", { id: group.id, prompt: tool("agent_sidebar_team_delegate", { member: member.id, task: slow }) });
     const end = Date.now() + 10_000;
     let teamRuns = [];
     while (!(teamRuns.length === 2 && teamRuns.every((run) => run.outcome === "interrupted"))) {
       if (Date.now() > end) throw new Error(`Der Team-Lauf wurde nicht gestoppt: ${JSON.stringify(teamRuns)}`);
       await new Promise((resolve) => setTimeout(resolve, 100));
-      teamRuns = (await rpc("listRuns", { teamId: group.id })).runs;
+      teamRuns = (await rpc("listRuns", { teamId: group.id })).runs.filter((run) => !earlier.has(run.id));
     }
     assert.deepEqual(teamRuns.map((run) => [run.kind, run.reason]).sort(), [["member", "limit-runTokens"], ["team", "limit-runTokens"]]);
     const { tokens, runs } = (await rpc("getLimits", { teamId: group.id })).used;
     console.log(`  Team heute: ${tokens} Tokens, ${runs} Lauf`);
     // Historie und Limits zählen getrennt und müssen sich einig sein.
-    assert.deepEqual([tokens, runs], [teamRuns.reduce((sum, run) => sum + run.usage.input + run.usage.output, 0), 1]);
+    assert.deepEqual([tokens - before.tokens, runs - before.runs], [teamRuns.reduce((sum, run) => sum + run.usage.input + run.usage.output, 0), 1]);
     await rpc("removeTeam", { id: group.id });
     await rpc("remove", { id: member.id });
     await rpc("remove", { id: lead.id });

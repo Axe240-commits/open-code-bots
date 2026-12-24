@@ -171,6 +171,8 @@ export type TeamRecord = TeamInput & {
 export type TeamView = TeamRecord & {
   memberSessions: Record<string, string>;
   delegationSessions: Array<{ sessionID: string; memberId: string }>;
+  routines: RoutineEntry[];
+  removingRoutines?: RemovingRoutine[];
 };
 
 export type RunTrigger = "manual" | "chat" | "routine" | "delegation";

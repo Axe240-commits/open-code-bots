@@ -516,7 +516,10 @@ export default Plugin.define({
     };
     const sessionTeams = new Map<string, TeamSessionContext>();
     const teamDelegations = new Map<string, { teamId: string; memberId: string; runId: string }>();
-    const activeTeamRuns = new Map<string, { count: number }>();
+    /** `began`: start of the run that delegated last. */
+    const activeTeamRuns = new Map<string, { count: number; began?: number }>();
+    /** When the current run of each team chat has begun. */
+    const teamRunStarts = new Map<string, number>();
     const activeDelegations = new Map<
       string,
       { teamId: string; memberId: string; sessionID: string | null; aborted: boolean }
@@ -7240,6 +7243,20 @@ export default Plugin.define({
           (id): id is string => !!id,
         ),
     };
+    /** Whether a run was started by a routine; `null` if that cannot be told yet. */
+    async function startedByRoutine(sessionID: string, owner: RunOwner, started: number): Promise<boolean | null> {
+      // Reading the whole chat is only worth it for bots that have a routine at all.
+      if (owner.kind === "member") return false;
+      const target = owner.kind === "team" ? { agentId: null, teamId: owner.teamId! } : { agentId: owner.agentId!, teamId: null };
+      const single = owner.kind === "agent" && getRecord(owner.agentId ?? undefined)?.routine?.automationId;
+      if (!single && !routines.list(target).some((item) => item.known.length > 0)) return false;
+      const messages = messagesFromContext(await ctx.session.context({ sessionID }));
+      // The host adds the prompt right after the start; later ones have joined the run or belong to the next.
+      const since = messages.filter((message) => Number(message?.time?.created) >= started);
+      const prompt = since.find((message) => ["user", "synthetic", "idle"].includes(message.type));
+      if (!prompt || prompt.type === "idle") return null;
+      return prompt.type === "synthetic" && prompt.metadata?.source === "automation";
+    }
     const runHistory = createRunHistory({
       read: async () => {
         await assertNoSymlinkEscape(dataDir(), runsFile());
@@ -7257,19 +7274,7 @@ export default Plugin.define({
         const checked = await readSessionInfoForOwnership(sessionID);
         return checked.exists ? checked.info : undefined;
       },
-      startedByRoutine: async (sessionID, owner, started) => {
-        // Reading the whole chat is only worth it for bots that have a routine at all.
-        if (owner.kind === "member") return false;
-        const target = owner.kind === "team" ? { agentId: null, teamId: owner.teamId! } : { agentId: owner.agentId!, teamId: null };
-        const single = owner.kind === "agent" && getRecord(owner.agentId ?? undefined)?.routine?.automationId;
-        if (!single && !routines.list(target).some((item) => item.known.length > 0)) return false;
-        const messages = messagesFromContext(await ctx.session.context({ sessionID }));
-        // The host adds the prompt right after the start; later ones have joined the run or belong to the next.
-        const since = messages.filter((message) => Number(message?.time?.created) >= started);
-        const prompt = since.find((message) => ["user", "synthetic", "idle"].includes(message.type));
-        if (!prompt || prompt.type === "idle") return null;
-        return prompt.type === "synthetic" && prompt.metadata?.source === "automation";
-      },
+      startedByRoutine,
       ...runSources,
       isConflict: (error) => hasErrorCode(error, "changed-outside"),
       changed: () => void pushChanged({ source: "runs" }),
@@ -7406,8 +7411,8 @@ export default Plugin.define({
       // A missing file is no proof that its bots were deleted.
       if (await fs.stat(dataFile()).catch(() => null)) await dropLeftRoutines();
     }
-    function routineEntries(record: AgentRecord): RoutineEntry[] {
-      return routines.list(agentOwner(record.id)).map((item) => ({
+    function routineEntries(owner: RoutineOwner): RoutineEntry[] {
+      return routines.list(owner).map((item) => ({
         id: item.id,
         name: item.name,
         enabled: item.enabled,
@@ -7422,10 +7427,10 @@ export default Plugin.define({
       }));
     }
     /** What a client sent, with everything filled in that may be left out. */
-    function routineConfig(raw: unknown, bot: { name: string; runPrompt: string }): RoutineConfig {
+    function routineConfig(raw: unknown, bot: { name: string; runPrompt: string }, kind = "Agent-Routine"): RoutineConfig {
       const routine = normalizeRoutine(raw, bot.runPrompt);
       if (!routine) throw new Error(say("There is no routine."));
-      return { name: routine.name ?? `Agent-Routine: ${bot.name}`, enabled: routine.enabled, trigger: routine.trigger, prompt: routine.prompt || "Führe deine Aufgabe aus." };
+      return { name: routine.name ?? `${kind}: ${bot.name}`, enabled: routine.enabled, trigger: routine.trigger, prompt: routine.prompt || "Führe deine Aufgabe aus." };
     }
     /**
      * Saves a bot; `added` are the routines of a new one. The editor so far knows only one routine and tells with
@@ -7474,9 +7479,32 @@ export default Plugin.define({
       return { ...(await agentView(record)), ...(routineError ? { routineError } : {}) };
     }
     /** How the client has seen the routine it wants to change. */
-    function routineBase(raw: unknown, bot: { name: string; runPrompt: string }): RoutineConfig {
+    function routineBase(raw: unknown): unknown {
       if (!raw) throw new Error(say("The routine has been changed in the meantime. Reload it before you save – your older version was not applied."));
-      return routineConfig(raw, bot);
+      return raw;
+    }
+    /** The bot or team whose routines a client wants to see or change. */
+    function routineHost(raw: unknown) {
+      const input = raw as { agentId?: unknown; teamId?: unknown };
+      if (typeof input?.teamId === "string" && input.agentId === undefined) {
+        const team = teams.find((item) => item.id === input.teamId);
+        if (!team) throw new Error(say("Team not found."));
+        return {
+          owner: { agentId: null, teamId: team.id } as RoutineOwner,
+          config: (item: unknown) => routineConfig(item, { name: team.name, runPrompt: teamPrompt(team) }, "Team-Routine"),
+          assertFree: () => assertNoOpenDeletionForTeam(team.id),
+          // The team may have been replaced in the meantime, for example when it got a new chat.
+          view: async () => ({ team: teamView(teams.find((item) => item.id === team.id) ?? team) }),
+        };
+      }
+      const record = getRecord(typeof input?.agentId === "string" && input.teamId === undefined ? input.agentId : undefined);
+      if (!record) throw new Error(say("Agent not found."));
+      return {
+        owner: agentOwner(record.id),
+        config: (item: unknown) => routineConfig(item, record),
+        assertFree: () => assertNoOpenJournal(record.id),
+        view: async () => ({ agent: await agentView(record) }),
+      };
     }
     const importedRoutines = (data: { routine?: unknown; routines?: unknown }) => switchedOff(Array.isArray(data.routines) ? data.routines.slice(0, MAX_ROUTINES) : [data.routine]);
     /** Copies and imports start with their routines switched off. */
@@ -7642,6 +7670,7 @@ export default Plugin.define({
             const sessionID = received.data?.sessionID;
             if (sessionID && received.type === "session.execution.started") {
               if (records.length > 0) subagents.began(sessionID, received.created ?? Date.now());
+              if (teams.some((team) => team.sessionID === sessionID)) teamRunStarts.set(sessionID, received.created ?? Date.now());
             } else if (sessionID && received.type.startsWith("session.execution.")) subagents.ended(sessionID);
             const event = limits.explain(received);
             void limits.handle(event).catch(() => undefined);
@@ -8004,7 +8033,7 @@ export default Plugin.define({
         repairTxId !== undefined
           ? repairTxId
           : unresolvedJournals.find((journal) => journal.agentId === record.id)?.txId ?? null;
-      const own = routineEntries(record);
+      const own = routineEntries(agentOwner(record.id));
       const first = own[0];
       let routine: RoutineView | null = first
         ? {
@@ -8120,6 +8149,8 @@ export default Plugin.define({
         leadID: teamLeadID(team),
         memberSessions,
         delegationSessions,
+        routines: routineEntries({ agentId: null, teamId: team.id }),
+        removingRoutines: routines.removing({ agentId: null, teamId: team.id }),
       };
       return JSON.parse(JSON.stringify(view)) as TeamView;
     }
@@ -8504,30 +8535,49 @@ Regeln:
       return "";
     }
 
+    const teamPrompt = (team: TeamRecord) => team.goal?.trim() || `Arbeite als Team „${team.name}“ an eurem gemeinsamen Ziel und liefere ein Gesamtergebnis.`;
+
+    /** The team chat may be older than a change of the lead or its model. */
+    async function useLeadModel(sessionID: string, lead: AgentRecord | undefined): Promise<void> {
+      const model = lead?.model ?? (await resolveDefaultModel());
+      if (!model) return;
+      await ctx.session
+        .switchModel({
+          sessionID,
+          model: {
+            providerID: model.providerID,
+            id: model.id,
+            ...(lead?.model?.variant ? { variant: lead.model.variant } : {}),
+          },
+        } as any)
+        .catch(() => undefined);
+    }
+
+    /** OpenCode starts routines by itself, so the chats of their teams must be up to date beforehand. */
+    async function prepareRoutineTeams(): Promise<void> {
+      const hasRoutine = (team: TeamRecord) => routines.list({ agentId: null, teamId: team.id }).some((item) => item.enabled);
+      if (loadError || !teams.some(hasRoutine)) return;
+      await withLock(async () => {
+        for (const team of teams.filter(hasRoutine)) {
+          try {
+            await assertNoOpenDeletionForTeam(team.id);
+            const leadID = teamLeadID(team);
+            await useLeadModel(await prepareTeamSession(team), leadID ? getRecord(leadID) : undefined);
+          } catch {
+            // The next run from the interface or the next change tries again.
+          }
+        }
+      });
+    }
+
     async function runTeamInternal(team: TeamRecord, prompt?: string): Promise<{ sessionID: string; directory: string }> {
       const sessionID = await prepareTeamSession(team);
       // A new team run starts a fresh delegation budget for this team chat.
       activeTeamRuns.delete(sessionID);
       const leadID = teamLeadID(team);
       const lead = leadID ? getRecord(leadID) : undefined;
-      const text =
-        String(prompt ?? "").trim() ||
-        team.goal?.trim() ||
-        `Arbeite als Team „${team.name}“ an eurem gemeinsamen Ziel und liefere ein Gesamtergebnis.`;
-      // Ensure the session has a usable model even if the team session pre-dates a model change.
-      const model = lead?.model ?? (await resolveDefaultModel());
-      if (model) {
-        await ctx.session
-          .switchModel({
-            sessionID,
-            model: {
-              providerID: model.providerID,
-              id: model.id,
-              ...(lead?.model?.variant ? { variant: lead.model.variant } : {}),
-            },
-          } as any)
-          .catch(() => undefined);
-      }
+      const text = String(prompt ?? "").trim() || teamPrompt(team);
+      await useLeadModel(sessionID, lead);
       await sendExpectedPrompt(sessionID, text, limitKey({ agentId: null, teamId: team.id }));
       return { sessionID, directory: team.sessionDirectory || team.directory || lead?.directory || ctx.location.directory };
     }
@@ -10818,6 +10868,15 @@ Regeln:
           if (!task) return { content: say("Please provide a task (task).") };
           // Counted per team chat, not per message ID: a single run spans several model steps/messages
           // and the counter is reset when a new team run starts via runTeam.
+          // OpenCode itself starts the runs of routines, so those are recognised here. They get a fresh budget as well.
+          const began = teamRunStarts.get(sessionID);
+          const counted = activeTeamRuns.get(sessionID);
+          if (counted && began !== undefined && counted.began !== began) {
+            const owner = runSources.owner(sessionID);
+            const isRoutine = owner?.kind === "team" && (await startedByRoutine(sessionID, owner, began).catch(() => null));
+            // Subtasks started at the same time may have counted for this run already.
+            if (isRoutine && activeTeamRuns.get(sessionID) === counted) activeTeamRuns.delete(sessionID);
+          }
           const used = activeTeamRuns.get(sessionID)?.count ?? 0;
           if (used >= MAX_DELEGATIONS_PER_CHAT) {
             return {
@@ -10844,7 +10903,7 @@ Regeln:
           if (!member || !team.memberIDs.includes(member.id)) {
             return { content: say("The member is no longer part of this team.") };
           }
-          activeTeamRuns.set(sessionID, { count: used + 1 });
+          activeTeamRuns.set(sessionID, { count: used + 1, ...(began === undefined ? {} : { began }) });
           const directory = team.sessionDirectory || team.directory || member.directory || ctx.location.directory;
           let memberSessionID: string | null = null;
           let result = say("(no answer received)");
@@ -12988,36 +13047,31 @@ Regeln für dich:
 
       saveRoutine: (raw) =>
         withLock(async () => {
-          const input = raw as { agentId?: string; routineId?: string; routine?: unknown; base?: unknown };
-          const record = getRecord(input?.agentId);
-          if (!record) throw new Error(say("Agent not found."));
-          await assertNoOpenJournal(record.id);
-          const owner = agentOwner(record.id);
+          const input = raw as { routineId?: string; routine?: unknown; base?: unknown };
+          const host = routineHost(raw);
+          await host.assertFree();
           let id = input.routineId || undefined;
-          const config = routineConfig(input.routine, record);
+          const config = host.config(input.routine);
           await settleRoutines(async () => {
-            if (id) await routines.save(owner, id, config, routineBase(input.base, record));
-            else [id] = await routines.add(owner, [config]);
+            if (id) await routines.save(host.owner, id, config, host.config(routineBase(input.base)));
+            else [id] = await routines.add(host.owner, [config]);
           });
-          return { id, agent: await agentView(record) };
+          return { id, ...(await host.view()) };
         }),
 
       confirmRoutine: async (raw): Promise<Record<string, unknown>> => {
-        const input = raw as { agentId?: string; routineId?: string; automationId?: string; status?: string };
-        const record = getRecord(input?.agentId);
-        if (!record) throw new Error(say("Agent not found."));
-        await routines.confirm(agentOwner(record.id), input.routineId ?? "", input.automationId ?? "", input.status ?? "");
+        const input = raw as { routineId?: string; automationId?: string; status?: string };
+        await routines.confirm(routineHost(raw).owner, input.routineId ?? "", input.automationId ?? "", input.status ?? "");
         return {};
       },
 
       removeRoutine: (raw) =>
         withLock(async () => {
-          const input = raw as { agentId?: string; routineId?: string; base?: unknown };
-          const record = getRecord(input?.agentId);
-          if (!record) throw new Error(say("Agent not found."));
-          const base = routineBase(input.base, record);
-          await settleRoutines(() => routines.remove(agentOwner(record.id), input.routineId ?? "", base));
-          return { agent: await agentView(record) };
+          const input = raw as { routineId?: string; base?: unknown };
+          const host = routineHost(raw);
+          const base = host.config(routineBase(input.base));
+          await settleRoutines(() => routines.remove(host.owner, input.routineId ?? "", base));
+          return host.view();
         }),
 
       getLimits: async (raw): Promise<Record<string, unknown>> => limits.get(limitTarget(raw)),
@@ -13761,6 +13815,8 @@ Regeln für dich:
               raw,
               callContext,
             );
+            // First, because it may give a team a new chat.
+            if (["save", "remove", "saveTeam", "saveRoutine"].includes(name)) await prepareRoutineTeams().catch(() => undefined);
             await followChats().catch(() => undefined);
             return result;
           } catch (error) {
