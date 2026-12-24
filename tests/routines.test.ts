@@ -869,6 +869,22 @@ describe("findings of review 100", () => {
     expect(w.items).toEqual([]);
   });
 
+  it("switches it off as well when the proof of the deletion comes late (K197)", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    let looks = 0;
+    w.beforeList = () => {
+      if (++looks === 3) w.items[0]!.status = "paused";
+    };
+    w.beforeDelete = async () => void (w.fail.list = true);
+    await r.put(BOT, { ...daily, prompt: "Neu" }, id);
+    expect([w.items, r.list()[0]!.status, r.isUnfinished()]).toEqual([[], "error", true]);
+    Object.assign(w, { fail: {}, beforeDelete: null, beforeList: null });
+    await r.reconcile();
+    expect([w.items, r.list()[0]]).toMatchObject([[], { status: "off", enabled: false, prompt: "Neu" }]);
+  });
+
   it("switches a routine off that is paused while it is being replaced", async () => {
     const w = world();
     const r = await w.start();

@@ -419,9 +419,16 @@ export function createRoutines(options: RoutineOptions) {
       }
       // Removed first: the routine must never run twice.
       const taken = new Map<string, unknown>();
-      await vacate(id, undefined, taken);
-      if (taken.size > 0 && [...taken.values()].every((status) => status === "paused")) {
-        // Paused just now, see above.
+      // Paused just now, see above.
+      const isPaused = () => taken.size > 0 && [...taken.values()].every((status) => status === "paused");
+      try {
+        await vacate(id, undefined, taken);
+      } catch (error) {
+        // Only the proof may be missing; what is known stays noted for the next comparison.
+        if (isPaused()) await change(id, { enabled: false, pending: false });
+        throw error;
+      }
+      if (isPaused()) {
         await change(id, { enabled: false, known: [], pending: false });
         return bringInLine(id, targetFor);
       }
