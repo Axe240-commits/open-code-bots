@@ -147,6 +147,22 @@ describe("data files at startup", () => {
     expect(await backups()).toHaveLength(1);
   });
 
+  it.each(["migration", "save"])("does not overwrite a file that changes while the new one is written (%s)", async (step) => {
+    const newer = JSON.stringify({ version: 2, agents: [] });
+    const original = fs.writeFile;
+    const change = () =>
+      vi.spyOn(fs, "writeFile").mockImplementation((async (file: any, ...rest: any[]) => {
+        await (original as any)(file, ...rest);
+        if (String(file).includes("/agents.json.tmp-")) await original(String(file).replace(/\.tmp-.*/, ""), newer);
+      }) as any);
+    if (step === "migration") change();
+    await start({ "agents.json": await fixture(step === "migration" ? "agents-v0.json" : "agents-v1.json") });
+    if (step === "save") change();
+    await expect(harness!.rpc("save", { input: { name: "X" } })).rejects.toThrow("außerhalb");
+    expect(await stored("agents.json")).toBe(newer);
+    expect((await fs.readdir(harness!.dataDir)).filter((name) => name.includes(".tmp-"))).toEqual([]);
+  });
+
   it("finishes the migration after a crash between the two files", async () => {
     const teams = await fixture("teams-v0.json");
     const original = fs.rename;
@@ -201,6 +217,36 @@ describe("unknown fields and repairs", () => {
     await restart(crash!);
     expect(JSON.parse(await stored("teams.json")).teams).toMatchObject([{ id: "team-alt", memberIDs: ["bot-alt"], futureField: [1, 2] }]);
     expect(await fs.readdir(path.join(harness!.dataDir, "deletion-intents"))).toEqual([]);
+  });
+
+  it("does not use the fields of a rejected deletion journal", async () => {
+    const agents = (await fixture("agents-v1.json")).replace('"task"', '"directory": "/tmp", "task"');
+    await start({ "agents.json": agents, "teams.json": await fixture("teams-v0.json") });
+    const original = fs.rename;
+    let crash: Record<string, string> | null = null;
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (!crash && String(to).endsWith("/agents.json")) crash = await snapshot();
+      return original(from, to);
+    });
+    await harness!.rpc("remove", { id: "bot-alt" });
+    vi.restoreAllMocks();
+    const name = Object.keys(crash!).find((file) => file.startsWith("deletion-intents/"))!;
+    const { teamUnknownFields, ...journal } = JSON.parse(crash![name]);
+    expect(teamUnknownFields).toEqual({ "team-alt": { futureField: [1, 2] } });
+    delete crash![name];
+    // The first journal restores the team as well, but contradicts the second team.
+    const other = { ...journal.teamSnapshots[0], id: "team-b", name: "B" };
+    const rejected = { ...journal, txId: "del-a", teamUnknownFields, teamSnapshots: [...journal.teamSnapshots, { ...other, name: "Anders" }] };
+    await restart({
+      ...crash!,
+      "teams.json": JSON.stringify({ version: 1, teams: [other] }),
+      "deletion-intents/del-a.json": JSON.stringify(rejected),
+      "deletion-intents/del-b.json": JSON.stringify({ ...journal, txId: "del-b" }),
+    });
+    expect(await fs.readdir(path.join(harness!.dataDir, "deletion-intents"))).toEqual(["del-a.json"]);
+    const teams = JSON.parse(await stored("teams.json")).teams;
+    expect(teams.map((team: any) => team.id).sort()).toEqual(["team-alt", "team-b"]);
+    for (const team of teams) expect(team).not.toHaveProperty("futureField");
   });
 
   it("does not give the fields of a deleted bot or team to a new one with the same ID", async () => {

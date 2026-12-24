@@ -4046,10 +4046,13 @@ export default Plugin.define({
 
     function buildRestoredTeams(intent: DeletionIntent): {
       nextTeams: TeamRecord[];
+      /** Unknown fields of the restored teams; applied together with `nextTeams`. */
+      nextFields: Map<string, Record<string, unknown>>;
       changed: boolean;
       conflict: boolean;
     } {
-      if (intent.teamSnapshots.length === 0) return { nextTeams: teams, changed: false, conflict: false };
+      const nextFields = new Map<string, Record<string, unknown>>();
+      if (intent.teamSnapshots.length === 0) return { nextTeams: teams, nextFields, changed: false, conflict: false };
       const nextTeams = teams.map((team) => JSON.parse(JSON.stringify(team)) as TeamRecord);
       let changed = false;
       for (const snapshot of intent.teamSnapshots) {
@@ -4067,7 +4070,7 @@ export default Plugin.define({
         if (index >= 0) {
           const current = nextTeams[index];
           if (!teamSnapshotMatchesCurrent(intent, snapshot, current)) {
-            return { nextTeams: teams, changed: false, conflict: true };
+            return { nextTeams: teams, nextFields: new Map(), changed: false, conflict: true };
           }
           if (JSON.stringify(current) !== JSON.stringify(restored)) {
             nextTeams[index] = restored;
@@ -4075,12 +4078,28 @@ export default Plugin.define({
           }
         } else {
           nextTeams.push(restored);
-          const fields = intent.teamUnknownFields?.[restored.id];
-          if (fields) unknownTeamFields.set(restored.id, fields);
+          nextFields.set(restored.id, intent.teamUnknownFields?.[restored.id] ?? {});
           changed = true;
         }
       }
-      return { nextTeams, changed, conflict: false };
+      return { nextTeams, nextFields, changed, conflict: false };
+    }
+
+    /** Saves the restored teams; on failure neither teams nor their unknown fields change. */
+    async function persistRestoredTeams(proposal: ReturnType<typeof buildRestoredTeams>): Promise<boolean> {
+      const previousTeams = teams;
+      const previousFields = new Map(unknownTeamFields);
+      teams = proposal.nextTeams;
+      for (const [id, fields] of proposal.nextFields) unknownTeamFields.set(id, fields);
+      try {
+        await persistTeams();
+        return true;
+      } catch {
+        teams = previousTeams;
+        unknownTeamFields.clear();
+        for (const [id, fields] of previousFields) unknownTeamFields.set(id, fields);
+        return false;
+      }
     }
 
     async function recoverDeletionIntents(): Promise<void> {
@@ -4479,16 +4498,7 @@ export default Plugin.define({
               say("The memory of {{intent_id}} could not be read after the restore; repair case {{intent_txId}} stays open: {{error}}", { intent_id: intent.id, intent_txId: intent.txId, error: errorMessage(error) }),
             );
           }
-          if (teamProposal.changed) {
-            const previousTeams = teams;
-            teams = teamProposal.nextTeams;
-            try {
-              await persistTeams();
-            } catch {
-              teams = previousTeams;
-              continue;
-            }
-          }
+          if (teamProposal.changed && !(await persistRestoredTeams(teamProposal))) continue;
           if (await deletionLeavesActiveRoutineOnDeletedSession(intent, record)) continue;
           const beforeRoutine = cloneRoutine(record.routine);
           const beforeSession = sessionSnapshot(record);
@@ -4664,11 +4674,13 @@ export default Plugin.define({
       return next;
     }
 
-    async function writeFileAtomic(target: string, content: string) {
+    /** `beforeReplace` runs right before the target is replaced and can still stop that by throwing. */
+    async function writeFileAtomic(target: string, content: string, beforeReplace?: () => Promise<void>) {
       await fs.mkdir(path.dirname(target), { recursive: true });
       const temp = `${target}.tmp-${process.pid}-${randomSuffix()}`;
       try {
         await fs.writeFile(temp, content, "utf8");
+        await beforeReplace?.();
         await fs.rename(temp, target);
       } finally {
         await fs.rm(temp, { force: true }).catch(() => undefined);
@@ -4694,14 +4706,18 @@ export default Plugin.define({
         throw error;
       }
     }
+    const changedOutside = (file: string) =>
+      codedError(
+        "changed-outside",
+        say("{{value}} was changed outside this OpenCode instance; nothing was overwritten. Please restart OpenCode completely.", { value: path.basename(file) }),
+      );
     async function writeOwnedFile(file: string, content: string): Promise<void> {
-      const current = await readForConflictCheck(file);
-      if (current !== null && knownContents.has(file) && current !== knownContents.get(file)) {
-        throw new Error(
-          say("{{value}} was changed outside this OpenCode instance; nothing was overwritten. Please restart OpenCode completely.", { value: path.basename(file) }),
-        );
-      }
-      await writeFileAtomic(file, content);
+      const assertUnchanged = async () => {
+        const current = await readForConflictCheck(file);
+        if (current !== null && knownContents.has(file) && current !== knownContents.get(file)) throw changedOutside(file);
+      };
+      await assertUnchanged();
+      await writeFileAtomic(file, content, assertUnchanged);
       knownContents.set(file, content);
     }
 
@@ -5440,7 +5456,7 @@ export default Plugin.define({
       }
       if (isDataFile(label) && dataVersion(label, parsed) < currentVersion(label) && track) {
         // Only possible when the file was replaced after migrateDataFiles.
-        throw new Error(say("{{value}} was changed outside this OpenCode instance; nothing was overwritten. Please restart OpenCode completely.", { value: label }));
+        throw changedOutside(file);
       }
       return parsed;
     }
@@ -5501,15 +5517,13 @@ export default Plugin.define({
         }
       }
       for (const { label, file, original, migrated } of outdated) {
-        const current = await fs.readFile(file).catch(() => null);
-        if (!current?.equals(original)) {
-          throw new Error(
-            say("{{value}} was changed outside this OpenCode instance; nothing was overwritten. Please restart OpenCode completely.", { value: label }),
-          );
-        }
         try {
-          await writeFileAtomic(file, JSON.stringify(migrated, null, 2));
+          await writeFileAtomic(file, JSON.stringify(migrated, null, 2), async () => {
+            const current = await fs.readFile(file).catch(() => null);
+            if (!current?.equals(original)) throw changedOutside(file);
+          });
         } catch (error) {
+          if (hasErrorCode(error, "changed-outside")) throw error;
           throw new Error(say("{{label}} could not be updated to the new format; the original is still in place: {{error}}", { label, error: errorMessage(error) }));
         }
       }
@@ -7086,6 +7100,7 @@ export default Plugin.define({
                   continue;
                 }
               }
+              unknownAgentFields.set(restored.id, unknownFields(journal.createdRecord, created, ["memory"]));
               loaded.push(restored);
               records = loaded;
               await readMemory(restored.id, true).catch(() => undefined);
