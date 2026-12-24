@@ -212,6 +212,8 @@ export default plugin.defineWindow((ctx) => {
   }
 
   let refreshes = 0;
+  /** Number of the newest refresh whose result is shown; older answers that arrive later are ignored. */
+  let shownRefresh = 0;
   /** Last refresh error shown while the list stayed usable. */
   let refreshError: string | null = null;
 
@@ -219,32 +221,40 @@ export default plugin.defineWindow((ctx) => {
     const current = ++refreshes;
     try {
       const result = await refreshAgents({ list: async () => rpcCall("list", {}) });
+      if (current < shownRefresh) return;
+      shownRefresh = current;
       state.agents = result.agents as AgentView[];
       state.teams = result.teams as TeamView[];
       state.meta = result.meta;
       state.repairs = Array.isArray((result as any).repairs) ? (result as any).repairs : [];
       state.loaded = true;
       state.rawFiles = [];
+      // An action may have failed for the same reason as loading.
+      if (state.error && (state.error === refreshError || state.error === state.loadError)) state.error = null;
       state.loadError = null;
       state.blocked = false;
-      if (refreshError && state.error === refreshError) state.error = null;
       refreshError = null;
       notify();
     } catch (err) {
       // Only the server can tell a load failure from a short connection problem.
       const raw = await rpcCall<{ blocked?: boolean; files?: string[] }>("rawFile").catch(() => null);
-      if (current !== refreshes) return;
+      if (current < shownRefresh) return;
       const message = errorMessage(err);
-      if (raw?.blocked === true || !state.loaded) {
-        if (raw?.blocked !== true && !showError) return;
+      const confirmed = raw?.blocked === true;
+      if (!confirmed && !showError) return;
+      shownRefresh = current;
+      if (state.blocked && !confirmed) {
+        // Only a loaded list lifts a confirmed block; the reason and the files stay visible.
+        toast("Agents", message, "error");
+      } else if (confirmed || !state.loaded) {
         const known = state.loadError === message;
         state.loaded = false;
         state.loadError = message;
-        state.blocked = raw?.blocked === true;
+        state.blocked = confirmed;
         state.rawFiles = Array.isArray(raw?.files) ? raw.files : [];
         if (showError || !known) Toast.Show({ title: "Agents", description: message, variant: "error", duration: 6 });
         notify();
-      } else if (showError) {
+      } else {
         refreshError = message;
         setError(err);
       }
@@ -1003,11 +1013,19 @@ export default plugin.defineWindow((ctx) => {
     await withBusy(agent.id, async () => {
       const action = agent.routine?.status === "paused" ? "resume" : "pause";
       // This request goes past the plugin server, which is asked first: it refuses while the bots are blocked.
+      let latest: AgentView;
       try {
-        await rpcCall("get", { id: agent.id });
+        latest = await rpcCall<AgentView>("get", { id: agent.id });
       } catch (err) {
         await refresh(false);
+        // The blocked view already shows the reason.
+        if (state.blocked) return;
         throw err;
+      }
+      if (state.blocked) return;
+      if (latest.routine?.automationId !== automationID || latest.routine.status !== agent.routine?.status) {
+        await refresh(false);
+        throw new Error(t("The routine has changed in the meantime. Please check it and try again."));
       }
       const res = await Server.RequestAsync(
         "POST",
@@ -1669,13 +1687,11 @@ export default plugin.defineWindow((ctx) => {
 
   function renderListBody(): UiNode {
     const headActions: UiNode[] = [];
-    if (state.tab === "agents" && !state.blocked) {
+    if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "cloud-upload", label: t("Import agent"), variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));
     }
     headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => void refresh(true) }));
-    if (state.blocked) {
-      // Nothing can be created while the bots are blocked.
-    } else if (state.tab === "agents") {
+    if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "plus", label: t("New agent"), variant: "neutral", size: "small", onPress: () => startNew() }));
     } else {
       headActions.push(ui.iconButton({ icon: "plus", label: t("New team"), variant: "neutral", size: "small", onPress: () => startNewTeam() }));
@@ -2169,6 +2185,8 @@ export default plugin.defineWindow((ctx) => {
   function renderPanel(view: View, props: PanelProps): UiNode {
     state.panelDirectory = props.directory || "";
     return view.Memo(`agents-panel-${props.instance ?? "main"}`, `${localeId()}:${changed.Version()}:${props.sessionId}:${props.directory}:${props.placement}:${props.active}:${props.width}:${view.dark}`, () => {
+      // Before the editors: nothing can be saved now. Their input is kept until the list loads again.
+      if (state.blocked) return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [header("Agents", undefined, []), loadErrorView()]);
       if (state.view.mode === "templates") return renderTemplates();
       if (state.view.mode === "edit") return renderAgentEditor();
       if (state.view.mode === "team-edit") return renderTeamEditor();

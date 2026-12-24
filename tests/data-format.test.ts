@@ -265,6 +265,16 @@ describe("saving damaged files", () => {
     await expect(raw("agents.json")).rejects.toThrow("nicht exportiert");
   });
 
+  it("offers files up to 20 MB", async () => {
+    await start({ "agents.json": "{kaputt" });
+    const file = path.join(harness!.dataDir, "agents.json");
+    await fs.truncate(file, 20 * 1024 * 1024);
+    expect((await raw()).files).toEqual(["agents.json"]);
+    await fs.truncate(file, 20 * 1024 * 1024 + 1);
+    expect((await raw()).files).toEqual([]);
+    await expect(raw("agents.json")).rejects.toThrow("nicht exportiert");
+  });
+
   it("is closed while the data is loaded", async () => {
     await start({ "agents.json": await fixture("agents-v1.json") });
     expect((await raw()).files).toEqual([]);

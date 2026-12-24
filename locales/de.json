@@ -196,6 +196,7 @@
   "The files stay as they are. Save a copy before you repair them. After the repair, restart OpenCode completely.": "Die Dateien bleiben, wie sie sind. Sichere eine Kopie, bevor du sie reparierst. Starte OpenCode nach der Reparatur vollständig neu.",
   "The lead uses its own skills, permissions and model, and gets the tools for delegating, the team board and team messages. Tip: the “👑 Team Lead” template is made for this.": "Der Lead nutzt seine eigenen Skills, Rechte und sein Modell und bekommt für Team-Läufe die Werkzeuge zum Delegieren, Team-Board und Team-Nachrichten. Tipp: Die Vorlage „👑 Team-Lead“ ist dafür vorbereitet.",
   "The model's default variant": "Standard-Variante des Modells",
+  "The routine has changed in the meantime. Please check it and try again.": "Die Routine hat sich inzwischen geändert. Bitte prüfe sie und versuche es noch einmal.",
   "The routine is paused.": "Routine ist pausiert.",
   "The routine's automation was not found – saving creates it again.": "Routine-Verknüpfung nicht gefunden – beim Speichern wird sie neu angelegt.",
   "The routine's status is unavailable right now – please refresh before saving.": "Routine-Status derzeit nicht abfragbar – bitte aktualisieren, bevor du speicherst.",
