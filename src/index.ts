@@ -7221,12 +7221,15 @@ export default Plugin.define({
         const checked = await readSessionInfoForOwnership(sessionID);
         return checked.exists ? checked.info : undefined;
       },
-      startedByRoutine: async (sessionID, owner) => {
+      startedByRoutine: async (sessionID, owner, started) => {
         // Reading the whole chat is only worth it for bots that have a routine at all.
         if (owner.kind !== "agent" || !getRecord(owner.agentId ?? undefined)?.routine?.automationId) return false;
         const messages = messagesFromContext(await ctx.session.context({ sessionID }));
-        const prompt = messages.slice().reverse().find((message) => message?.type === "user" || message?.type === "synthetic");
-        return prompt?.type === "synthetic" && prompt.metadata?.source === "automation";
+        // The host adds the prompt right after the start; later ones have joined the run or belong to the next.
+        const since = messages.filter((message) => Number(message?.time?.created) >= started);
+        const prompt = since.find((message) => ["user", "synthetic", "idle"].includes(message.type));
+        if (!prompt || prompt.type === "idle") return null;
+        return prompt.type === "synthetic" && prompt.metadata?.source === "automation";
       },
       owner: (sessionID) => {
         const delegation = teamDelegations.get(sessionID);

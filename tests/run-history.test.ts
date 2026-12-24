@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRunHistory, followRuns, limitRuns, usageBetween, usageOf } from "../src/run-history.js";
 import { sharedSetup } from "../src/shared-instance.js";
-import type { RunInfo } from "../src/types.js";
+import type { RunInfo, RunUsage } from "../src/types.js";
 import { createHarness, type Harness, type HarnessOptions } from "./harness.js";
 
 let harness: Harness | null = null;
@@ -33,6 +33,8 @@ async function start(options: HarnessOptions = {}) {
     ...options,
   });
   await vi.waitFor(() => expect(harness!.streams.size).toBe(1));
+  // Lets the first comparison with the host finish.
+  await new Promise((resolve) => setTimeout(resolve, 20));
   return harness;
 }
 const host = (id: string, change: Record<string, unknown>) => Object.assign(harness!.sessions.get(id)!, change);
@@ -51,9 +53,8 @@ const until = (check: (runs: RunInfo[]) => void) => vi.waitFor(async () => check
 
 describe("recording runs", () => {
   it("records start, end, outcome and only the usage of this run", async () => {
-    await start();
     const at = Date.now();
-    host("ses-lead", { ...total(1000, 0.3), outcome: "failed", time: { busy: at - 9000, idle: at - 8000 } });
+    await start({ sessions: [chat("ses-lead", LEAD, { ...total(1000, 0.3), outcome: "failed", time: { busy: at - 9000, idle: at - 8000 } })], teams: [] });
     begin("ses-lead", at);
     await until((runs) => expect(runs).toMatchObject([{ kind: "agent", agentId: LEAD, teamId: null, name: "Lead", trigger: "chat", started: at, ended: null, outcome: "running", usage: null }]));
     host("ses-lead", total(1500, 0.42));
@@ -99,7 +100,7 @@ describe("recording runs", () => {
     });
     const at = Date.now();
     const step = async (index: number, message: Record<string, unknown> | null, trigger: string) => {
-      if (message) harness!.sessions.get("ses-lead")!.messages.push(message as any);
+      if (message) harness!.sessions.get("ses-lead")!.messages.push({ ...message, time: { created: at + index * 5000 + 1 } } as any);
       else await harness!.rpc("run", { id: LEAD });
       begin("ses-lead", at + index * 5000);
       end("ses-lead", "succeeded", {}, at + index * 5000 + 10);
@@ -275,7 +276,7 @@ const T = 1_000_000;
 const MEMBER = { kind: "member" as const, agentId: "a", teamId: "t", name: "A" };
 /** A history whose host answers can be held back. */
 async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns?: boolean; routine?: boolean; since?: number } = {}) {
-  let session: Record<string, unknown> | undefined = { ...total(100), time: { busy: T - 20, idle: T - 10 } };
+  let session: Record<string, unknown> | Error | undefined = { ...total(100), time: { busy: T - 20, idle: T - 10 } };
   let gate: Promise<void> | null = null;
   let conflict = false;
   let owns = options.owns ?? true;
@@ -292,6 +293,7 @@ async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns
       reads++;
       const seen = session;
       await gate;
+      if (seen instanceof Error) throw seen;
       return seen;
     },
     startedByRoutine: async () => options.routine ?? false,
@@ -304,7 +306,8 @@ async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns
     now: () => T,
   });
   return {
-    history,
+    // Like `followRuns`: every connection begins with a comparison.
+    history: { ...history, load: async () => { await history.load(); await history.sync(); } },
     written,
     set: (value: typeof session) => (session = value),
     reads: () => reads,
@@ -388,7 +391,7 @@ describe("review 48", () => {
     await h.history.settled();
     h.set({ ...total(150), outcome: "succeeded", time: { busy: T + 100, idle: T + 200 } });
     void h.event("succeeded", T + 201);
-    expect(await h.runs()).toMatchObject([{ outcome: "succeeded", usage: null }]);
+    expect(await h.runs()).toMatchObject([{ outcome: "succeeded", usage: usage(50) }]);
   });
 
   it("K169 knows the usage of a delegation whose session is gone before its start is recorded", async () => {
@@ -420,7 +423,7 @@ describe("review 48", () => {
     void h.event("started", T + 501);
     expect(await h.runs()).toMatchObject([
       { started: T + 500, outcome: "running" },
-      { started: T + 100, outcome: "unknown", usage: usage(50) },
+      { started: T + 100, outcome: "unknown", usage: null },
     ]);
   });
 
@@ -669,11 +672,12 @@ describe("review 49", () => {
     const h = await unit();
     await h.history.load();
     h.foreign();
+    const before = h.reads();
     void h.event("started", T + 1);
     void h.event("usage", T + 2, total(5));
     void h.event("succeeded", T + 3);
     expect(await h.runs()).toEqual([]);
-    expect(h.reads()).toBe(0);
+    expect(h.reads()).toBe(before);
   });
 
   it("W204 does not write a file it would refuse to load", async () => {
@@ -862,12 +866,83 @@ describe("review 51", () => {
   });
 });
 
+describe("review 52", () => {
+  it("K166 ignores the end of a refused run although its session is gone", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 100);
+    h.set({ ...total(150), outcome: "succeeded", time: { busy: T + 100, idle: T + 200 } });
+    await h.history.sync();
+    const before = await h.runs();
+    h.disown();
+    h.set({ ...total(150), outcome: "succeeded", time: { busy: T + 300, idle: T + 200 } });
+    void h.event("started", T + 300);
+    h.set(undefined);
+    void h.event("interrupted", T + 400, { reason: "user" });
+    expect(await h.runs()).toEqual(before);
+  });
+
+  it("W209 bases a run on the end of the one before, not on what the session shows meanwhile", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(140), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 100);
+    void h.event("usage", T + 110, total(140));
+    h.set({ ...total(150), outcome: "succeeded", time: { busy: T + 100, idle: T + 200 } });
+    void h.event("succeeded", T + 200);
+    expect(await h.runs()).toMatchObject([{ usage: usage(50) }]);
+  });
+
+  it("W210 takes the prompt of this run, not the latest one", async () => {
+    const at = Date.now();
+    await start({
+      agents: [{ id: LEAD, name: "Lead", directory: "/tmp", sessionID: "ses-lead", sessionDirectory: "/tmp", routine }],
+      teams: [],
+      automations: [{ id: "aut-1", name: "Lead", status: "active", trigger: { type: "cron", cron: "0 9 * * *" }, action: { type: "prompt", prompt: "Los", to: { session: "ses-lead" } } }],
+    });
+    harness!.sessions.get("ses-lead")!.messages.push(
+      { type: "user", time: { created: at + 5001 }, content: [] },
+      { type: "synthetic", metadata: { source: "automation" }, time: { created: at + 9001 }, content: [] } as any,
+    );
+    for (const time of [at + 5000, at + 9000]) {
+      begin("ses-lead", time);
+      end("ses-lead", "succeeded", {}, time + 100);
+      await until((runs) => expect(runs[0]).toMatchObject({ outcome: "succeeded", started: time }));
+    }
+    expect((await list()).runs.map((run) => run.trigger)).toEqual(["routine", "chat"]);
+  });
+
+  it("does not give an open run the end of a later one that nobody saw starting", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 100);
+    h.set(new Error("keine Antwort"));
+    await h.history.sync();
+    void h.event("interrupted", T + 900);
+    expect(await h.runs()).toMatchObject([{ started: T + 100, outcome: "unknown", ended: null, usage: null }]);
+  });
+
+  it("H120 does not complete a stored run of someone else", async () => {
+    const h = await unit({ kind: "member" });
+    await h.history.load();
+    h.set({ ...total(0), time: { busy: T + 1 } });
+    await h.event("started", T + 1);
+    h.history.observe("s", { ...MEMBER, agentId: "b" }, { ...total(700), outcome: "succeeded", time: { busy: T + 1, idle: T + 40 } });
+    expect(await h.runs()).toMatchObject([{ agentId: "a", outcome: "running" }]);
+  });
+});
+
 /**
  * Plays random orders of runs, usage, interruptions of the stream, slow answers and changes of ownership against a
  * simulated host. Whatever the order, the history may miss something but must never claim anything wrong.
  */
 describe("any order of events", () => {
-  type Truth = { busy: number; idle: number | null; outcome: string; used: number; own: boolean };
+  type Truth = { busy: number; idle: number | null; outcome: string; used: RunUsage; own: boolean; trigger: string };
+  const KEYS = ["cost", "input", "output", "reasoning", "cacheRead", "cacheWrite"] as const;
+  const none = (): RunUsage => ({ cost: 0, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
+  const wire = (sum: RunUsage) => ({ cost: sum.cost, tokens: { input: sum.input, output: sum.output, reasoning: sum.reasoning, cache: { read: sum.cacheRead, write: sum.cacheWrite } } });
   async function play(seed: number, mode: "connected" | "interrupted" | "member") {
     let state = seed * 2654435761 >>> 0;
     const random = () => {
@@ -879,16 +954,19 @@ describe("any order of events", () => {
     const chance = (p: number) => random() < p;
     let clock = T;
     const tick = (max = 300) => (clock += 6 + Math.floor(random() * max));
-    let used = 0;
+    const used = none();
+    const prompts: Array<{ created: number; type: string }> = [];
+    let stored = "";
     let own = true;
     let connected = true;
     let deleted = false;
+    let settling = false;
     let active: Truth | null = null;
     let last: Truth | null = null;
     const truth: Truth[] = [];
     const log: string[] = [];
     const note = (text: string) => void log.push(`${clock - T} ${text}`);
-    const view = () => ({ ...total(used), own, outcome: active ? truth.at(-2)?.outcome : last?.outcome, time: { busy: (active ?? last)?.busy, idle: active ? (truth.at(-2)?.idle ?? undefined) : last?.idle } });
+    const view = () => ({ ...wire(used), own, outcome: active ? truth.at(-2)?.outcome : last?.outcome, time: { busy: (active ?? last)?.busy, idle: active ? (truth.at(-2)?.idle ?? undefined) : last?.idle } });
     const pause = async () => {
       for (let i = Math.floor(random() * 6); i > 0; i--) await new Promise<void>((resolve) => setImmediate(resolve));
     };
@@ -896,32 +974,50 @@ describe("any order of events", () => {
     const owner = { kind: mode === "member" ? ("member" as const) : ("agent" as const), agentId: "a", teamId: mode === "member" ? "t" : null, name: "A" };
     const history = createRunHistory({
       read: async () => null,
-      write: () => slow(undefined),
-      session: () => slow(deleted ? undefined : view()),
-      startedByRoutine: () => slow(false),
+      write: async (content) => {
+        await pause();
+        stored = content;
+      },
+      // The host may look at the session early or late before its answer arrives, or not answer at all.
+      session: async () => {
+        if (mode === "interrupted" && !settling && chance(0.05)) throw new Error("keine Antwort");
+        const look = () => (deleted ? undefined : view());
+        return chance(0.5) ? slow(look()) : pause().then(look);
+      },
+      startedByRoutine: async (_id, _owner, started) => {
+        await pause();
+        const prompt = prompts.find((item) => item.created >= started);
+        return !prompt || prompt.type === "idle" ? null : prompt.type === "routine";
+      },
       owner: () => (deleted ? null : owner),
       owns: (_owner, _id, session) => (session as { own: boolean }).own,
       isConflict: () => false,
       sessions: () => (deleted ? [] : ["s"]),
       changed: () => undefined,
       processStarted: 0,
-      now: () => T,
+      now: () => clock,
     });
     await history.load();
-    const emit = (type: string, data = {}) => {
-      if (connected) void history.handle({ type, created: clock + 3, data: { sessionID: "s", ...data } });
+    const connecting = history.sync();
+    if (chance(0.5)) await connecting;
+    const emit = (type: string, data = {}, delay = 3) => {
+      if (connected) void history.handle({ type, created: clock + delay, data: { sessionID: "s", ...data } });
     };
     const begin = () => {
       tick();
-      active = { busy: clock, idle: null, outcome: "running", used: 0, own };
+      const trigger = mode === "member" ? "delegation" : ["manual", "chat", "routine"][Math.floor(random() * 3)];
+      if (trigger === "manual") history.expect("s");
+      active = { busy: clock, idle: null, outcome: "running", used: none(), own, trigger };
       truth.push(active);
-      note(`start own=${own} connected=${connected}`);
-      emit("session.execution.started");
+      prompts.push({ created: clock + 1, type: trigger });
+      note(`start ${trigger} own=${own} connected=${connected}`);
+      emit("session.execution.started", {}, 0);
     };
     const finishRun = () => {
       tick();
       const outcome = ["succeeded", "failed", "interrupted"][Math.floor(random() * 3)];
       Object.assign(active!, { idle: clock, outcome });
+      prompts.push({ created: clock, type: "idle" });
       last = active;
       active = null;
       note(`end ${outcome}`);
@@ -929,11 +1025,13 @@ describe("any order of events", () => {
     };
     const spend = () => {
       tick(20);
-      const amount = 10 * (1 + Math.floor(random() * 20));
-      used += amount;
-      active!.used += amount;
-      note(`usage ${used}`);
-      emit("session.usage.updated", total(used));
+      for (const key of KEYS) {
+        const amount = Math.floor(random() * 200);
+        used[key] += amount;
+        active!.used[key] += amount;
+      }
+      note(`usage ${used.input}`);
+      emit("session.usage.updated", wire(used));
     };
     const steps = 12 + Math.floor(random() * 20);
     for (let step = 0; step < steps; step++) {
@@ -945,14 +1043,20 @@ describe("any order of events", () => {
         connected = !connected;
         note(`connected=${connected}`);
         if (connected) void history.sync();
-      } else if (chance(0.05)) {
-        note("sync");
-        void history.sync();
       }
       if (mode === "interrupted" && !active && chance(0.1)) {
         // Only away: the host does not tell who owned a session earlier.
         own = false;
         note(`own=${own}`);
+      }
+      if (!own && active && chance(0.1)) {
+        // Deleted while it runs: the end arrives when the session can no longer be read.
+        deleted = true;
+        tick();
+        Object.assign(active, { idle: clock, outcome: "interrupted" });
+        note("deleted");
+        emit("session.execution.interrupted", { reason: "user" });
+        break;
       }
       if (chance(0.5)) await pause();
     }
@@ -963,7 +1067,11 @@ describe("any order of events", () => {
       deleted = true;
       note("deleted");
     }
+    await history.settled();
+    const beforeSync = history.list().runs.slice().reverse();
     connected = true;
+    // Without an answer a run would rightly stay open until the next connection.
+    settling = true;
     void history.sync();
     await history.settled();
     const runs = history.list().runs.slice().reverse();
@@ -977,12 +1085,17 @@ describe("any order of events", () => {
       expect(real!.own, `foreign: ${context}`).toBe(true);
       expect([real!.outcome, "unknown"], `outcome: ${context}`).toContain(run.outcome);
       if (run.ended !== null) expect(run.ended - real!.idle!, `end: ${context}`).toSatisfy((late: number) => late >= 0 && late <= 3);
-      if (run.usage) expect(run.usage.input, `usage: ${context}`).toBe(real!.used);
+      if (run.usage) expect(run.usage, `usage: ${context}`).toEqual(real!.used);
+      // Between the button and the chat only an unbroken connection can tell.
+      if (run.trigger === "routine" || real!.trigger === "routine" || mode === "connected") expect([real!.trigger, null], `trigger: ${context}`).toContain(run.trigger);
     }
+    if (stored) expect(JSON.parse(stored).runs.map(({ base: _base, ...run }: any) => run), `stored: ${context}`).toEqual(runs);
+    // Without the final comparison, which would hide what was missed before.
+    if (mode === "connected") expect(beforeSync, `changed by sync: ${context}`).toEqual(runs);
     if (mode === "connected") expect(runs.map((run) => run.outcome), `missing: ${context}`).toEqual(truth.map((item) => item.outcome));
     if (mode === "member") {
       expect(runs, `missing: ${context}`).toHaveLength(1);
-      expect(runs[0], context).toMatchObject({ outcome: truth[0].outcome, usage: { input: truth[0].used } });
+      expect(runs[0], context).toMatchObject({ outcome: truth[0].outcome, usage: truth[0].used });
     }
     return runs.filter((run) => run.usage).length / Math.max(1, runs.length);
   }
@@ -992,7 +1105,7 @@ describe("any order of events", () => {
     let known = 0;
     for (let seed = 1; seed <= count; seed++) known += await play(seed, mode);
     // The usage must not simply always be unknown either.
-    expect(known / count).toBeGreaterThan(0.3);
+    expect(known / count).toBeGreaterThan({ connected: 0.35, interrupted: 0.1, member: 0.99 }[mode]);
   }, 120_000);
 });
 

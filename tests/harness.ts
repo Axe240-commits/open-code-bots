@@ -8,6 +8,7 @@ export type ToolExecute = (input: any, context: any) => Promise<any>;
 
 export type SessionMessage = {
   type: string;
+  time?: { created: number };
   content: Array<{ type: string; text?: string }>;
 };
 
@@ -166,6 +167,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     }
     if (own("archived")) session.archived = !!raw.archived;
     if (own("time")) session.time = raw.time;
+    for (const key of ["cost", "tokens", "outcome"]) if (own(key)) session[key] = raw[key];
     sessions.set(id, session as SessionRecord);
   }
   const sessionGetFailures = new Map<string, Error[]>();
@@ -393,7 +395,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     },
     prompt: async ({ sessionID, text }: any) => {
       const session = requireSession(sessionID);
-      session.messages.push({ type: "user", content: [{ type: "text", text: String(text ?? "") }] });
+      session.messages.push({ type: "user", time: { created: Date.now() }, content: [{ type: "text", text: String(text ?? "") }] });
       if (onPrompt) await onPrompt(session, String(text ?? ""));
       else addAssistantMessage(session, `Antwort von ${session.agent}: ${String(text ?? "").slice(0, 30)}`);
     },

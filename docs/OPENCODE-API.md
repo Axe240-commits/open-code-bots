@@ -83,8 +83,9 @@ Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem l
 - **Beginn und Ende:** `time.busy` ist der Beginn, `time.idle` das Ende des letzten Laufs; die Events folgen wenige Millisekunden später. Aktiv ist eine Session, solange `idle` fehlt oder kleiner als `busy` ist.
 - **`outcome` bleibt stehen:** Während eines neuen Laufs zeigt es noch das Ergebnis des vorigen.
 - **Harter Absturz:** Danach bleibt `busy` größer als `idle`, obwohl nichts mehr läuft; ein Ende-Event kommt nicht nach.
-- **Verbrauch:** Beim Start-Event enthält die Session noch den alten Stand, beim Ende-Event den neuen. Beim ersten Lauf kommt der Verbrauch für den automatischen Titel hinzu.
+- **Verbrauch:** Beim Start-Event enthält die Session meist noch den alten Stand (nicht garantiert), beim Ende-Event den neuen. Beim ersten Lauf kommt der Verbrauch für den automatischen Titel hinzu.
 - **Unter-Sessions** (`parentID`) zählen nicht zum Verbrauch der übergeordneten Session.
 - **Mehrere Prompts** in der Warteschlange können zu einem einzigen Lauf werden.
 - **Routine:** Ihr Auftrag steht als Nachricht vom Typ `synthetic` mit `metadata.source: "automation"` in der Session.
+- **Auslösender Auftrag:** Er ist die erste Nachricht vom Typ `user` oder `synthetic` ab `time.busy` und erscheint wenige Millisekunden nach dem Beginn. Aufträge, die einem laufenden Lauf beitreten, stehen dahinter; nach dem Lauf folgt eine Nachricht vom Typ `idle`. `created` des Start-Events ist gleich `time.busy`.
 - **Löschen im Lauf:** Es folgen `interrupted` (`reason: "user"`) und `session.deleted`; die Session ist dann schon nicht mehr lesbar.
