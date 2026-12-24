@@ -1716,6 +1716,33 @@ describe("control center", () => {
     expect(shown).toContain("Keine beendeten Läufe in der verfügbaren Historie.");
   });
 
+  it.each(["waiting-permission", "waiting-question"])("does not blame an outdated run for a chat that is %s", async (status) => {
+    let fail = false;
+    const host = await open({
+      rpc: {
+        listRuns: () => {
+          if (fail) throw new Error("offline");
+          return { runs: [running("a")], error: null };
+        },
+      },
+      sessionGet: () => ({ status }),
+    });
+    expect(texts(host)).toContain("Braucht dich");
+    fail = true;
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    expect(texts(host)).toContain("Nicht aktuell");
+    expect(texts(host)).not.toContain("Braucht dich");
+  });
+
+  it("opens the chat of a running subtask", async () => {
+    const host = await open({ rpc: { listRuns: () => ({ runs: [running("a", { kind: "member", trigger: "delegation" })], error: null }) } });
+    findButton(host, "Details zu Lauf a anzeigen").onPress();
+    findButton(host, "Chat öffnen").onPress();
+    await flushPromises();
+    expect(host.opened).toEqual(["session-a"]);
+  });
+
   it("opens no chat when the check fails", async () => {
     let status = 0;
     const host = await open({
@@ -1735,7 +1762,7 @@ describe("control center", () => {
   it("keeps the history readable when an entry has an impossible time", async () => {
     const host = await open({ rpc: { listRuns: () => ({ runs: [run("a", { started: 1e300, ended: 1e300 }), run("b")], error: null }) } });
     expect(texts(host)).toContain("Lauf b");
-    expect(texts(host).some((text) => text.includes("Zeitpunkt unbekannt"))).toBe(true);
+    expect(texts(host)).toContain("Von Hand gestartet · Zeitpunkt unbekannt");
   });
 
   it("shows older runs step by step", async () => {

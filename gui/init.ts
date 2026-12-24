@@ -1791,10 +1791,11 @@ export default plugin.defineWindow((ctx) => {
     const agent = run.agentId ? state.agents.find((item) => item.id === run.agentId) : undefined;
     const running = run.outcome === "running";
     const status =
-      running && sessionState(run.sessionID).needsYou
-        ? { kind: "needs", label: t("Needs you") }
-        : running && state.runsLoadError
-          ? { kind: "idle", label: t("Not up to date") }
+      // First: with an outdated history the chat may already be waiting because of a later run.
+      running && state.runsLoadError
+        ? { kind: "idle", label: t("Not up to date") }
+        : running && sessionState(run.sessionID).needsYou
+          ? { kind: "needs", label: t("Needs you") }
           : outcomeStatus(run);
     const open = state.openRunId === run.id;
     const name = run.name || t("Unnamed");

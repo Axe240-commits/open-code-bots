@@ -61,9 +61,10 @@ export function formatTime(ms: number): string {
   return Number.isNaN(new Date(ms).getTime()) ? t("Time unknown") : formatDate(ms);
 }
 
-/** Null when the end was not observed. */
+/** Null when the end was not observed or a time is damaged. */
 export function runDuration(run: RunInfo): string | null {
-  return run.ended === null ? null : formatDuration(run.ended - run.started);
+  if (run.ended === null || [run.started, run.ended].some((ms) => Number.isNaN(new Date(ms).getTime()))) return null;
+  return formatDuration(run.ended - run.started);
 }
 
 /** Many models report the price 0 although they are not free, so 0 is not shown as an amount. */
