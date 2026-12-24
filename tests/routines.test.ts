@@ -355,7 +355,7 @@ describe("findings of review 88", () => {
     let r = await w.start();
     w.failAfterCreate = true;
     const id = await r.put(BOT, daily);
-    expect([w.items.length, w.stored().routines[0].known]).toEqual([1, [{ id: null, sessions: ["ses-1"], directory: "/work", verified: false }]]);
+    expect([w.items.length, w.stored().routines[0].known]).toEqual([1, [{ id: null, sessions: ["ses-1"], directory: "/work", verified: false, foreign: false }]]);
     w.failAfterCreate = false;
     w.fail = {};
     w.hidden = true;
@@ -503,6 +503,60 @@ describe("findings of review 89", () => {
     await r.reconcile();
     await r.remove(BOT, r.list()[0]!.id);
     expect(w.items.map((item) => item.id)).toEqual(["old"]);
+  });
+});
+
+describe("findings of review 90", () => {
+  it.each(["chat", "mark"])("withholds an automation at once when a look shows a different %s (K181)", async (what) => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    expect(r.list()[0]!.automationId).toBe("auto-1");
+    if (what === "chat") w.items[0]!.action.to.session = "ses-fremd";
+    else w.items[0]!.state = { agentSidebarRoutine: "routine-fremd" };
+    await r.refresh();
+    expect(r.list()[0]).toMatchObject({ status: "error", automationId: null });
+  });
+
+  it.each(["remove", "save", "off"])("never deletes what was once found to be foreign, even out of sight and after a restart (K187), %s", async (what) => {
+    for (const own of [true, false]) {
+      const w = world();
+      let r = await w.start();
+      if (own) await r.put(BOT, daily);
+      else {
+        w.items.push(legacyAutomation("old"));
+        await r.takeOver([legacy("old")]);
+      }
+      const foreign = w.items[0]!.id;
+      w.items[0]!.action.to.session = "ses-fremd";
+      if (own) await r.refresh();
+      else await r.reconcile();
+      w.unlisted = [foreign];
+      r = await w.start();
+      await r.reconcile();
+      const id = r.list()[0]!.id;
+      if (what === "remove") await r.remove(BOT, id);
+      else await r.put(BOT, { ...daily, enabled: what === "save" }, id);
+      expect(w.items.some((item) => item.id === foreign)).toBe(true);
+      expect(w.log.filter((entry) => entry.startsWith("delete"))).toEqual([]);
+      expect(r.isUnfinished()).toBe(false);
+    }
+  });
+
+  it("creates no replacement while an unlisted automation is noted for two routines (K186)", async () => {
+    const w = world();
+    w.items.push(legacyAutomation("old"));
+    w.unlisted = ["old"];
+    const r = await w.start();
+    await r.takeOver([legacy("old"), { ...legacy("old"), agentId: "bot-b" }]);
+    await r.reconcile();
+    const [a, b] = r.list();
+    await r.put(BOT, { ...daily, prompt: "Neu" }, a!.id);
+    expect([r.list()[0]!.status, w.log]).toEqual(["error", []]);
+    // Once only one of them is left, it is clear whose it is.
+    await r.remove({ agentId: "bot-b", teamId: null }, b!.id);
+    await r.reconcile();
+    expect([r.list()[0]!.status, w.log]).toEqual(["active", ["delete old", "create auto-1"]]);
   });
 });
 

@@ -935,4 +935,8 @@ export const MESSAGES_DE: Record<string, string> = {
     "Agent",
   "OpenCode is still creating the automation of this routine.":
     "OpenCode legt die Automation dieser Routine noch an.",
+  "Automation {{id}} is noted for two routines, and OpenCode does not show it. Delete one of the two routines first.":
+    "Die Automation {{id}} ist für zwei Routinen vermerkt, und OpenCode zeigt sie nicht an. Lösche zuerst eine der beiden Routinen.",
+  "Chat {{sessionID}} does not belong to this bot or team; the routine was not set up there.":
+    "Der Chat {{sessionID}} gehört nicht zu diesem Agenten oder Team; die Routine wurde dort nicht eingerichtet.",
 };

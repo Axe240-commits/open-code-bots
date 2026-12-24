@@ -18,6 +18,8 @@ export type KnownAutomation = {
   directory: string;
   /** Seen at the host and recognised. Only then its ID alone is enough to delete it. */
   verified: boolean;
+  /** Turned out to be something else. Never deleted by its ID. */
+  foreign: boolean;
 };
 
 export type StoredRoutine = RoutineConfig &
@@ -95,7 +97,7 @@ function isTrigger(value: unknown): value is Trigger {
 
 const isKnown = (value: unknown): value is KnownAutomation[] =>
   Array.isArray(value) &&
-  value.every((item) => isObject(item) && isID(item.id) && Array.isArray(item.sessions) && item.sessions.every(isText) && isText(item.directory) && typeof item.verified === "boolean");
+  value.every((item) => isObject(item) && isID(item.id) && Array.isArray(item.sessions) && item.sessions.every(isText) && isText(item.directory) && typeof item.verified === "boolean" && typeof item.foreign === "boolean");
 
 /** Exactly one owner. */
 const isOwner = (value: unknown): value is RoutineOwner =>
@@ -235,6 +237,20 @@ export function createRoutines(options: RoutineOptions) {
 
   const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+  function isOwn(id: string, known: KnownAutomation[], item: Automation): boolean {
+    const marker = markerOf(item);
+    const chat = chatOf(item);
+    if (chat === null || (marker !== undefined && marker !== id)) return false;
+    // Whoever has pointed it at another chat has made it something else.
+    return known.some((entry) => (marker === id || entry.id === item.id) && entry.sessions.includes(chat));
+  }
+
+  function noteForeign(id: string, foreign: KnownAutomation[]): Promise<void> {
+    const note = <T extends Removed>(item: T): T =>
+      item.id === id ? { ...item, known: item.known.map((entry) => (foreign.some((other) => other.id === entry.id) ? { ...entry, foreign: true } : entry)) } : item;
+    return store({ routines: data.routines.map(note), removed: data.removed.map(note) });
+  }
+
   /** What the host knows about the automations of a routine. */
   async function survey(id: string, known: KnownAutomation[], directory?: string) {
     const items = new Map<string, Automation>();
@@ -250,28 +266,26 @@ export function createRoutines(options: RoutineOptions) {
         unseen.add(folder);
       }
     }
-    const isOwn = (item: Automation) => {
-      const marker = markerOf(item);
-      const chat = chatOf(item);
-      if (chat === null || (marker !== undefined && marker !== id)) return false;
-      // Whoever has pointed it at another chat has made it something else.
-      return known.some((entry) => (marker === id || entry.id === item.id) && entry.sessions.includes(chat));
-    };
+    const foreign = known.filter((entry) => entry.id !== null && items.has(entry.id) && !isOwn(id, known, items.get(entry.id)!));
+    // Kept for good: once it is out of sight, its ID alone must not be enough to delete it.
+    if (foreign.some((entry) => !entry.foreign)) await noteForeign(id, foreign);
     /** Noted for another routine as well, so the ID proves nothing. */
     const isShared = (automationID: string) =>
-      [...data.routines, ...data.removed].some((other) => other.id !== id && other.known.some((entry) => entry.id === automationID));
+      [...data.routines, ...data.removed].some((other) => other.id !== id && other.known.some((entry) => entry.id === automationID && !entry.foreign));
     return {
-      own: [...items.values()].filter(isOwn),
+      own: [...items.values()].filter((item) => isOwn(id, known, item)),
       /** Stored for this routine, but in fact something else. */
-      foreign: known.filter((entry) => entry.id !== null && items.has(entry.id) && !isOwn(items.get(entry.id)!)),
+      foreign,
       /** They may exist, but the host does not show their folder. */
-      hidden: known.filter((entry) => unseen.has(entry.directory) && (entry.id === null || !items.has(entry.id))),
-      /** Noted for this routine alone, but not listed although its folder is shown or it was recognised before. */
+      hidden: known.filter((entry) => !entry.foreign && unseen.has(entry.directory) && (entry.id === null || !items.has(entry.id))),
+      /** Not listed although its folder is shown or it was recognised before. */
       unlisted: known.flatMap((entry) =>
-        entry.id !== null && !items.has(entry.id) && !isShared(entry.id) && (entry.verified || !unseen.has(entry.directory)) ? [{ id: entry.id }] : [],
+        entry.id !== null && !entry.foreign && !items.has(entry.id) && (entry.verified || !unseen.has(entry.directory)) ? [{ id: entry.id, shared: isShared(entry.id) }] : [],
       ),
     };
   }
+
+  const foreignError = (id: string) => new Error(say("Automation {{id}} belongs to something else and was left alone. Save the routine to create a new one.", { id }));
 
   /** Deletes all automations of a routine except `kept`. Returns only when it is certain that none is left. */
   async function vacate(id: string, known: KnownAutomation[], kept?: Automation): Promise<void> {
@@ -281,8 +295,13 @@ export function createRoutines(options: RoutineOptions) {
     const uncertain = hidden.find((entry) => !entry.verified || entry.id === null);
     if (uncertain) throw new Error(say("The folder {{directory}} cannot be checked for an old automation of this routine.", { directory: uncertain.directory }));
     const failed = (error: unknown) => new Error(say("The old automation could not be removed: {{error}}", { error: textOf(error) }));
+    const shared = unlisted.find((item) => item.shared);
+    // When a routine is deleted, the other one still knows the automation.
+    if (shared && data.routines.some((item) => item.id === id)) {
+      throw new Error(say("Automation {{id}} is noted for two routines, and OpenCode does not show it. Delete one of the two routines first.", { id: shared.id }));
+    }
     // The host may leave out an automation that still runs, so those are deleted by their ID as well.
-    for (const item of [...own, ...unlisted]) {
+    for (const item of [...own, ...unlisted.filter((entry) => !entry.shared)]) {
       if (item.id === kept?.id) continue;
       await ask(() => options.automations.delete(item.id)).catch((error: unknown) => {
         throw failed(error);
@@ -318,7 +337,7 @@ export function createRoutines(options: RoutineOptions) {
         }
         await change(id, { pending: true });
       } else if (!get().pending && get().known.length > 0) {
-        if (seen.foreign.length > 0) throw new Error(say("Automation {{id}} belongs to something else and was left alone. Save the routine to create a new one.", { id: seen.foreign[0]!.id }));
+        if (seen.foreign.length > 0) throw foreignError(seen.foreign[0]!.id!);
         if (seen.hidden.length > 0) throw new Error(say("The folder {{directory}} cannot be checked for an old automation of this routine.", { directory: seen.hidden[0]!.directory }));
         // Deleted by the user. It comes back only when the routine is saved.
         states.set(id, stateOf("missing"));
@@ -326,7 +345,7 @@ export function createRoutines(options: RoutineOptions) {
       }
       // Removed first: the routine must never run twice.
       await vacate(id, get().known);
-      await change(id, { known: [{ id: null, sessions: [target.sessionID], directory: target.directory, verified: false }], pending: true });
+      await change(id, { known: [{ id: null, sessions: [target.sessionID], directory: target.directory, verified: false, foreign: false }], pending: true });
       const { name, trigger, prompt } = get();
       let failure: unknown = null;
       await ask(() => {
@@ -347,7 +366,7 @@ export function createRoutines(options: RoutineOptions) {
       if (!kept) throw failure ?? new Error(say("The automation was not created."));
     }
     const { id: automationID } = kept;
-    const only: KnownAutomation[] = [{ id: automationID, sessions: [target.sessionID], directory: target.directory, verified: true }];
+    const only: KnownAutomation[] = [{ id: automationID, sessions: [target.sessionID], directory: target.directory, verified: true, foreign: false }];
     if (get().known.length !== 1 || get().known[0]!.id !== automationID || seen.own.length > 1) await vacate(id, get().known, kept);
     if (get().pending || JSON.stringify(get().known) !== JSON.stringify(only)) await change(id, { known: only, pending: false });
     states.set(id, stateFrom(kept));
@@ -500,7 +519,7 @@ export function createRoutines(options: RoutineOptions) {
               // The same order as when its automation was created, so that it still matches.
               prompt: [routine.prompt, runPrompt].find(isText) ?? "Führe deine Aufgabe aus.",
               created: now(),
-              known: routine.automationId ? [{ id: routine.automationId, sessions, directory, verified: false }] : [],
+              known: routine.automationId ? [{ id: routine.automationId, sessions, directory, verified: false, foreign: false }] : [],
               pending: false,
             })),
           ],
@@ -523,7 +542,7 @@ export function createRoutines(options: RoutineOptions) {
       }
       return [...owners.values()];
     },
-    /** Reads what became of the automations, for example when the user has paused one. Changes nothing. */
+    /** Reads what became of the automations, for example when the user has paused one. Changes nothing at the host. */
     refresh: () =>
       enqueue(() =>
         watched(async () => {
@@ -532,12 +551,14 @@ export function createRoutines(options: RoutineOptions) {
           for (const routine of items ? data.routines : []) {
             const status = states.get(routine.id)?.status;
             const known = routine.known.at(-1);
-            if (items!.filter((item) => markerOf(item) === routine.id && routine.known.some((entry) => entry.sessions.includes(chatOf(item) ?? ""))).length > 1) unsettled = true;
+            if (items!.filter((item) => isOwn(routine.id, routine.known, item)).length > 1) unsettled = true;
             if (!routine.enabled || !known?.id || !status || status === "error" || status === "waiting") continue;
             const item = items!.find((other) => other.id === known.id);
-            // Something about it has changed; the next comparison finds out what.
-            if (item && !known.sessions.includes(chatOf(item) ?? "")) unsettled = true;
-            else if (item) states.set(routine.id, stateFrom(item));
+            if (item && !isOwn(routine.id, routine.known, item)) {
+              // At once, so that nobody pauses what belongs to something else.
+              states.set(routine.id, stateOf("error", foreignError(item.id).message));
+              await noteForeign(routine.id, [known]).catch(() => undefined);
+            } else if (item) states.set(routine.id, stateFrom(item));
             else if (status !== "missing") {
               const seen = await survey(routine.id, routine.known).catch(() => null);
               if (seen && seen.own.length === 0 && seen.hidden.length === 0) states.set(routine.id, stateOf("missing"));

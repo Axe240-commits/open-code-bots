@@ -7321,7 +7321,9 @@ export default Plugin.define({
             timer.unref?.();
           });
           const checked = await Promise.race([readSessionInfoForOwnership(sessionID), late]).finally(() => clearTimeout(timer));
-          return checked.exists && !checked.info.time?.archived && owns(checked.info);
+          if (!checked.exists || checked.info.time?.archived) return false;
+          if (!owns(checked.info)) throw new Error(say("Chat {{sessionID}} does not belong to this bot or team; the routine was not set up there.", { sessionID }));
+          return true;
         };
         await assertNoUnknownDeletionBase("agent");
         await assertNoUnknownDeletionBase("team");
@@ -7330,7 +7332,7 @@ export default Plugin.define({
           if (!team) return null;
           const usable = await isUsable(team.sessionID, (session) => isTeamOwnSession(team.id, team.sessionID!, session));
           assertOpen();
-          return { sessionID: usable ? team.sessionID! : await prepareTeamSession(team, assertOpen), directory: folderOf(owner) };
+          return { sessionID: usable ? team.sessionID! : await prepareTeamSession(team, assertOpen, true), directory: folderOf(owner) };
         }
         const record = getRecord(owner.agentId);
         if (!record) return null;
@@ -7338,7 +7340,7 @@ export default Plugin.define({
         const usable = await isUsable(record.sessionID, (session) => isAgentOwnSession(record.id, record.sessionID!, session));
         assertOpen();
         // Creating a chat keeps the lock until it is done, as everywhere else.
-        return { sessionID: usable ? record.sessionID! : await ensureSession(record, true, assertOpen), directory: folderOf(owner) };
+        return { sessionID: usable ? record.sessionID! : await ensureSession(record, true, assertOpen, true), directory: folderOf(owner) };
       },
       changed: () => void (closed.aborted || pushChanged({ source: "routines" })),
     });
@@ -8174,7 +8176,7 @@ Regeln:
       return "ok";
     }
 
-    async function ensureTeamSession(team: TeamRecord, proceed?: () => void): Promise<string> {
+    async function ensureTeamSession(team: TeamRecord, proceed?: () => void, gone = false): Promise<string> {
       const leadID = teamLeadID(team);
       if (!leadID) throw new Error(say("The team has no valid member as its lead."));
       const lead = getRecord(leadID)!;
@@ -8186,6 +8188,10 @@ Regeln:
         team.sessionDirectory = originalSessionDirectory;
         team.updated = originalUpdated;
       };
+      if (gone) {
+        team.sessionID = null;
+        team.sessionDirectory = null;
+      }
       if (team.sessionID) {
         let missing = false;
         try {
@@ -8355,11 +8361,11 @@ Regeln:
       }
     }
 
-    async function prepareTeamSession(team: TeamRecord, proceed?: () => void): Promise<string> {
+    async function prepareTeamSession(team: TeamRecord, proceed?: () => void, gone = false): Promise<string> {
       const leadID = teamLeadID(team);
       if (!leadID) throw new Error(say("The team has no valid member as its lead."));
       const lead = getRecord(leadID)!;
-      const sessionID = await ensureTeamSession(team, proceed);
+      const sessionID = await ensureTeamSession(team, proceed, gone);
       await ctx.session.instructions.entry
         .put({ sessionID, key: "agents-sidebar-team", value: buildTeamInstructions(team, lead) })
         .catch(() => undefined);
@@ -9183,10 +9189,14 @@ Regeln:
       return verifiedID;
     }
 
-    /** `proceed` throws when nothing may be changed any more. */
-    async function ensureSession(record: AgentRecord, persistSession = true, proceed?: () => void): Promise<string> {
+    /** `proceed` throws when nothing may be changed any more; `gone`: the current chat was just found to be unusable. */
+    async function ensureSession(record: AgentRecord, persistSession = true, proceed?: () => void, gone = false): Promise<string> {
       const originalSessionID = record.sessionID;
       const originalSessionDirectory = record.sessionDirectory;
+      if (gone) {
+        record.sessionID = null;
+        record.sessionDirectory = null;
+      }
       if (record.sessionID) {
         let missing = false;
         try {

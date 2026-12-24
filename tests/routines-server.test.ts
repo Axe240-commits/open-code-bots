@@ -226,6 +226,21 @@ describe("several routines of a bot", () => {
     expect((await view()).routines).toMatchObject([{ status: "active", error: null }]);
   });
 
+  it("asks only once about a chat that is gone (W245)", async () => {
+    await start();
+    await add("A");
+    Object.assign(h!.sessions.get("ses-eins")!, { archived: true, time: { created: 1, archived: 2 } });
+    const get = h!.ctx.session.get;
+    let asked = 0;
+    h!.ctx.session.get = async (input: { sessionID: string }) => {
+      if (input.sessionID === "ses-eins" && ++asked > 1) return new Promise(() => {});
+      return get(input);
+    };
+    const { agent } = await add("B");
+    expect(agent.routines.map((item) => item.status)).toEqual(["active", "active"]);
+    expect(live().every(([, chat]) => chat === agent.sessionID && chat !== "ses-eins")).toBe(true);
+  });
+
   it("creates no chat for a routine once the plugin is closing (W245)", async () => {
     await start();
     await add("A");

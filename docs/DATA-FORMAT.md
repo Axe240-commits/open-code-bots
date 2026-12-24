@@ -44,7 +44,7 @@ Sicherungen werden nicht automatisch gelöscht.
 Alle Routinen der Agenten (`src/routines.ts`). Beim Start übernimmt das Plugin die einzelne Routine aus `agents.json` und setzt sie dort auf `null`. Agenten mit offenem Reparaturfall behalten sie bis zum nächsten Start danach. **Rückkehr zu einer älteren Version:** Sie kennt diese Datei nicht. Die Automationen laufen weiter, sind dort aber nicht mehr zu sehen; vorher die Routinen entfernen oder die Datensicherung zurückspielen.
 
 - `routines`: je Routine `id`, genau ein Besitzer (`agentId` oder `teamId`, das andere `null`), `name`, `enabled`, `trigger`, `prompt`, `created`, `pending` und `known`.
-- `known`: alle Automationen, die es für die Routine geben könnte, mit `id` (`null`: Anlegen begonnen, Antwort offen), `sessions`, `directory` und `verified` (am Host gesehen und erkannt). Eine neue Automation entsteht erst, wenn keine davon mehr da ist.
+- `known`: alle Automationen, die es für die Routine geben könnte, mit `id` (`null`: Anlegen begonnen, Antwort offen), `sessions`, `directory` `verified` (am Host gesehen und erkannt) und `foreign` (gehört nachweislich zu etwas anderem und wird nie über die ID gelöscht). Eine neue Automation entsteht erst, wenn keine davon mehr da ist.
 - `pending`: Der Nutzer will eine Automation nach diesem Stand. Ohne das bleibt eine verschwundene verschwunden (`missing`).
 - `removed`: gelöschte Routinen (`id`, `known`), deren Automation noch da sein könnte. Der Abgleich versucht es erneut, bis sie nachweislich weg ist.
 - `leaving`: Besitzer, deren Löschung begonnen hat. Nur dieser Nachweis erlaubt es, Routinen ohne Besitzer zu entfernen; eine fehlende `agents.json` genügt nicht.
