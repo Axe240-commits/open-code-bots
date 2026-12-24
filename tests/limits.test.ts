@@ -334,6 +334,84 @@ describe("the watchdog", () => {
     await limits.close();
   });
 
+  it("does not charge a bot for a chat that belongs to someone else, so its other chats go on (K177)", async () => {
+    const owners: Record<string, string> = { s: "a", t: "a" };
+    const session = { ...total(0), time: { busy: 5 } };
+    const { limits, interrupted, use, wait } = make({ s: session, t: session }, { sessions: () => ["s", "t"], owner: (id: string) => ({ kind: "agent", agentId: owners[id], teamId: null, name: "" }) });
+    await limits.load();
+    await limits.set(A, { dayTokens: 10 });
+    owners.s = "b";
+    await use(10);
+    await wait();
+    expect(interrupted).toEqual([]);
+    expect((await limits.get(A)).used).toMatchObject({ tokens: 0 });
+    await limits.close();
+  });
+
+  it("asks for the parents of a subagent again before it stops anything (K177)", async () => {
+    const sessions: Record<string, any> = { s: { ...total(0), time: { busy: 5 } }, k: { ...total(0), parentID: "s", time: { busy: 6 } } };
+    const { limits, interrupted, wait } = make(sessions, { children: async (id: string) => (id === "s" ? [{ id: "k", time: { busy: 6 } }] : []) });
+    await limits.load();
+    await limits.set(A, { runTokens: 10 });
+    sessions.k = { ...sessions.k, parentID: "fremd" };
+    sessions.s = { ...sessions.s, time: { busy: 5, idle: 7 } };
+    await limits.handle({ type: "session.usage.updated", data: { sessionID: "k", ...total(10) } });
+    await wait();
+    expect(interrupted).toEqual([]);
+    await limits.close();
+  });
+
+  it("watches a run again when its limit was removed for a while (W232)", async () => {
+    const { limits, interrupted, use } = make({ s: { ...total(0), time: { busy: 5 } } });
+    await limits.load();
+    await limits.set(A, { runTokens: 10 });
+    await limits.set(A, {});
+    await use(100);
+    await limits.set(A, { runTokens: 10 });
+    await use(110);
+    await vi.waitFor(() => expect(interrupted.length).toBeGreaterThan(0));
+    await limits.close();
+  });
+
+  it.each([
+    [60, false],
+    [95, true],
+  ])("counts for the next run only what it has used itself (W228), %i", async (used, stops) => {
+    const sessions: Record<string, any> = { s: { ...total(0), time: { busy: 100, idle: 50 } } };
+    const { limits, interrupted, state, send, use, wait } = make(sessions);
+    state.now = 1_000;
+    await limits.load();
+    await limits.set(A, { runTokens: 90 });
+    await use(10, 110);
+    // Run A has used 80 in the end, run B the rest. Of that only the sum is known at first.
+    sessions.s = { ...total(80 + used), time: { busy: 300, idle: 200 } };
+    await limits.sync();
+    await wait();
+    expect(interrupted).toEqual([]);
+    await use(80, 190);
+    await send("execution.succeeded", 200);
+    await send("execution.started", 300);
+    await wait();
+    expect(interrupted.length > 0).toBe(stops);
+    expect((await limits.get(A)).used).toMatchObject({ tokens: 80 + used });
+    await limits.close();
+  });
+
+  it("goes on watching a subtask whose deletion has failed (W230)", async () => {
+    const owner = { kind: "member" as const, agentId: "m", teamId: "t", name: "" };
+    const session = { ...total(5), time: { busy: 5 } };
+    const { limits, interrupted, send } = make({ s: session }, { owner: () => owner, sessions: () => [] });
+    await limits.load();
+    await limits.set("team:t", { dayTokens: 10 });
+    limits.observe("s", owner, session);
+    await send("usage.updated", undefined, total(10));
+    await vi.waitFor(() => expect(interrupted.length).toBeGreaterThan(0));
+    limits.gone("s");
+    await send("usage.updated", undefined, total(50));
+    expect((await limits.get("team:t")).used).toMatchObject({ tokens: 10 });
+    await limits.close();
+  });
+
   it("does not replace limits that are not loaded yet (K178)", async () => {
     let load: (raw: unknown) => void = () => undefined;
     const { limits, written } = make({}, { read: () => new Promise((resolve) => (load = resolve)) });
@@ -374,20 +452,22 @@ describe("the watchdog", () => {
     const session: any = { ...total(0), time: { busy: 100 } };
     let release = () => {};
     let hold = false;
+    let before = 0;
     const { limits, interrupted, use, wait } = make({}, {
       patience: 1_000,
       session: async () => {
         reads++;
-        if (hold) await new Promise<void>((resolve) => (release = resolve));
+        // The first one belongs to the event, the second one to the interruption.
+        if (hold && reads === before + 2) await new Promise<void>((resolve) => (release = resolve));
         return structuredClone(session);
       },
     });
     await limits.load();
     await limits.set(A, { runTokens: 10 });
     hold = true;
-    const before = reads;
+    before = reads;
     await use(10);
-    expect(reads).toBe(before + 1);
+    expect(reads).toBe(before + 2);
     session.time = { idle: 200, busy: 300 };
     hold = false;
     release();

@@ -21,6 +21,11 @@ type Entry = {
   total: RunUsage | null;
   /** A subtask of a team; it stays known until its session is deleted, so that nothing counts twice. */
   member?: boolean;
+  /**
+   * Set when `sync` has found this run while the end of the one before was still unseen: the totals from which on this
+   * run is counted. Events still on their way tell how much of it belongs to the earlier run.
+   */
+  base?: RunUsage;
   /** Began although the number of runs for the day was used up. */
   surplus?: boolean;
 };
@@ -106,8 +111,8 @@ export function createLimits(options: Options) {
   let isReady: () => void;
   /** Until then the limits are unknown and must not be replaced. */
   const ready = new Promise<void>((resolve) => (isReady = resolve));
-  let giveUp: () => void;
-  const gaveUp = new Promise<null>((resolve) => (giveUp = () => resolve(null)));
+  let gaveUp = false;
+  const unanswered = new Set<() => void>();
   let closed = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -118,13 +123,19 @@ export function createLimits(options: Options) {
   };
 
   /** Null when the host does not answer in time. */
-  async function patient<T>(work: Promise<T>): Promise<T | null> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), options.patience ?? PATIENCE);
+  function patient<T>(work: Promise<T>): Promise<T | null> {
+    return new Promise((resolve) => {
+      const done = (value: T | null) => {
+        clearTimeout(timer);
+        unanswered.delete(late);
+        resolve(value);
+      };
+      const late = () => done(null);
+      const timer = setTimeout(late, gaveUp ? 0 : (options.patience ?? PATIENCE));
       timer.unref?.();
+      unanswered.add(late);
+      work.then(done, late);
     });
-    return Promise.race([work.catch(() => null), late, gaveUp]).finally(() => clearTimeout(timer));
   }
   /** `undefined`: the session is gone. `null`: the host did not answer. */
   const readSession = (sessionID: string) => patient(options.session(sessionID));
@@ -167,9 +178,9 @@ export function createLimits(options: Options) {
 
   /**
    * Whose limits a session counts for, confirmed by the host; null for all other chats. `session` is what the host
-   * has just answered for it.
+   * has just answered for it. `fresh` asks for every parent again.
    */
-  async function placeOf(sessionID: string, session: Session | null | undefined): Promise<Place | "unknown" | null> {
+  async function placeOf(sessionID: string, session: Session | null | undefined, fresh = false): Promise<Place | "unknown" | null> {
     let id = sessionID;
     let info = session;
     for (let depth = 0; depth <= MAX_DEPTH; depth++) {
@@ -179,7 +190,7 @@ export function createLimits(options: Options) {
         if (info === null) return "unknown";
         return info && options.owns(owner, id, info) ? placeFor(owner, id) : null;
       }
-      let parent = parents.get(id);
+      let parent = fresh ? undefined : parents.get(id);
       if (parent === undefined) {
         if (info === null) return "unknown";
         if (!info) return null;
@@ -190,9 +201,19 @@ export function createLimits(options: Options) {
       if (!parent) return null;
       id = parent;
       // Only needed to confirm an owner or to find the next parent.
-      info = options.owner(id) || parents.get(id) === undefined ? await readSession(id) : null;
+      info = fresh || options.owner(id) || parents.get(id) === undefined ? await readSession(id) : null;
     }
     return null;
+  }
+
+  /** Whether a known session still counts for the same bot or team. Forgets it otherwise. */
+  async function isStill(sessionID: string, entry: Entry, session: Session | null | undefined): Promise<boolean> {
+    const place = await placeOf(sessionID, session);
+    // Without an answer the own records decide. A deleted subtask is not listed there any more.
+    const owner = options.owner(sessionID) ?? options.owner(entry.root);
+    const same = place === "unknown" || !session ? (session === undefined && entry.member) || (!!owner && limitKey(owner) === entry.key) : place?.key === entry.key;
+    if (!same) forget(sessionID);
+    return same;
   }
 
   function count(sessionID: string, total: RunUsage | null, at?: number): void {
@@ -211,17 +232,26 @@ export function createLimits(options: Options) {
 
   const isWorking = (root: string, except = "") => [...sessions].some(([id, entry]) => entry.active && entry.root === root && id !== except);
 
+  const isRunning = (session: Session) => {
+    const busy = number(session.time?.busy);
+    const idle = number(session.time?.idle);
+    return busy !== null && busy >= options.processStarted && (idle === null || idle < busy);
+  };
+
   const isSameRun = (began: number, other: number) => Math.abs(began - other) <= EVENT_DELAY;
 
-  function begin(sessionID: string, place: Place, began: number, session: Session | null | undefined, member = false): void {
+  function begin(sessionID: string, place: Place, began: number, session: Session | null | undefined, member = false, at?: number): void {
     const seen = counted.get(sessionID) ?? [];
     const known = sessions.get(sessionID);
+    if (known?.active && isSameRun(known.began, began)) return;
     // `sync` or the event may come first, and either may already have seen a later run.
-    if ((known?.active && isSameRun(known.began, began)) || seen.some((other) => isSameRun(other, began))) return;
+    const repeated = seen.some((other) => isSameRun(other, began));
+    // Only a run that still goes on is watched again, for example after its limit was removed for a while.
+    if (repeated && (known || !session || !isRunning(session) || !isSameRun(number(session.time?.busy)!, began))) return;
     if (counted.size > 5_000) counted.clear();
-    counted.set(sessionID, [...seen, began].slice(-20));
+    if (!repeated) counted.set(sessionID, [...seen, began].slice(-20));
     const today = sessionID === place.root ? usedBy(place.key, began) : null;
-    if (today) today.runs++;
+    if (today && !repeated) today.runs++;
     if (known && known.began > began) return;
     const current = usageOf(session);
     // In a new session everything belongs to this run, and every subtask has a session of its own.
@@ -233,7 +263,23 @@ export function createLimits(options: Options) {
     sessions.set(sessionID, entry);
     // Subagents work in the background and may be left over from the run before; then the count goes on.
     if (!runs.has(place.root) || (sessionID === place.root && !isWorking(sessionID, sessionID))) runs.set(place.root, { tokens: 0, cost: 0 });
-    count(sessionID, current);
+    count(sessionID, current, at);
+  }
+
+  /** An event tells where the run that `sync` has found began. */
+  function settle(sessionID: string, total: RunUsage | null, at: number): void {
+    const entry = sessions.get(sessionID);
+    if (!entry?.base) return;
+    if (at >= entry.began) {
+      delete entry.base;
+      return;
+    }
+    const earlier = total && usageBetween(entry.base, total);
+    const run = runs.get(entry.root);
+    if (!earlier || !run || !usageBetween(total, entry.total)) return;
+    run.tokens = Math.max(0, run.tokens - tokensOf(earlier));
+    run.cost = Math.max(0, Number((run.cost - earlier.cost).toFixed(10)));
+    entry.base = total;
   }
 
   function forget(sessionID: string): void {
@@ -268,7 +314,8 @@ export function createLimits(options: Options) {
     const chat = sessions.get(root);
     if (chat?.surplus && began >= chat.began && limit.dayRuns !== undefined) return "dayRuns";
     const run = runs.get(root);
-    if (!run) return null;
+    // What belongs to this run shows with its next event.
+    if (!run || chat?.base) return null;
     if (limit.runTokens !== undefined && run.tokens >= limit.runTokens) return "runTokens";
     if (limit.runCost !== undefined && run.cost >= limit.runCost) return "runCost";
     return null;
@@ -280,7 +327,7 @@ export function createLimits(options: Options) {
    */
   async function stop(sessionID: string, entry: Entry, kind: LimitKind): Promise<void> {
     const unanswered = () => new Error(say("The host does not answer."));
-    const place = await placeOf(sessionID, await readSession(sessionID));
+    const place = await placeOf(sessionID, await readSession(sessionID), true);
     if (place === "unknown") throw unanswered();
     if (place?.key !== entry.key) {
       await enqueue(async () => {
@@ -334,12 +381,6 @@ export function createLimits(options: Options) {
     }
   }
 
-  const isRunning = (session: Session) => {
-    const busy = number(session.time?.busy);
-    const idle = number(session.time?.idle);
-    return busy !== null && busy >= options.processStarted && (idle === null || idle < busy);
-  };
-
   async function sync(): Promise<void> {
     if (limits.size === 0) return;
     const isLimited = (sessionID: string) => {
@@ -356,13 +397,14 @@ export function createLimits(options: Options) {
       const found = await Promise.all(recent.map(async ([sessionID]) => (await patient(options.children(sessionID))) ?? []));
       level = [...new Set(found.flat().filter((item) => (number(item.time?.busy) ?? Infinity) >= options.processStarted).map((item) => item.id))].filter((id) => !answers.has(id));
     }
+    const places = new Map(await Promise.all([...answers].map(async ([sessionID, session]) => [sessionID, session ? await placeOf(sessionID, session) : null] as const)));
     for (const [sessionID, session] of answers) {
       if (session === null) continue;
       if (session === undefined) {
         forget(sessionID);
         continue;
       }
-      const place = await placeOf(sessionID, session);
+      const place = places.get(sessionID)!;
       if (place === "unknown") continue;
       // The stored owner alone is no proof.
       if (!place || (sessions.has(sessionID) && sessions.get(sessionID)!.key !== place.key)) forget(sessionID);
@@ -371,9 +413,14 @@ export function createLimits(options: Options) {
       const running = isRunning(session);
       const member = options.owner(sessionID)?.kind === "member";
       const entry = sessions.get(sessionID);
-      if (entry?.active) {
+      let base: RunUsage | null = null;
+      if (entry?.active && running && !isSameRun(busy, entry.began)) {
+        // The next run goes on already. What was used since counts for it, until events tell more.
+        base = entry.total;
+        end(sessionID, null);
+      } else if (entry?.active) {
         count(sessionID, usageOf(session));
-        if (!running || !isSameRun(busy, entry.began)) end(sessionID, session);
+        if (!running) end(sessionID, session);
       } else if (entry && !member) {
         // Whatever was used without a run that was seen belongs to no day for certain.
         entry.total = usageOf(session) ?? entry.total;
@@ -382,6 +429,7 @@ export function createLimits(options: Options) {
         sessions.set(sessionID, { ...place, active: false, began: 0, total: usageOf(session) });
       }
       if (running && !sessions.get(sessionID)?.active) begin(sessionID, place, busy, session, member);
+      if (base && sessions.get(sessionID)?.active) sessions.get(sessionID)!.base = base;
     }
     for (const key of limits.keys()) check(key);
     await note();
@@ -403,6 +451,12 @@ export function createLimits(options: Options) {
     used = new Map(Object.entries(raw.used));
     sessions = new Map(Object.entries(raw.sessions));
     runs = new Map(Object.entries(raw.runs));
+  }
+
+  /** Subtasks may be cleaned up before the limits are loaded. */
+  function later(work: () => Promise<void>): void {
+    if (loaded) void enqueue(work);
+    else early.push(work);
   }
 
   return {
@@ -443,17 +497,20 @@ export function createLimits(options: Options) {
       if (!owner && !sessions.has(sessionID) && parents.get(sessionID) === null) return Promise.resolve();
       const usage = event.type === "session.usage.updated";
       const created = number(event.created) ?? now();
-      const read = usage && sessions.has(sessionID) ? null : readSession(sessionID);
+      const read = readSession(sessionID);
       return enqueue(async () => {
         if (over.has(sessionID)) return;
-        const known = sessions.get(sessionID);
+        const session = await read;
+        const stored = sessions.get(sessionID);
+        // Confirmed before anything is counted: the chat may belong to someone else by now.
+        const known = stored && (await isStill(sessionID, stored, session)) ? stored : undefined;
+        settle(sessionID, usage ? usageOf(event.data as Session) : null, created);
         if (event.type.startsWith("session.execution.") && !event.type.endsWith(".started")) {
           if (!known) return;
-          end(sessionID, await read, created);
+          end(sessionID, session, created);
         } else if (usage && known) {
           count(sessionID, usageOf(event.data as Session), created);
         } else {
-          const session = await read;
           // Usage without a known start: it was missed, or the session is not running at all.
           if (usage && (!session || !isRunning(session))) return;
           const confirmed = await placeOf(sessionID, session);
@@ -461,7 +518,7 @@ export function createLimits(options: Options) {
           const place = confirmed === "unknown" ? (owner && limits.has(limitKey(owner)) ? placeFor(owner, sessionID) : null) : confirmed;
           if (!place) return;
           const busy = number(session?.time?.busy);
-          begin(sessionID, place, busy !== null && busy <= created ? busy : created, session, owner?.kind === "member");
+          begin(sessionID, place, busy !== null && busy <= created ? busy : created, session, owner?.kind === "member", created);
           if (usage) count(sessionID, usageOf(event.data as Session), created);
         }
         const key = (sessions.get(sessionID) ?? known)?.key;
@@ -469,28 +526,36 @@ export function createLimits(options: Options) {
         await note();
       });
     },
-    /** What a subtask has used in the end, right before its session is deleted. The caller has confirmed the owner. */
+    /**
+     * What a subtask has used, right before its session is deleted. The caller has confirmed the owner. It is still
+     * watched afterwards, because the deletion may fail.
+     */
     observe(sessionID: string, owner: RunOwner, session: Session): void {
-      const total = usageOf(session);
       const late = !loaded;
-      const work = async () => {
+      later(async () => {
         const key = limitKey(owner);
         if (over.has(sessionID) || !limits.has(key)) return;
-        // From before the start: without an entry it is not known what was counted.
-        if (!sessions.has(sessionID) && late) return;
         if (!sessions.has(sessionID)) {
+          // From before the start: without an entry it is not known what was counted.
+          if (late) return;
           const place = placeFor(owner, sessionID);
-          sessions.set(sessionID, { ...place, active: false, began: 0, total: NO_USAGE, member: true });
+          sessions.set(sessionID, { ...place, active: isRunning(session), began: number(session.time?.busy) ?? 0, total: NO_USAGE, member: true });
+          if (!runs.has(place.root) && isWorking(place.root)) runs.set(place.root, { tokens: 0, cost: 0 });
         }
-        if (over.size > 1_000) over.clear();
-        over.add(sessionID);
-        count(sessionID, total);
-        forget(sessionID);
+        count(sessionID, usageOf(session), number(session.time?.idle) ?? undefined);
         check(key);
         await note();
-      };
-      if (late) early.push(work);
-      else void enqueue(work);
+      });
+    },
+    /** The session of a subtask is deleted; events still on their way change nothing. */
+    gone(sessionID: string): void {
+      later(async () => {
+        if (over.size > 1_000) over.clear();
+        over.add(sessionID);
+        if (!sessions.has(sessionID)) return;
+        forget(sessionID);
+        await note();
+      });
     },
     /** Rejects when no further run may be started in this chat today. */
     allow: async (key: string, sessionID: string) => {
@@ -523,6 +588,7 @@ export function createLimits(options: Options) {
         if (Object.keys(next).length > 0) limits.set(key, next);
         // Without a limit nothing is counted, so an old count would be wrong later.
         used = new Map([...used].filter(([other]) => limits.has(other)));
+        for (const [sessionID, entry] of sessions) if (!limits.has(entry.key)) counted.delete(sessionID);
         sessions = new Map([...sessions].filter(([, entry]) => limits.has(entry.key)));
         runs = new Map([...runs].filter(([root]) => isWorking(root)));
         try {
@@ -539,7 +605,10 @@ export function createLimits(options: Options) {
     async close(patience = 3_000): Promise<void> {
       closed = true;
       for (const timer of timers) clearTimeout(timer);
-      const timer = setTimeout(giveUp, patience);
+      const timer = setTimeout(() => {
+        gaveUp = true;
+        for (const late of unanswered) late();
+      }, patience);
       await enqueue(async () => undefined);
       clearTimeout(timer);
     },

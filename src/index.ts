@@ -1903,6 +1903,7 @@ export default Plugin.define({
       }
       // W67: remove the durable marker only after the session is confirmed gone; if the first
       // cleanup-file write fails, keep the marker in memory/visible and never report success.
+      limits.gone(entry.sessionID);
       pendingDelegationCleanups.delete(entry.sessionID);
       delegationCleanupErrors.delete(entry.sessionID);
       teamDelegations.delete(entry.sessionID);
