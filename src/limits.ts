@@ -241,6 +241,9 @@ export function createLimits(options: Options) {
     return busy !== null && busy >= options.processStarted && (idle === null || idle < busy);
   };
 
+  /** The totals as they belong to a run up to `at`; null when the answer of the host already shows a later run. */
+  const usageUntil = (session: Session | null | undefined, at: number): RunUsage | null => ((number(session?.time?.busy) ?? 0) > at + EVENT_DELAY ? null : usageOf(session));
+
   const isSameRun = (began: number, other: number) => Math.abs(began - other) <= EVENT_DELAY;
 
   function begin(sessionID: string, place: Place, began: number, session: Session | null | undefined, member = false, at?: number): void {
@@ -256,7 +259,7 @@ export function createLimits(options: Options) {
     const today = sessionID === place.root ? usedBy(place.key, began) : null;
     if (today && !repeated) today.runs++;
     if (known && known.began > began) return;
-    const current = usageOf(session);
+    const current = usageUntil(session, at ?? began);
     // In a new session everything belongs to this run, and every subtask has a session of its own.
     const fresh = member || (!!session && number(session.time?.idle) === null && !session.fork);
     const kept = known && (!current || usageBetween(known.total, current)) ? known.total : null;
@@ -294,7 +297,7 @@ export function createLimits(options: Options) {
   function end(sessionID: string, session: Session | null | undefined, at?: number): void {
     const entry = sessions.get(sessionID);
     if (!entry) return;
-    count(sessionID, usageOf(session), at);
+    count(sessionID, at === undefined ? usageOf(session) : usageUntil(session, at), at);
     // The end of an earlier run; a later one is known already.
     if (at !== undefined && at < entry.began) return;
     entry.active = false;
@@ -403,7 +406,9 @@ export function createLimits(options: Options) {
       level = [...new Set(found.flat().filter((item) => (number(item.time?.busy) ?? Infinity) >= options.processStarted).map((item) => item.id))].filter((id) => !answers.has(id));
     }
     const places = new Map(await Promise.all([...answers].map(async ([sessionID, session]) => [sessionID, session ? await placeOf(sessionID, session) : null] as const)));
-    for (const [sessionID, session] of answers) {
+    // Subagents that have finished meanwhile come first: only those still at work share the count of the next run.
+    const rank = (sessionID: string) => (places.get(sessionID) === null || places.get(sessionID) === "unknown" ? 0 : (places.get(sessionID) as Place).root === sessionID ? 1 : sessions.has(sessionID) ? 0 : 2);
+    for (const [sessionID, session] of [...answers].sort(([a], [b]) => rank(a) - rank(b))) {
       if (session === null) continue;
       if (session === undefined) {
         forget(sessionID);
@@ -421,7 +426,8 @@ export function createLimits(options: Options) {
       let base: RunUsage | null = null;
       if (entry?.active && running && !isSameRun(busy, entry.began)) {
         // The next run goes on already. What was used since counts for it, until events tell more.
-        base = entry.total;
+        // With a shared count everything belongs together anyway.
+        base = isWorking(entry.root, sessionID) ? null : entry.total;
         end(sessionID, null);
       } else if (entry?.active) {
         count(sessionID, usageOf(session));

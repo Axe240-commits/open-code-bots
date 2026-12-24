@@ -379,6 +379,80 @@ describe("the watchdog", () => {
     await limits.close();
   });
 
+  it("does not take the usage of the next run for the end of the one before (W228)", async () => {
+    const sessions: Record<string, any> = { s: { ...total(0), time: {} } };
+    const { limits, interrupted, state, send, use } = make(sessions);
+    state.now = 1_000;
+    await limits.load();
+    await limits.set(A, { runTokens: 150 });
+    sessions.s = { ...total(0), time: { busy: 100 } };
+    await send("execution.started", 100);
+    await use(100, 190);
+    // Asked because of the end of run A, the host already shows run B.
+    sessions.s = { ...total(250), time: { busy: 300, idle: 200 } };
+    await send("execution.succeeded", 200);
+    expect((await limits.get(A)).used).toMatchObject({ tokens: 100, runs: 1 });
+    await limits.sync();
+    expect((await limits.get(A)).used).toMatchObject({ tokens: 250, runs: 2 });
+    await vi.waitFor(() => expect(interrupted.length).toBeGreaterThan(0));
+    await limits.close();
+  });
+
+  it.each(["events first", "sync first"])("keeps the shared count of a subagent that works across two runs (W233), %s", async (order) => {
+    const child = { id: "k", parentID: "s", time: { busy: 110 } };
+    const sessions: Record<string, any> = { s: { ...total(0), time: {} }, k: { ...total(0), ...child } };
+    const { limits, interrupted, state, send, use, wait } = make(sessions, { children: async (id: string) => (id === "s" ? [child] : []) });
+    const useChild = (input: number) => limits.handle({ type: "session.usage.updated", data: { sessionID: "k", ...total(input) } });
+    state.now = 1_000;
+    await limits.load();
+    await limits.set(A, { runTokens: 100 });
+    sessions.s = { ...total(0), time: { busy: 100 } };
+    await send("execution.started", 100);
+    await limits.handle({ type: "session.execution.started", created: 110, data: { sessionID: "k" } });
+    // Run A has used 60, run B 10, and the subagent goes on all the time.
+    sessions.s = { ...total(70), time: { busy: 300, idle: 200 } };
+    const events = async () => {
+      await use(60, 190);
+      await send("execution.succeeded", 200);
+      await send("execution.started", 300);
+    };
+    if (order === "events first") await events();
+    await limits.sync();
+    if (order === "sync first") await events();
+    await useChild(29);
+    await wait();
+    expect(interrupted).toEqual([]);
+    await useChild(30);
+    await vi.waitFor(() => expect([...new Set(interrupted)].sort()).toEqual(["k", "s"]));
+    expect((await limits.get(A)).used).toMatchObject({ tokens: 100, runs: 2 });
+    await limits.close();
+  });
+
+  it("does not share the count with a subagent that has finished or was started by the next run", async () => {
+    const children = [{ id: "k", parentID: "s", time: { busy: 110 } as any }];
+    const sessions: Record<string, any> = { s: { ...total(0), time: {} }, k: { ...total(0), ...children[0] } };
+    const { limits, interrupted, state, send, use, wait } = make(sessions, { children: async (id: string) => (id === "s" ? children : []) });
+    state.now = 1_000;
+    await limits.load();
+    await limits.set(A, { runTokens: 100 });
+    sessions.s = { ...total(0), time: { busy: 100 } };
+    await send("execution.started", 100);
+    await limits.handle({ type: "session.execution.started", created: 110, data: { sessionID: "k" } });
+    await use(80, 150);
+    sessions.k = { ...total(10), ...children[0], time: { busy: 110, idle: 180 } };
+    children.push({ id: "neu", parentID: "s", time: { busy: 310 } });
+    sessions.neu = { ...total(50), ...children[1] };
+    sessions.s = { ...total(120), time: { busy: 300, idle: 200 } };
+    await limits.sync();
+    await use(125, 320);
+    await wait();
+    // Run B: 45 of its own and 50 of its subagent.
+    expect(interrupted).toEqual([]);
+    await use(130, 330);
+    await vi.waitFor(() => expect([...new Set(interrupted)].sort()).toEqual(["neu", "s"]));
+    await limits.close();
+  });
+
   it("does not blame the next run for runs that nobody has seen", async () => {
     const sessions: Record<string, any> = { s: { ...total(100), time: { busy: 100, idle: 200 } } };
     const { limits, interrupted, state, wait } = make(sessions);
