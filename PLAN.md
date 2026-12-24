@@ -397,6 +397,14 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 ---
 
+## Ideen für später
+
+Bewusst zurückgestellt; kein Goal und nicht begonnen.
+
+- **Ungestört arbeiten:** Agenten arbeiten ohne ständige Rückfragen in einer abgeschotteten Umgebung, etwa einem OpenCode-Server in einem Container auf einem Linux-Rechner. Dazu ein Rechte-Preset „Sandbox“ und eine Auswahl, wo ein Agent arbeitet. Danach Computer Use mit einem virtuellen Bildschirm. Die Limits aus Goal 2 sind die Voraussetzung dafür.
+
+---
+
 ## Offene Entscheidungen
 
 - [ ] Soll `main` zusätzlich eine menschliche Approval verlangen oder genügen Reviewer-Bot + grüne CI?

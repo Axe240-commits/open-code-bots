@@ -28,9 +28,12 @@ export const RUN_EVENTS = [
 
 /** How long to wait before asking again for sessions the host gave no answer for. */
 const RETRY_AFTER = 5_000;
+/** How long the host may take for one answer. */
+const ANSWER_WITHIN = 5_000;
 
 type Options = {
   retryAfter?: number;
+  answerWithin?: number;
   /** Null when there is no file yet. Throws when it cannot be used. */
   read: () => Promise<unknown | null>;
   write: (content: string) => Promise<void>;
@@ -221,6 +224,7 @@ export function createRunHistory(options: Options) {
 
   /** Set when closing: a host that is shutting down may not answer any more. */
   let gaveUp = false;
+  let closing = false;
   const unanswered = new Set<() => void>();
   /** Rejects when the host does not answer before the history gives up on it. */
   function ask<T>(question: () => Promise<T>): Promise<T> {
@@ -228,9 +232,15 @@ export function createRunHistory(options: Options) {
     return new Promise<T>((resolve, reject) => {
       const giveUp = () => reject();
       unanswered.add(giveUp);
+      // Everything else waits in the queue meanwhile.
+      const timer = setTimeout(giveUp, options.answerWithin ?? ANSWER_WITHIN);
+      timer.unref?.();
       void question()
         .then(resolve, reject)
-        .finally(() => unanswered.delete(giveUp));
+        .finally(() => {
+          clearTimeout(timer);
+          unanswered.delete(giveUp);
+        });
     });
   }
 
@@ -439,9 +449,9 @@ export function createRunHistory(options: Options) {
   }
 
   /** Compares one session with the host. Returns whether something changed. */
-  async function syncSession(sessionID: string, touched: Set<string>, during: number): Promise<boolean> {
+  async function syncSession(sessionID: string, answer: ReturnType<typeof readSession>, touched: Set<string>, during: number): Promise<boolean> {
+    const session = await answer;
     let open = openRun(sessionID);
-    const session = await readSession(sessionID);
     // Before `settle`: a run that has begun since is based on the totals known so far.
     const base = baseOf(sessionID, session, number(session?.time?.busy) ?? NaN);
     // After a crash the host still shows the session as busy, although nothing runs any more.
@@ -512,14 +522,18 @@ export function createRunHistory(options: Options) {
     pendingSyncs.add(touched);
     return enqueue(async () => {
       let changed = false;
+      const before = [...unread].sort().join();
       try {
-        for (const sessionID of new Set(sessions())) changed = (await syncSession(sessionID, touched, during)) || changed;
+        // Asked all at once, so that several without an answer do not add up.
+        const answers = [...new Set(sessions())].map((sessionID) => [sessionID, readSession(sessionID)] as const);
+        for (const [sessionID, answer] of answers) changed = (await syncSession(sessionID, answer, touched, during)) || changed;
       } finally {
         pendingSyncs.delete(touched);
       }
       for (const sessionID of totals.keys()) if (!openRun(sessionID)) totals.delete(sessionID);
       if (changed) await save();
-      if (unread.size === 0 || retry || gaveUp) return;
+      else if (before !== [...unread].sort().join()) options.changed();
+      if (unread.size === 0 || retry || closing) return;
       retry = setTimeout(() => {
         retry = null;
         void compare(() => [...unread]).catch(() => undefined);
@@ -665,6 +679,7 @@ export function createRunHistory(options: Options) {
     settled: () => enqueue(async () => undefined),
     /** Records what has been received; only answers of the host are not waited for longer than `patience`. */
     async close(patience: number): Promise<void> {
+      closing = true;
       if (retry) clearTimeout(retry);
       const timer = setTimeout(() => {
         gaveUp = true;

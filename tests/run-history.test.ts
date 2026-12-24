@@ -339,6 +339,82 @@ describe("state of the connection", () => {
     expect(h.history.isUnread("s")).toBe(false);
   });
 
+  /** A history of two bots, `s` and `t`, with the answers of the host as given. */
+  async function pair(session: (id: string) => Promise<any>) {
+    const changes: boolean[] = [];
+    const history = createRunHistory({
+      retryAfter: 20,
+      answerWithin: 30,
+      read: async () => ({ version: 1, since: T - 5, runs: [] }),
+      write: async () => undefined,
+      session,
+      startedByRoutine: async () => false,
+      owner: (id) => ({ kind: "agent", agentId: id, teamId: null, name: id }),
+      owns: () => true,
+      sessions: () => ["s", "t"],
+      isConflict: () => false,
+      changed: () => void changes.push(history.isUnread("s")),
+      processStarted: 0,
+    });
+    await history.load();
+    for (const sessionID of ["s", "t"]) await history.handle({ type: "session.execution.started", created: T, data: { sessionID } });
+    const outcomes = () => Object.fromEntries(history.list().runs.map((run) => [run.sessionID, run.outcome]));
+    return { history, changes, outcomes };
+  }
+
+  it("catches up although an answer never comes, and says so at once (W239, H152)", async () => {
+    let state: "running" | "hangs" | "over" = "running";
+    const { history, changes, outcomes } = await pair(async (id) => {
+      if (id === "s" && state === "hangs") return new Promise(() => {});
+      return { ...total(10), id, outcome: "succeeded", time: state === "running" ? { busy: T } : { busy: T, idle: T + 50 } };
+    });
+    expect(outcomes()).toEqual({ s: "running", t: "running" });
+    state = "hangs";
+    changes.length = 0;
+    await history.sync();
+    // The other chat is not held up.
+    expect(outcomes()).toEqual({ s: "running", t: "succeeded" });
+    expect([history.isUnread("s"), changes.at(-1)]).toEqual([true, true]);
+    state = "over";
+    await vi.waitFor(() => expect(outcomes()).toEqual({ s: "succeeded", t: "succeeded" }));
+    expect([history.isUnread("s"), changes.at(-1)]).toEqual([false, false]);
+    await history.close(100);
+  });
+
+  it("reports a chat that can be reached again even if its run still goes on (H152)", async () => {
+    let fails = false;
+    const { history, changes } = await pair(async (id) => {
+      if (fails) throw new Error("offline");
+      return { ...total(10), id, time: { busy: T } };
+    });
+    fails = true;
+    changes.length = 0;
+    await history.sync();
+    expect(changes).toEqual([true]);
+    fails = false;
+    await vi.waitFor(() => expect(changes).toEqual([true, false]));
+    await history.close(100);
+  });
+
+  it.each([5, 100])("asks nothing more once it is closing, even in the middle of a comparison (W240), %i", async (patience) => {
+    let fails = false;
+    let reads = 0;
+    const { history } = await pair(async (id) => {
+      reads++;
+      if (!fails) return { ...total(10), id, time: { busy: T } };
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      throw new Error("offline");
+    });
+    fails = true;
+    const sync = history.sync();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await history.close(patience);
+    await sync;
+    const before = reads;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(reads).toBe(before);
+  });
+
   it("does not wait for a chat without an answer, nor ask for it again and again (H150, H151)", async () => {
     await start();
     begin("ses-lead");
