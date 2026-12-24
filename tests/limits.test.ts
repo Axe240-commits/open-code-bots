@@ -411,13 +411,16 @@ describe("the watchdog", () => {
 
   it("counts no run twice when removing a limit could not be saved (H145)", async () => {
     let fails = false;
-    const { limits, send, state } = make({ s: { ...total(0), time: { busy: 5, idle: 6 } } }, { write: async () => { if (fails) throw new Error("voll"); } });
+    const session: any = { ...total(0), time: {} };
+    const { limits, send, state } = make({ s: session }, { write: async () => { if (fails) throw new Error("voll"); } });
     await limits.load();
     await limits.set(A, { dayRuns: 5 });
     const at = state.now;
+    session.time = { busy: at, idle: at + 10 };
     await send("execution.started", at);
     await send("execution.succeeded", at + 10);
     const before = (await limits.get(A)).used;
+    expect(before).toMatchObject({ runs: 1 });
     fails = true;
     await expect(limits.set(A, {})).rejects.toThrow("voll");
     await send("execution.started", at);
