@@ -362,13 +362,100 @@ describe("routines of teams", () => {
     await h!.rpc("saveTeam", { id, input: { ...team, leadID: "bot-zwei" } });
     expect(h!.sessions.get(team.sessionID!)!.agent).toBe("bot-zwei");
     expect(String(h!.instructions.get(`${team.sessionID}:agents-sidebar-team`))).toMatch(/Zwei \(ID: bot-zwei, Rolle: Lead\)/);
+    // A restart prepares the chat as well.
+    h!.instructions.clear();
+    await restart();
+    expect(String(h!.instructions.get(`${team.sessionID}:agents-sidebar-team`))).toContain("bot-zwei");
     // A chat that is gone is replaced, and the routine follows.
     h!.sessions.delete(team.sessionID!);
-    await h!.rpc("saveTeam", { id, input: { ...team, name: "Beta" } }).catch(() => undefined);
-    await h!.rpc("teamSession", { id });
+    await restart({ reservedSessionIDs: [team.sessionID!] });
     const { sessionID } = await teamNow(id);
     expect(sessionID).not.toBe(team.sessionID);
     expect(live()).toEqual([["Wochenbericht", sessionID]]);
+    expect(h!.sessions.get(sessionID!)!.agent).toBe("bot-zwei");
+  });
+
+  it.each(["model", "instructions", "lead"])("shows an error when the chat cannot be prepared: %s (K195)", async (what) => {
+    const { id, team, routineId } = await setUp();
+    const { session } = h!.ctx;
+    const [host, name] = what === "model" ? [session, "switchModel"] : what === "lead" ? [session, "switchAgent"] : [session.instructions.entry, "put"];
+    const original = host[name];
+    let calls = 0;
+    host[name] = async () => {
+      calls++;
+      throw new Error("Kein Zugriff");
+    };
+    const lead = await view();
+    // Whatever changes the bot must reach the chat of its team.
+    await h!.rpc("save", { id: BOT, memoryBase: lead.memory, input: { ...lead, description: "Neu", model: { providerID: "p", id: "neu" }, routine: undefined } });
+    expect((await teamNow(id)).routines[0]).toMatchObject({ status: "error", error: "Kein Zugriff", automationId: null });
+    // Not with every request; the comparison is repeated by itself.
+    const before = calls;
+    await teamNow(id);
+    await teamNow(id);
+    expect(calls).toBe(before);
+    host[name] = original;
+    await h!.rpc("saveRoutine", { teamId: id, routineId, base: team.routines[0], routine: team.routines[0] });
+    expect((await teamNow(id)).routines[0]).toMatchObject({ status: "active", error: null });
+  });
+
+  it("touches only the chats of teams that have changed, and does not wait for ever (W245)", async () => {
+    const { id, team } = await setUp();
+    let asked = 0;
+    const get = h!.ctx.session.get;
+    h!.ctx.session.get = async (input: { sessionID: string }) => {
+      if (input.sessionID !== team.sessionID) return get(input);
+      asked++;
+      return new Promise(() => {});
+    };
+    await h!.rpc("save", { input: { name: "Drei" } });
+    expect(asked).toBe(0);
+    const lead = await view();
+    await h!.rpc("save", { id: BOT, memoryBase: lead.memory, input: { ...lead, description: "Neu", routine: undefined } });
+    expect(asked).toBe(1);
+    expect((await teamNow(id)).routines[0]!.status).toBe("error");
+  }, 20_000);
+
+  it("changes and confirms nothing while a change of the lead is unsettled (K194)", async () => {
+    const { id, team, routineId } = await setUp();
+    const { session } = h!.ctx;
+    const original = session.switchAgent;
+    let broken = false;
+    session.switchAgent = async (input: { sessionID: string; agent: string }) => {
+      await original(input);
+      if (broken || input.agent !== "bot-zwei") return;
+      broken = true;
+      h!.failNextSessionGet(team.sessionID!, new Error("Nachprüfung kaputt"));
+      throw new Error("Antwort verloren");
+    };
+    await expect(h!.rpc("saveTeam", { id, input: { ...team, leadID: "bot-zwei" } })).rejects.toThrow();
+    expect((await read("team-lead-journals.json")).items).toHaveLength(1);
+    const [base] = team.routines;
+    const before = live();
+    for (const [method, extra] of [["saveRoutine", { base, routine: { ...base, prompt: "Neu" } }], ["removeRoutine", { base }], ["confirmRoutine", { automationId: base!.automationId, status: "active" }]] as const) {
+      await expect(h!.rpc(method, { teamId: id, routineId, ...extra })).rejects.toThrow(/Reparaturfall/);
+    }
+    expect(live()).toEqual(before);
+  });
+
+  it("starts no subtask when the team is stopped while its chat is being read (W249)", async () => {
+    const { id, team } = await setUp();
+    let release = () => {};
+    const context = h!.ctx.session.context;
+    let reading = () => {};
+    const isReading = new Promise<void>((resolve) => (reading = resolve));
+    h!.ctx.session.context = async (input: { sessionID: string }) => {
+      reading();
+      await new Promise<void>((resolve) => (release = resolve));
+      return context(input);
+    };
+    const count = h!.sessions.size;
+    const result = h!.tool("team_delegate", { member: "Zwei", task: "Los" }, { sessionID: team.sessionID, agent: BOT, messageID: "m" });
+    await isReading;
+    await h!.rpc("stopTeam", { id });
+    release();
+    expect(String((await result).content)).toContain("gestoppt");
+    expect(h!.sessions.size).toBe(count);
   });
 
   it("starts every run of a routine with a fresh budget for subtasks, but not one from the chat", async () => {
@@ -378,11 +465,9 @@ describe("routines of teams", () => {
       if (session.agent === "bot-zwei") h!.addAssistantMessage(session, "Antwort");
     });
     const delegate = async () => String((await h!.tool("team_delegate", { member: "Zwei", task: "Los" }, { sessionID, agent: BOT, messageID: "m" })).content);
-    const begin = async (created: number, message: Record<string, unknown>) => {
-      h!.sessions.get(sessionID)!.messages.push({ time: { created: created + 1 }, content: [], ...message } as never);
-      h!.emitHostEvent("session.execution.started", { sessionID }, created);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    };
+    // Without any event: those may be late (W248).
+    const begin = async (created: number, message: Record<string, unknown>) =>
+      void h!.sessions.get(sessionID)!.messages.push({ time: { created }, content: [], ...message } as never);
     const automated = { type: "synthetic", metadata: { source: "automation" } };
     const now = Date.now() + 10_000;
     await begin(now, automated);

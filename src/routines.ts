@@ -589,6 +589,8 @@ export function createRoutines(options: RoutineOptions) {
       const owners = new Map<string, RoutineOwner>();
       for (const item of data.routines) {
         const target = targets.get(item.id);
+        // After an error it is tried again later anyway, and not with every request.
+        if (states.get(item.id)?.status === "error") continue;
         if (target && target !== chat(item)) owners.set(`${item.agentId}/${item.teamId}`, { agentId: item.agentId, teamId: item.teamId } as RoutineOwner);
       }
       return [...owners.values()];

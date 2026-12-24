@@ -100,8 +100,8 @@ export const MESSAGES_DE: Record<string, string> = {
     "Widersprüchliche Eigentümerzuordnung für Session {{sessionID}} in session-owners.json; Nachweise dieser Session werden nicht verwendet.",
   "Damaged deletion journal {{name}}":
     "Beschädigtes Löschjournal {{name}}",
-  "Delegation limit reached ({{MAX_DELEGATIONS_PER_CHAT}} per team chat, reset by runTeam and stopTeam). Summarize the results so far and give the user one combined result.":
-    "Delegationslimit erreicht ({{MAX_DELEGATIONS_PER_CHAT}} pro Team-Chat, zurückgesetzt bei runTeam und stopTeam). Fasse die bisherigen Ergebnisse zusammen und gib dem Nutzer ein Gesamtergebnis.",
+  "Delegation limit reached ({{MAX_DELEGATIONS_PER_CHAT}} per team chat, reset by runTeam, stopTeam and every run of a routine). Summarize the results so far and give the user one combined result.":
+    "Delegationslimit erreicht ({{MAX_DELEGATIONS_PER_CHAT}} pro Team-Chat, zurückgesetzt bei runTeam, stopTeam und jeden Lauf einer Routine). Fasse die bisherigen Ergebnisse zusammen und gib dem Nutzer ein Gesamtergebnis.",
   "Delegation session {{resolvedID}} could not be confirmed as a temporary session of this team/member.":
     "Delegationssession {{resolvedID}} konnte nicht als temporäre Session dieses Teams/Mitglieds bestätigt werden.",
   "Deletion journal {{fileName}} has an invalid entry.":
@@ -940,4 +940,5 @@ export const MESSAGES_DE: Record<string, string> = {
   "Chat {{sessionID}} does not belong to this bot or team; the routine was not set up there.":
     "Der Chat {{sessionID}} gehört nicht zu diesem Agenten oder Team; die Routine wurde dort nicht eingerichtet.",
   "The routine has changed in the meantime. Please check it and try again.": "Die Routine hat sich inzwischen geändert. Bitte prüfe sie und versuche es noch einmal.",
+  "The team was stopped or deleted; the subtask was not started.": "Das Team wurde gestoppt oder gelöscht; die Teilaufgabe wurde nicht gestartet.",
 };
