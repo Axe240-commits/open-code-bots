@@ -702,8 +702,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "agents.json: Eintrag {{value}} hat eine ungültige Agent-ID.",
   "agents.json: entry {{value}} is not a valid agent.":
     "agents.json: Eintrag {{value}} ist kein gültiger Agent.",
-  "an entry is not a valid agent":
-    "Eintrag ist kein gültiger Agent",
   "an entry is not a valid team":
     "Eintrag ist kein gültiges Team",
   "could not be stored permanently":
@@ -716,8 +714,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "createdRecord ist ungültig",
   "delegation-cleanups.json has an invalid format.":
     "delegation-cleanups.json hat ein ungültiges Format.",
-  "duplicate agent ID":
-    "doppelte Agent-ID",
   "duplicate team ID":
     "doppelte Team-ID",
   "finalState is invalid":
@@ -798,8 +794,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "teams.json hat ein ungültiges Format: {{error}}",
   "teams.json is not a regular file.":
     "teams.json ist keine reguläre Datei.",
-  "the agent list is missing":
-    "Agenten-Liste fehlt",
   "the automation list could not be checked after creating":
     "Automationsliste konnte nach der Anlage nicht geprüft werden",
   "the create response is unusable ({{responseIdProblem}})":

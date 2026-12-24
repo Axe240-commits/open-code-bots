@@ -51,7 +51,7 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 - Eine Session trägt `cost` (US-Dollar) und `tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`), jeweils als Summe über die ganze Session. Die Werte eines Laufs sind die Differenz zwischen Ende und Beginn.
 - **Der Preis ist oft 0.** Am Server gelesen: Von 96 Sitzungen mit Token-Verbrauch hatten 91 den Preis 0. Ein reines Kostenlimit wäre dort wirkungslos. Limits brauchen deshalb zusätzlich Tokens und Läufe, und die Oberfläche darf „0 $“ nicht als „kostenlos“ ausgeben.
 - `session.usage.updated` liefert laufend den neuen Stand und eignet sich für die Überwachung während eines Laufs.
-- Delegationssessions werden nach der Teilaufgabe gelöscht. Ihr Verbrauch muss **vorher** gelesen und dem Teamlauf zugeschlagen werden.
+- Delegationssessions werden nach der Teilaufgabe gelöscht. Ihr Verbrauch muss **vorher** gelesen werden. Zum Teamlauf addiert wird er nur, wenn die übergeordnete Session ihn nicht schon enthält (offener Punkt 4), sonst zählt er doppelt.
 - `/api/experimental/usage/limits` betrifft nur OpenCode-Go- und Console-Budgets, keine Limits je Bot.
 
 ## Routinen und Auslöser (Goal 3)

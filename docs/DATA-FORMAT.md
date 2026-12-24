@@ -14,7 +14,8 @@ Beim Start prüft das Plugin beide Dateien, bevor es Bestandsdaten verändert:
 - **Aktuelle Version:** nichts passiert.
 - **Ältere Version:** Zuerst werden alle betroffenen Dateien bytegenau nach `backups/` gesichert (`agents-v0-<Zeitpunkt>-<Zufall>.json`), dann umgestellt. Misslingt eine Sicherung, wird nichts verändert, und die Bots bleiben gesperrt.
 - **Neuere oder ungültige Version:** Die Bots bleiben mit einer Meldung gesperrt; keine der beiden Dateien wird geändert.
-- **Beschädigte Datei:** Sie wird weder umgestellt noch überschrieben; die Meldung nennt Datei und Grund.
+- **Beschädigte oder unlesbare Datei:** Die Bots bleiben gesperrt, und keine der beiden Dateien wird geändert; die Meldung nennt Datei und Grund.
+- **Änderung von außen während der Umstellung:** Direkt vor dem Ersetzen wird der Inhalt noch einmal verglichen; bei einer Abweichung bleibt die Datei, wie sie ist.
 
 Sicherungen werden nicht automatisch gelöscht.
 
