@@ -7,6 +7,7 @@ import { buildAgentPermissions, DEFAULT_CUSTOM_PERMISSIONS, isSafeSkillID, prese
 import { Agents, RPC_FAILURE } from "./rpc.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { sharedSetup } from "./shared-instance.js";
+import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
 import type {
   AgentInput,
@@ -45,7 +46,7 @@ function safePath(base: string, ...segments: string[]): string {
   const target = path.resolve(root, ...segments);
   const relative = path.relative(root, target);
   if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-    throw new Error("Ungültiger Datenpfad.");
+    throw new Error(say("Invalid data path."));
   }
   return target;
 }
@@ -60,7 +61,7 @@ async function assertNoSymlinkEscape(base: string, target: string): Promise<void
   const lexicalTarget = path.resolve(target);
   const relativeTarget = path.relative(lexicalBase, lexicalTarget);
   if (!relativeTarget || relativeTarget === ".." || relativeTarget.startsWith(`..${path.sep}`) || path.isAbsolute(relativeTarget)) {
-    throw new Error("Ungültiger Datenpfad: Ziel liegt außerhalb des Datenordners.");
+    throw new Error(say("Invalid data path: the target is outside the data folder."));
   }
   let probe = lexicalTarget;
   while (true) {
@@ -71,7 +72,7 @@ async function assertNoSymlinkEscape(base: string, target: string): Promise<void
       // W38: managed paths must not contain symlinks at all, even ones pointing to another managed
       // subdirectory (e.g. one team's board pointing at another team's board).
       if (real !== expected) {
-        throw new Error("Ungültiger Datenpfad: Symlink im verwalteten Datenpfad.");
+        throw new Error(say("Invalid data path: symlink in the managed data path."));
       }
       return;
     } catch (error) {
@@ -141,7 +142,7 @@ function isSupportedSessionID(value: unknown): value is string {
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
-  return String(error ?? "Unbekannter Fehler");
+  return String(error ?? say("Unknown error"));
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -618,7 +619,7 @@ export default Plugin.define({
       const raw = await readJsonFile(sessionRepairsFile(), "session-repairs.json");
       if (raw === undefined) return;
       if (!raw || typeof raw !== "object" || !Array.isArray((raw as any).items)) {
-        throw new Error("session-repairs.json hat ein ungültiges Format.");
+        throw new Error(say("session-repairs.json has an invalid format."));
       }
       for (const item of (raw as any).items) {
         if (
@@ -630,7 +631,7 @@ export default Plugin.define({
           !item.sessionID ||
           !isSafeRecordID(item.agentId)
         ) {
-          throw new Error("session-repairs.json enthält einen ungültigen Eintrag.");
+          throw new Error(say("session-repairs.json contains an invalid entry."));
         }
         sessionRepairs.set(item.id, {
           id: item.id,
@@ -670,7 +671,7 @@ export default Plugin.define({
       const raw = await readJsonFile(pendingSessionCreationsFile(), "session-creations.json");
       if (raw === undefined) return;
       if (!raw || typeof raw !== "object" || !Array.isArray((raw as any).items)) {
-        throw new Error("session-creations.json hat ein ungültiges Format.");
+        throw new Error(say("session-creations.json has an invalid format."));
       }
       for (const item of (raw as any).items) {
         if (
@@ -682,7 +683,7 @@ export default Plugin.define({
           !isSafeRecordID(item.targetId) ||
           typeof item.directory !== "string"
         ) {
-          throw new Error("session-creations.json enthält einen ungültigen Eintrag.");
+          throw new Error(say("session-creations.json contains an invalid entry."));
         }
         pendingSessionCreations.set(item.marker, {
           marker: item.marker,
@@ -819,7 +820,7 @@ export default Plugin.define({
       const pending = Array.from(pendingSessionCreations.values()).find((entry) => entry.targetId === targetId);
       if (pending) {
         const blocked = new Error(
-          `Für ${targetId} besteht ein offener Session-Erstellungsreparaturfall (${pending.marker}); es wird keine weitere Session angelegt, bis der Fall geklärt ist.`,
+          say("There is an open session creation repair case for {{targetId}} ({{pending_marker}}); no further session is created until it is resolved.", { targetId, pending_marker: pending.marker }),
         ) as Error & { code?: string };
         blocked.code = "SESSION_CREATION_REPAIR_OPEN";
         throw blocked;
@@ -890,7 +891,7 @@ export default Plugin.define({
       const repairID = await recordSessionRepair(
         sessionID,
         agentId,
-        `${reason}; Session-Bereinigung fehlgeschlagen (${errorMessage(cleanupError)})`,
+        say("{{reason}}; session cleanup failed ({{error}})", { reason, error: errorMessage(cleanupError) }),
       );
       if (repairID) await clearPendingSessionCreationsForSession(sessionID);
       return { ok: false, error: errorMessage(cleanupError), repairID };
@@ -1005,7 +1006,7 @@ export default Plugin.define({
           const repairID = await recordSessionRepair(
             found,
             entry.targetId,
-            `Unbestätigte Session-Erstellung (${entry.kind}) mit Marker ${entry.marker}; Session ${found} wurde per Get bestätigt`,
+            say("Unconfirmed session creation ({{entry_kind}}) with marker {{entry_marker}}; session {{found}} was confirmed by a direct lookup", { entry_kind: entry.kind, entry_marker: entry.marker, found }),
           );
           if (!repairID) {
             await markPendingSessionCreationConflict(entry);
@@ -1053,10 +1054,10 @@ export default Plugin.define({
       const raw = await readJsonFile(sessionOwnersFile(), "session-owners.json");
       if (raw === undefined) return;
       if (!raw || typeof raw !== "object" || (raw as any).version !== 1) {
-        throw new Error("session-owners.json hat eine nicht unterstützte Version oder ein ungültiges Format.");
+        throw new Error(say("session-owners.json has an unsupported version or an invalid format."));
       }
       const entries = Array.isArray((raw as any).entries) ? (raw as any).entries : null;
-      if (!entries) throw new Error("session-owners.json hat ein ungültiges Format.");
+      if (!entries) throw new Error(say("session-owners.json has an invalid format."));
       for (const item of entries) {
         if (
           !item ||
@@ -1065,7 +1066,7 @@ export default Plugin.define({
           typeof item.agentId !== "string" ||
           !isSafeRecordID(item.agentId)
         ) {
-          throw new Error("session-owners.json enthält einen ungültigen Eintrag.");
+          throw new Error(say("session-owners.json contains an invalid entry."));
         }
         const existingConflict = sessionOwnerConflicts.get(item.sessionID);
         if (existingConflict) {
@@ -1104,7 +1105,7 @@ export default Plugin.define({
     async function recordSessionOwner(sessionID: string, agentId: string): Promise<void> {
       if (!sessionID || !agentId) return;
       if (sessionOwnerConflicts.has(sessionID)) {
-        const conflict = new Error(`Für Session ${sessionID} liegt eine widersprüchliche Eigentümerzuordnung vor.`) as Error & {
+        const conflict = new Error(say("The ownership records for session {{sessionID}} contradict each other.", { sessionID })) as Error & {
           ownershipConflict?: boolean;
         };
         conflict.ownershipConflict = true;
@@ -1113,7 +1114,7 @@ export default Plugin.define({
       const previous = sessionOwners.get(sessionID);
       if (previous === agentId) return;
       if (previous !== undefined && previous !== agentId) {
-        const conflict = new Error(`Session ${sessionID} ist bereits einem anderen Agenten zugeordnet.`) as Error & {
+        const conflict = new Error(say("Session {{sessionID}} is already assigned to another agent.", { sessionID })) as Error & {
           ownershipConflict?: boolean;
         };
         conflict.ownershipConflict = true;
@@ -1155,7 +1156,7 @@ export default Plugin.define({
       const ids = raw && typeof raw === "object" && Array.isArray((raw as any).sessionIDs)
         ? (raw as any).sessionIDs.filter((id: unknown): id is string => typeof id === "string" && !!id)
         : null;
-      if (!ids) throw new Error("restored-host-titles.json hat ein ungültiges Format.");
+      if (!ids) throw new Error(say("restored-host-titles.json has an invalid format."));
       for (const id of ids) restoredHostTitles.add(id);
     }
 
@@ -1200,10 +1201,10 @@ export default Plugin.define({
       const raw = await readJsonFile(teamLeadJournalsFile(), "team-lead-journals.json");
       if (raw === undefined) return;
       if (!raw || typeof raw !== "object" || !Array.isArray((raw as any).items)) {
-        throw new Error("team-lead-journals.json hat ein ungültiges Format.");
+        throw new Error(say("team-lead-journals.json has an invalid format."));
       }
       for (const item of (raw as any).items) {
-        if (!item || typeof item !== "object") throw new Error("team-lead-journals.json enthält einen ungültigen Eintrag.");
+        if (!item || typeof item !== "object") throw new Error(say("team-lead-journals.json contains an invalid entry."));
         const txId = String(item.txId ?? "");
         const teamId = String(item.teamId ?? "");
         const sessionID = String(item.sessionID ?? "");
@@ -1217,12 +1218,12 @@ export default Plugin.define({
           !isSafeRecordID(toLeadId) ||
           fromLeadId === toLeadId
         ) {
-          throw new Error("team-lead-journals.json enthält einen unvollständigen Eintrag.");
+          throw new Error(say("team-lead-journals.json contains an incomplete entry."));
         }
         const parseMembers = (value: unknown): string[] | undefined => {
           if (value === undefined) return undefined;
           if (!Array.isArray(value) || value.some((id) => typeof id !== "string" || !isSafeRecordID(id))) {
-            throw new Error("team-lead-journals.json enthält eine ungültige Mitgliedschaft.");
+            throw new Error(say("team-lead-journals.json contains an invalid membership."));
           }
           return [...(value as string[])];
         };
@@ -1298,9 +1299,7 @@ export default Plugin.define({
           entry.toLeadId === agentId ||
           (team && (team.memberIDs.includes(agentId) || team.leadID === agentId))
         ) {
-          throw new Error(
-            `Für ein Team dieses Agenten gibt es einen offenen Lead-Reparaturfall (${entry.txId}). Bitte starte OpenCode neu, damit er abgeglichen wird – Änderungen sind bis dahin gesperrt.`,
-          );
+          throw codedError("repair-open", say("A team of this agent has an open lead repair case ({{entry_txId}}). Please restart OpenCode so that it can be resolved – changes are locked until then.", { entry_txId: entry.txId }));
         }
       }
     }
@@ -1410,17 +1409,17 @@ export default Plugin.define({
       await ensureDirs();
       await assertNoSymlinkEscape(dataDir(), skillRepairsFile());
       const raw = await readJsonFile(skillRepairsFile(), "skill-repairs.json").catch((error) => {
-        throw new Error(`skill-repairs.json konnte nicht geladen werden: ${errorMessage(error)}`);
+        throw new Error(say("skill-repairs.json could not be loaded: {{error}}", { error: errorMessage(error) }));
       });
       skillRepairs.clear();
       if (raw === undefined) return;
       const items = Array.isArray((raw as any)?.items) ? (raw as any).items : null;
-      if (!items) throw new Error("skill-repairs.json hat ein ungültiges Format.");
+      if (!items) throw new Error(say("skill-repairs.json has an invalid format."));
       for (const item of items) {
-        if (!item || typeof item !== "object") throw new Error("skill-repairs.json enthält einen ungültigen Eintrag.");
+        if (!item || typeof item !== "object") throw new Error(say("skill-repairs.json contains an invalid entry."));
         const id = String((item as any).id ?? "");
         const agentId = String((item as any).agentId ?? "");
-        if (!id || !agentId) throw new Error("skill-repairs.json enthält einen unvollständigen Eintrag.");
+        if (!id || !agentId) throw new Error(say("skill-repairs.json contains an incomplete entry."));
         skillRepairs.set(id, {
           id,
           agentId,
@@ -1625,7 +1624,7 @@ export default Plugin.define({
       pendingDelegationRuns.clear();
       if (raw === undefined) return;
       const list = Array.isArray((raw as any)?.items) ? (raw as any).items : Array.isArray(raw) ? raw : null;
-      if (!list) throw new Error("delegation-cleanups.json hat ein ungültiges Format.");
+      if (!list) throw new Error(say("delegation-cleanups.json has an invalid format."));
       for (const item of list) {
         if (!item || typeof item !== "object") continue;
         const sessionID = String((item as any).sessionID ?? "");
@@ -1684,7 +1683,7 @@ export default Plugin.define({
 
     function pendingCleanupPersistFailure(error: unknown, entry: PendingDelegationCleanup): string {
       writePendingDelegationMarker(entry);
-      return `Bereinigungsvormerkung konnte nicht gespeichert werden: ${errorMessage(error)}`;
+      return say("The pending cleanup could not be saved: {{error}}", { error: errorMessage(error) });
     }
 
     type SessionInfoResult = { exists: false; info: null } | { exists: true; info: any };
@@ -1695,12 +1694,12 @@ export default Plugin.define({
         const info = raw?.data ?? raw;
         if (!info || typeof info !== "object" || Array.isArray(info)) {
           throw new Error(
-            `Session-Antwort für ${sessionID} ist leer oder unbrauchbar; sie wurde nicht als bestätigte fehlende Session behandelt.`,
+            say("The session response for {{sessionID}} is empty or unusable; it was not treated as proof that the session is missing.", { sessionID }),
           );
         }
         if (typeof info.id !== "string" || info.id !== sessionID) {
           throw new Error(
-            `Session-Antwort für ${sessionID} nennt eine fehlende oder abweichende ID (${String(info.id ?? "")}); sie wurde nicht verwendet.`,
+            say("The session response for {{sessionID}} has a missing or different ID ({{extra}}); it was not used.", { sessionID, extra: String(info.id ?? "") }),
           );
         }
         return { exists: true, info };
@@ -1715,7 +1714,7 @@ export default Plugin.define({
     ): Promise<{ present: boolean; value: unknown }> {
       const entryApi = (ctx.session.instructions as any)?.entry;
       if (!entryApi || typeof entryApi.list !== "function") {
-        throw new Error("Team-Anweisungen können auf diesem Host nicht gelesen werden; keine Änderung.");
+        throw new Error(say("Team instructions cannot be read on this host; nothing was changed."));
       }
       const raw = await entryApi.list({ sessionID });
       const list = Array.isArray(raw)
@@ -1737,7 +1736,7 @@ export default Plugin.define({
       const entryApi = (ctx.session.instructions as any)?.entry;
       if (previous.present) {
         if (!entryApi || typeof entryApi.put !== "function") {
-          throw new Error("Team-Anweisungen können auf diesem Host nicht wiederhergestellt werden.");
+          throw new Error(say("Team instructions cannot be restored on this host."));
         }
         await entryApi.put({
           sessionID,
@@ -1747,7 +1746,7 @@ export default Plugin.define({
       } else if (entryApi && typeof entryApi.remove === "function") {
         await entryApi.remove({ sessionID, key: "agents-sidebar-team" });
       } else {
-        throw new Error("Team-Anweisungen können auf diesem Host nicht entfernt werden.");
+        throw new Error(say("Team instructions cannot be removed on this host."));
       }
     }
 
@@ -1839,7 +1838,7 @@ export default Plugin.define({
             persistNote = `; ${pendingCleanupPersistFailure(persistError, entry)}`;
           }
           await pushChanged({ teamId: entry.teamId, source: "delegation" }).catch(() => undefined);
-          const message = `Session konnte nicht geprüft werden: ${errorMessage(error)}${persistNote}`;
+          const message = say("The session could not be checked: {{error}}{{persistNote}}", { error: errorMessage(error), persistNote });
           delegationCleanupErrors.set(entry.sessionID, message);
           return { ok: false, error: message };
         }
@@ -1854,7 +1853,7 @@ export default Plugin.define({
           } catch (persistError) {
             persistNote = `; ${pendingCleanupPersistFailure(persistError, entry)}`;
           }
-          const message = `Session ${entry.sessionID} konnte nicht als temporäre Delegationssession bestätigt werden; sie wurde nicht gelöscht${persistNote}`;
+          const message = say("Session {{entry_sessionID}} could not be confirmed as a temporary delegation session; it was not deleted{{persistNote}}", { entry_sessionID: entry.sessionID, persistNote });
           delegationCleanupErrors.set(entry.sessionID, message);
           return { ok: false, error: message };
         }
@@ -1918,7 +1917,7 @@ export default Plugin.define({
           entry.path.includes("..") ||
           entry.path.includes("\\"),
       );
-      if (invalid) throw new Error("Löschjournal enthält einen ungültigen Dateipfad.");
+      if (invalid) throw new Error(say("The deletion journal contains an invalid file path."));
     }
 
     async function writeDeletionIntent(intent: DeletionIntent): Promise<void> {
@@ -1954,7 +1953,7 @@ export default Plugin.define({
     async function stageDeletionPath(intent: DeletionIntent, sourceAbs: string): Promise<void> {
       const relative = path.relative(dataDir(), sourceAbs);
       if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
-        throw new Error("Löschziel liegt außerhalb des Datenordners.");
+        throw new Error(say("The deletion target is outside the data folder."));
       }
       await assertNoSymlinkEscape(dataDir(), sourceAbs);
       if (!(await pathExistsLstat(sourceAbs))) return;
@@ -1995,12 +1994,12 @@ export default Plugin.define({
           const sourceExists = await pathExistsLstat(sourceAbs);
           const backupExists = await pathExistsLstat(backupAbs);
           if (sourceExists && backupExists) {
-            problems.push(`Konflikt bei ${item.path}: Quelle und Sicherung sind gleichzeitig vorhanden`);
+            problems.push(say("Conflict at {{item_path}}: source and backup both exist", { item_path: item.path }));
           } else if (!sourceExists && !backupExists) {
-            problems.push(`Weder Quelle noch Sicherung für ${item.path} vorhanden`);
+            problems.push(say("Neither source nor backup exists for {{item_path}}", { item_path: item.path }));
           }
         } catch (error) {
-          problems.push(`Datei ${item.path} konnte nicht geprüft werden: ${errorMessage(error)}`);
+          problems.push(say("File {{item_path}} could not be checked: {{error}}", { item_path: item.path, error: errorMessage(error) }));
         }
       }
       return problems;
@@ -2024,12 +2023,12 @@ export default Plugin.define({
           const sourceExists = await pathExistsLstat(sourceAbs);
           const backupExists = await pathExistsLstat(backupAbs);
           if (backupExists && sourceExists) {
-            notes.push(`Konflikt bei ${item.path}: Quelle und Sicherung sind gleichzeitig vorhanden`);
+            notes.push(say("Conflict at {{item_path}}: source and backup both exist", { item_path: item.path }));
           } else if (!backupExists && !sourceExists) {
-            notes.push(`Weder Quelle noch Sicherung für ${item.path} vorhanden`);
+            notes.push(say("Neither source nor backup exists for {{item_path}}", { item_path: item.path }));
           }
         } catch (error) {
-          notes.push(`Datei ${item.path} konnte nicht zurückgeholt werden: ${errorMessage(error)}`);
+          notes.push(say("File {{item_path}} could not be restored: {{error}}", { item_path: item.path, error: errorMessage(error) }));
         }
       }
       if (notes.length > 0) return notes;
@@ -2044,12 +2043,12 @@ export default Plugin.define({
             await assertNoSymlinkEscape(dataDir(), sourceAbs);
             await fs.rename(backupAbs, sourceAbs);
           } else if (!sourceExists) {
-            notes.push(`Weder Quelle noch Sicherung für ${item.path} vorhanden`);
+            notes.push(say("Neither source nor backup exists for {{item_path}}", { item_path: item.path }));
             unresolved.push(item);
           }
           // Backup is gone and source exists: already restored (or crash before rename).
         } catch (error) {
-          notes.push(`Datei ${item.path} konnte nicht zurückgeholt werden: ${errorMessage(error)}`);
+          notes.push(say("File {{item_path}} could not be restored: {{error}}", { item_path: item.path, error: errorMessage(error) }));
           unresolved.push(item);
         }
       }
@@ -2063,14 +2062,14 @@ export default Plugin.define({
       let list: unknown[];
       if (Array.isArray(raw)) list = raw;
       else if (raw && typeof raw === "object" && Array.isArray((raw as any).agents)) list = (raw as any).agents;
-      else throw new Error("Agenten-Liste fehlt");
+      else throw new Error(say("the agent list is missing"));
       const parsed: AgentRecord[] = [];
       const seen = new Set<string>();
       for (const item of list) {
-        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Eintrag ist kein gültiger Agent");
+        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(say("an entry is not a valid agent"));
         const input = item as Partial<AgentRecord>;
-        if (!isSafeRecordID(input.id)) throw new Error("ungültige Agent-ID");
-        if (seen.has(input.id)) throw new Error("doppelte Agent-ID");
+        if (!isSafeRecordID(input.id)) throw new Error(say("invalid agent ID"));
+        if (seen.has(input.id)) throw new Error(say("duplicate agent ID"));
         seen.add(input.id);
         parsed.push(hydrateStoredRecord(item));
       }
@@ -2081,24 +2080,24 @@ export default Plugin.define({
       let list: unknown[];
       if (Array.isArray(raw)) list = raw;
       else if (raw && typeof raw === "object" && Array.isArray((raw as any).teams)) list = (raw as any).teams;
-      else throw new Error("Team-Liste fehlt");
+      else throw new Error(say("the team list is missing"));
       const parsed: TeamRecord[] = [];
       const seen = new Set<string>();
       for (const item of list) {
-        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Eintrag ist kein gültiges Team");
+        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(say("an entry is not a valid team"));
         const input = item as Partial<TeamRecord>;
-        if (!isSafeRecordID(input.id)) throw new Error("ungültige Team-ID");
-        if (seen.has(input.id)) throw new Error("doppelte Team-ID");
+        if (!isSafeRecordID(input.id)) throw new Error(say("invalid team ID"));
+        if (seen.has(input.id)) throw new Error(say("duplicate team ID"));
         seen.add(input.id);
-        if (input.memberIDs !== undefined && !Array.isArray(input.memberIDs)) throw new Error("ungültige Mitgliederliste");
+        if (input.memberIDs !== undefined && !Array.isArray(input.memberIDs)) throw new Error(say("invalid member list"));
         if (
           Array.isArray(input.memberIDs) &&
           input.memberIDs.some((id) => typeof id !== "string" || !isSafeRecordID(id))
         ) {
-          throw new Error("ungültige Mitglieds-ID");
+          throw new Error(say("invalid member ID"));
         }
         if (input.leadID !== undefined && input.leadID !== null && !isSafeRecordID(input.leadID)) {
-          throw new Error("ungültige Lead-ID");
+          throw new Error(say("invalid lead ID"));
         }
         parsed.push(input as TeamRecord);
       }
@@ -2113,7 +2112,7 @@ export default Plugin.define({
         const raw = await readJsonFile(file, label);
         if (raw === undefined) {
           // K29: a missing data file proves nothing about the deletion state.
-          return { state: "unknown", reason: `${label} fehlt` };
+          return { state: "unknown", reason: say("{{label}} is missing", { label }) };
         }
         const list = kind === "agent" ? validateAgentPayload(raw) : validateTeamPayload(raw);
         return { state: list.some((item) => item.id === id) ? "present" : "absent" };
@@ -2124,23 +2123,23 @@ export default Plugin.define({
 
     function parseDeletionIntent(parsed: any, fileName: string): DeletionIntent {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error(`Löschjournal ${fileName} ist beschädigt.`);
+        throw new Error(say("Deletion journal {{fileName}} is damaged.", { fileName }));
       }
       const txId = typeof parsed.txId === "string" ? parsed.txId : "";
       if (!/^[a-z0-9][a-z0-9-]{0,127}$/.test(txId) || `${txId}.json` !== fileName) {
-        throw new Error(`Löschjournal ${fileName} hat eine ungültige Vorgangs-ID.`);
+        throw new Error(say("Deletion journal {{fileName}} has an invalid transaction ID.", { fileName }));
       }
       if (parsed.kind !== "agent" && parsed.kind !== "team") {
-        throw new Error(`Löschjournal ${fileName} hat eine ungültige Art.`);
+        throw new Error(say("Deletion journal {{fileName}} has an invalid kind.", { fileName }));
       }
       const id = String(parsed.id ?? "");
       if (!id || id.includes("..") || id.includes("/")) {
-        throw new Error(`Löschjournal ${fileName} hat eine ungültige Ziel-ID.`);
+        throw new Error(say("Deletion journal {{fileName}} has an invalid target ID.", { fileName }));
       }
       let entries: DeletionEntry[] = [];
       if (parsed.version === 2 && Array.isArray(parsed.entries)) {
         entries = parsed.entries.map((entry: any) => {
-          if (!entry || typeof entry.path !== "string") throw new Error(`Löschjournal ${fileName} hat einen ungültigen Eintrag.`);
+          if (!entry || typeof entry.path !== "string") throw new Error(say("Deletion journal {{fileName}} has an invalid entry.", { fileName }));
           return { path: entry.path, state: entry.state === "moved" ? "moved" : "planned" };
         });
       } else if (parsed.version === 1 && Array.isArray(parsed.moved)) {
@@ -2148,7 +2147,7 @@ export default Plugin.define({
           .filter((item: any) => item && typeof item.from === "string")
           .map((item: any) => ({ path: item.from, state: "moved" }));
       } else {
-        throw new Error(`Löschjournal ${fileName} hat ein ungültiges Format.`);
+        throw new Error(say("Deletion journal {{fileName}} has an invalid format.", { fileName }));
       }
       const deletedSessions = Array.isArray(parsed.deletedSessions)
         ? parsed.deletedSessions.filter((value: unknown): value is string => typeof value === "string" && !!value)
@@ -2340,7 +2339,7 @@ export default Plugin.define({
                 new Set(snapshot.memberIDs).size !== snapshot.memberIDs.length ||
                 typeof snapshot.name !== "string"
               ) {
-                throw new Error("Team-Snapshot unvollständig");
+                throw new Error(say("Incomplete team snapshot"));
               }
             }
             teamSnapshots = validatedSnapshots.map((snapshot) => ({
@@ -4070,7 +4069,7 @@ export default Plugin.define({
         try {
           parsed = JSON.parse(await fs.readFile(file, "utf8"));
         } catch (error) {
-          throw new Error(`Löschjournal ${name} konnte nicht gelesen werden: ${errorMessage(error)}`);
+          throw new Error(say("Deletion journal {{name}} could not be read: {{error}}", { name, error: errorMessage(error) }));
         }
         const intent = parseDeletionIntent(parsed, name);
         deletionIntentPaths(intent);
@@ -4413,7 +4412,7 @@ export default Plugin.define({
           const stagedProblems = await stagedEntryProblems(intent);
           if (stagedProblems.length > 0) {
             throw new Error(
-              `Löschsicherung für ${intent.kind} ${intent.id} konnte nicht vollständig wiederhergestellt werden (${intent.txId}): ${stagedProblems.join("; ")}`,
+              say("The deletion backup for {{intent_kind}} {{intent_id}} could not be fully restored ({{intent_txId}}): {{list}}", { intent_kind: intent.kind, intent_id: intent.id, intent_txId: intent.txId, list: stagedProblems.join("; ") }),
             );
           }
           const observation: DeletionObservationState = { seen: new Set(), lost: new Set(), deleted: new Set() };
@@ -4433,7 +4432,7 @@ export default Plugin.define({
             const restoreNotes = await restoreStagedDeletion(intent);
             if (restoreNotes.length > 0) {
               throw new Error(
-                `Löschsicherung für ${intent.kind} ${intent.id} konnte nicht vollständig wiederhergestellt werden (${intent.txId}): ${restoreNotes.join("; ")}`,
+                say("The deletion backup for {{intent_kind}} {{intent_id}} could not be fully restored ({{intent_txId}}): {{list}}", { intent_kind: intent.kind, intent_id: intent.id, intent_txId: intent.txId, list: restoreNotes.join("; ") }),
               );
             }
           }
@@ -4441,7 +4440,7 @@ export default Plugin.define({
             await readMemory(intent.id, true);
           } catch (error) {
             throw new Error(
-              `Memory für ${intent.id} konnte nach der Wiederherstellung nicht gelesen werden; der Reparaturfall ${intent.txId} bleibt offen: ${errorMessage(error)}`,
+              say("The memory of {{intent_id}} could not be read after the restore; repair case {{intent_txId}} stays open: {{error}}", { intent_id: intent.id, intent_txId: intent.txId, error: errorMessage(error) }),
             );
           }
           if (teamProposal.changed) {
@@ -4487,7 +4486,7 @@ export default Plugin.define({
           const stagedProblems = await stagedEntryProblems(intent);
           if (stagedProblems.length > 0) {
             throw new Error(
-              `Löschsicherung für ${intent.kind} ${intent.id} konnte nicht vollständig wiederhergestellt werden (${intent.txId}): ${stagedProblems.join("; ")}`,
+              say("The deletion backup for {{intent_kind}} {{intent_id}} could not be fully restored ({{intent_txId}}): {{list}}", { intent_kind: intent.kind, intent_id: intent.id, intent_txId: intent.txId, list: stagedProblems.join("; ") }),
             );
           }
           if (!(await preflightPresentDeletionSteps(intent))) continue;
@@ -4499,7 +4498,7 @@ export default Plugin.define({
             const restoreNotes = await restoreStagedDeletion(intent);
             if (restoreNotes.length > 0) {
               throw new Error(
-                `Löschsicherung für ${intent.kind} ${intent.id} konnte nicht vollständig wiederhergestellt werden (${intent.txId}): ${restoreNotes.join("; ")}`,
+                say("The deletion backup for {{intent_kind}} {{intent_id}} could not be fully restored ({{intent_txId}}): {{list}}", { intent_kind: intent.kind, intent_id: intent.id, intent_txId: intent.txId, list: restoreNotes.join("; ") }),
               );
             }
           }
@@ -4545,18 +4544,18 @@ export default Plugin.define({
           const intent = parseDeletionIntent(parsed, name);
           const check = await deletionTargetState(intent.kind, intent.id);
           const detailParts: string[] = [];
-          if (check.state === "unknown") detailParts.push(`Datenstand unklar: ${check.reason ?? "unbekannt"}`);
-          if (intent.bindingConflict) detailParts.push("Journal-Schritte widersprechen der Löschtransaktion");
-          if (intent.snapshotConflict) detailParts.push("Team-Snapshots im Journal sind ungültig");
+          if (check.state === "unknown") detailParts.push(say("state of the data unclear: {{reason}}", { reason: check.reason ?? say("unknown") }));
+          if (intent.bindingConflict) detailParts.push(say("The journal steps contradict the deletion transaction"));
+          if (intent.snapshotConflict) detailParts.push(say("The team snapshots in the journal are invalid"));
           const detail = detailParts.length > 0 ? `; ${detailParts.join("; ")}` : "";
           result.push({
             kind: "deletion",
             txId: intent.txId,
             targetId: intent.id,
-            label: `Offener Lösch-Reparaturfall (${intent.kind} ${intent.id})${detail}`,
+            label: say("Open deletion repair case ({{intent_kind}} {{intent_id}}){{detail}}", { intent_kind: intent.kind, intent_id: intent.id, detail }),
           });
         } catch {
-          result.push({ kind: "deletion", txId: name.replace(/\.json$/, ""), targetId: "", label: `Beschädigtes Löschjournal ${name}` });
+          result.push({ kind: "deletion", txId: name.replace(/\.json$/, ""), targetId: "", label: say("Damaged deletion journal {{name}}", { name }) });
         }
       }
       return result;
@@ -4596,13 +4595,14 @@ export default Plugin.define({
     }
 
     const fileQueues = new Map<string, Promise<void>>();
-    let loadError: string | null = null;
+    /** The complete message why the bots are blocked. */
+    let loadError: (() => string) | null = null;
     let unresolvedJournals: RoutineJournal[] = [];
     let emitChanged: (data?: Record<string, unknown>) => Promise<void> = async () => {};
     let queue: Promise<unknown> = Promise.resolve();
 
     function assertLoaded() {
-      if (loadError) throw new Error(`Agent-Daten konnten nicht geladen werden: ${loadError}`);
+      if (loadError) throw new Error(loadError());
     }
 
     function withLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -4662,7 +4662,7 @@ export default Plugin.define({
       const current = await readForConflictCheck(file);
       if (current !== null && knownContents.has(file) && current !== knownContents.get(file)) {
         throw new Error(
-          `${path.basename(file)} wurde außerhalb dieser OpenCode-Instanz geändert; nichts wurde überschrieben. Bitte OpenCode vollständig neu starten.`,
+          say("{{value}} was changed outside this OpenCode instance; nothing was overwritten. Please restart OpenCode completely.", { value: path.basename(file) }),
         );
       }
       await writeFileAtomic(file, content);
@@ -4818,24 +4818,24 @@ export default Plugin.define({
 
     function journalSessionState(raw: unknown, label: string): JournalRecordState {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-        throw new Error(`${label} fehlt`);
+        throw new Error(say("{{label}} is missing", { label }));
       }
       const input = raw as Record<string, unknown>;
       if (input.sessionID !== null && input.sessionID !== undefined && typeof input.sessionID !== "string") {
-        throw new Error(`${label}.sessionID ist ungültig`);
+        throw new Error(say("{{label}}.sessionID is invalid", { label }));
       }
       if (
         input.sessionDirectory !== null &&
         input.sessionDirectory !== undefined &&
         typeof input.sessionDirectory !== "string"
       ) {
-        throw new Error(`${label}.sessionDirectory ist ungültig`);
+        throw new Error(say("{{label}}.sessionDirectory is invalid", { label }));
       }
       if (
         input.previousSessions !== undefined &&
         (!Array.isArray(input.previousSessions) || input.previousSessions.some((id) => typeof id !== "string"))
       ) {
-        throw new Error(`${label}.previousSessions ist ungültig`);
+        throw new Error(say("{{label}}.previousSessions is invalid", { label }));
       }
       return {
         sessionID: typeof input.sessionID === "string" ? input.sessionID : null,
@@ -4849,38 +4849,38 @@ export default Plugin.define({
     }
 
     function parseRoutineJournal(raw: unknown): RoutineJournal {
-      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("ungültiges Format");
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(say("invalid format"));
       const input = raw as Record<string, unknown>;
-      if (input.version !== 2 && input.version !== 3) throw new Error("ungültige Version");
+      if (input.version !== 2 && input.version !== 3) throw new Error(say("invalid version"));
       if (typeof input.txId !== "string" || !/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.txId)) {
-        throw new Error("ungültige Vorgangs-ID");
+        throw new Error(say("invalid transaction ID"));
       }
       if (typeof input.agentId !== "string" || !isSafeRecordID(input.agentId)) {
-        throw new Error("ungültige Agent-ID");
+        throw new Error(say("invalid agent ID"));
       }
       if (typeof input.createdAt !== "number" || !Number.isFinite(input.createdAt)) {
-        throw new Error("createdAt fehlt");
+        throw new Error(say("createdAt is missing"));
       }
       if (input.newAutomationId !== null && typeof input.newAutomationId !== "string") {
-        throw new Error("newAutomationId ist ungültig");
+        throw new Error(say("newAutomationId is invalid"));
       }
       if (input.oldAutomationId !== null && input.oldAutomationId !== undefined && typeof input.oldAutomationId !== "string") {
-        throw new Error("oldAutomationId ist ungültig");
+        throw new Error(say("oldAutomationId is invalid"));
       }
       if (
         input.recoveredOldAutomationId !== null &&
         input.recoveredOldAutomationId !== undefined &&
         typeof input.recoveredOldAutomationId !== "string"
       ) {
-        throw new Error("recoveredOldAutomationId ist ungültig");
+        throw new Error(say("recoveredOldAutomationId is invalid"));
       }
       let createdRecord: AgentRecord | null = null;
       if (input.createdRecord !== null && input.createdRecord !== undefined) {
         if (typeof input.createdRecord !== "object" || Array.isArray(input.createdRecord)) {
-          throw new Error("createdRecord ist ungültig");
+          throw new Error(say("createdRecord is invalid"));
         }
         const created = input.createdRecord as Partial<AgentRecord>;
-        if (created.id !== input.agentId) throw new Error("createdRecord passt nicht zur Agent-ID");
+        if (created.id !== input.agentId) throw new Error(say("createdRecord does not match the agent ID"));
         createdRecord = created as AgentRecord;
       }
       const oldRecord = journalSessionState(input.oldRecord, "oldRecord");
@@ -5006,16 +5006,16 @@ export default Plugin.define({
           Array.isArray((input.finalState as any).record) ||
           typeof (input.finalState as any).memoryHash !== "string"
         ) {
-          throw new Error("finalState ist ungültig");
+          throw new Error(say("finalState is invalid"));
         }
         let validatedRecord: AgentRecord;
         try {
           validatedRecord = hydrateStoredRecord((input.finalState as any).record);
         } catch (error) {
-          throw new Error(`finalState.record ist ungültig: ${errorMessage(error)}`);
+          throw new Error(say("finalState.record is invalid: {{error}}", { error: errorMessage(error) }));
         }
         if (validatedRecord.id !== input.agentId) {
-          throw new Error("finalState.record passt nicht zur Agenten-ID");
+          throw new Error(say("finalState.record does not match the agent ID"));
         }
         finalState = {
           record: JSON.parse(JSON.stringify((input.finalState as any).record)) as AgentRecord,
@@ -5057,30 +5057,30 @@ export default Plugin.define({
         text = await fs.readFile(legacyFile, "utf8");
       } catch (error) {
         if (errorCode(error) === "ENOENT") return;
-        throw new Error(`Altes Routine-Journal konnte nicht gelesen werden: ${errorMessage(error)}`);
+        throw new Error(say("The old routine journal could not be read: {{error}}", { error: errorMessage(error) }));
       }
       let parsed: any;
       try {
         parsed = JSON.parse(text);
       } catch (error) {
-        throw new Error(`Altes Routine-Journal enthält kein gültiges JSON: ${errorMessage(error)}`);
+        throw new Error(say("The old routine journal does not contain valid JSON: {{error}}", { error: errorMessage(error) }));
       }
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.version !== 1) {
-        throw new Error("Altes Routine-Journal hat ein ungültiges Format.");
+        throw new Error(say("The old routine journal has an invalid format."));
       }
       if (typeof parsed.agentId !== "string" || !isSafeRecordID(parsed.agentId)) {
-        throw new Error("Altes Routine-Journal hat eine ungültige Agent-ID.");
+        throw new Error(say("The old routine journal has an invalid agent ID."));
       }
       if (parsed.newAutomationId !== null && parsed.newAutomationId !== undefined && typeof parsed.newAutomationId !== "string") {
-        throw new Error("Altes Routine-Journal hat eine ungültige Automations-ID.");
+        throw new Error(say("The old routine journal has an invalid automation ID."));
       }
       const oldRoutine = journalRoutine(parsed.oldRoutine);
       const newRoutine = journalRoutine(parsed.newRoutine);
       if (parsed.oldRoutine !== null && parsed.oldRoutine !== undefined && !oldRoutine) {
-        throw new Error("Altes Routine-Journal enthält eine ungültige alte Routine.");
+        throw new Error(say("The old routine journal contains an invalid old routine."));
       }
       if (parsed.newRoutine !== null && parsed.newRoutine !== undefined && !newRoutine) {
-        throw new Error("Altes Routine-Journal enthält eine ungültige neue Routine.");
+        throw new Error(say("The old routine journal contains an invalid new routine."));
       }
       const target = loaded.find((record) => record.id === parsed.agentId);
       const snapshot: SessionSnapshot = target
@@ -5109,16 +5109,16 @@ export default Plugin.define({
           existingText = await fs.readFile(migratedFile, "utf8");
         } catch (error) {
           throw new Error(
-            `Bereits vorhandenes Migrationsziel ${txId}.json konnte nicht gelesen werden; altes und neues Journal bleiben erhalten: ${errorMessage(error)}`,
+            say("The existing migration target {{txId}}.json could not be read; the old and new journals are kept: {{error}}", { txId, error: errorMessage(error) }),
           );
         }
         let existingJournal: RoutineJournal;
         try {
           existingJournal = parseRoutineJournal(JSON.parse(existingText));
-          if (`${existingJournal.txId}.json` !== path.basename(migratedFile)) throw new Error("Dateiname passt nicht");
+          if (`${existingJournal.txId}.json` !== path.basename(migratedFile)) throw new Error(say("the file name does not match"));
         } catch (error) {
           throw new Error(
-            `Bereits vorhandenes Migrationsziel ${txId}.json ist beschädigt; altes und neues Journal bleiben erhalten: ${errorMessage(error)}`,
+            say("The existing migration target {{txId}}.json is damaged; the old and new journals are kept: {{error}}", { txId, error: errorMessage(error) }),
           );
         }
         const expectedOld = oldRoutine ? cloneRoutine(oldRoutine) : null;
@@ -5153,7 +5153,7 @@ export default Plugin.define({
           (existingJournal.newRecord.name ?? "") === (target ? snapshot && target.name : "");
         if (!matches) {
           throw new Error(
-            `Bereits vorhandenes Migrationsziel ${txId}.json beschreibt eine andere Transaktion oder einen anderen Agenten; altes und neues Journal bleiben erhalten.`,
+            say("The existing migration target {{txId}}.json describes a different transaction or agent; the old and new journals are kept.", { txId }),
           );
         }
         await fs.rm(legacyFile, { force: true });
@@ -5180,7 +5180,7 @@ export default Plugin.define({
       await assertNoSymlinkEscape(dataDir(), dataFile());
       try {
         const stat = await fs.stat(dataFile());
-        if (!stat.isFile()) throw new Error("agents.json ist keine reguläre Datei.");
+        if (!stat.isFile()) throw new Error(say("agents.json is not a regular file."));
       } catch (error) {
         if (errorCode(error) !== "ENOENT") throw error;
       }
@@ -5197,7 +5197,7 @@ export default Plugin.define({
       await assertNoSymlinkEscape(dataDir(), teamsFile());
       try {
         const stat = await fs.stat(teamsFile());
-        if (!stat.isFile()) throw new Error("teams.json ist keine reguläre Datei.");
+        if (!stat.isFile()) throw new Error(say("teams.json is not a regular file."));
       } catch (error) {
         if (errorCode(error) !== "ENOENT") throw error;
       }
@@ -5228,7 +5228,7 @@ export default Plugin.define({
         entries = await fs.readdir(dir);
       } catch (error) {
         if (errorCode(error) === "ENOENT") return [];
-        throw new Error(`Routine-Journale konnten nicht gelesen werden: ${errorMessage(error)}`);
+        throw new Error(say("The routine journals could not be read: {{error}}", { error: errorMessage(error) }));
       }
       const journals: RoutineJournal[] = [];
       for (const entry of entries) {
@@ -5239,18 +5239,18 @@ export default Plugin.define({
         try {
           text = await fs.readFile(file, "utf8");
         } catch (error) {
-          throw new Error(`Routine-Journal ${entry} konnte nicht gelesen werden: ${errorMessage(error)}`);
+          throw new Error(say("Routine journal {{entry}} could not be read: {{error}}", { entry, error: errorMessage(error) }));
         }
         try {
           const journal = parseRoutineJournal(JSON.parse(text) as unknown);
-          if (`${journal.txId}.json` !== entry) throw new Error("Dateiname passt nicht zur Vorgangs-ID");
+          if (`${journal.txId}.json` !== entry) throw new Error(say("the file name does not match the transaction ID"));
           if (journal.completed && !journal.provenanceConflict) {
             await fs.rm(file, { force: true }).catch(() => undefined);
             continue;
           }
           journals.push(journal);
         } catch (error) {
-          throw new Error(`Routine-Journal ${entry} ist beschädigt: ${errorMessage(error)}`);
+          throw new Error(say("Routine journal {{entry}} is damaged: {{error}}", { entry, error: errorMessage(error) }));
         }
       }
       journals.sort((a, b) => a.createdAt - b.createdAt || a.txId.localeCompare(b.txId));
@@ -5271,7 +5271,7 @@ export default Plugin.define({
         names = await fs.readdir(dir);
       } catch (error) {
         if (errorCode(error) === "ENOENT") return [];
-        throw new Error(`Löschjournale konnten nicht geprüft werden: ${errorMessage(error)}`);
+        throw codedError("repair-open", say("The deletion journals could not be checked: {{error}}", { error: errorMessage(error) }));
       }
       const result: DeletionIntent[] = [];
       for (const name of names.filter((item) => item.endsWith(".json"))) {
@@ -5280,9 +5280,7 @@ export default Plugin.define({
           const parsed = JSON.parse(await fs.readFile(safePath(dir, name), "utf8"));
           result.push(parseDeletionIntent(parsed, name));
         } catch (error) {
-          throw new Error(
-            `Ein Löschjournal ist beschädigt (${name}); Änderungen sind bis zur Reparatur gesperrt: ${errorMessage(error)}`,
-          );
+          throw codedError("repair-open", say("A deletion journal is damaged ({{name}}); changes are locked until it is repaired: {{error}}", { name, error: errorMessage(error) }));
         }
       }
       return result;
@@ -5294,9 +5292,7 @@ export default Plugin.define({
         if (intent.kind === kind) {
           const check = await deletionTargetState(kind, intent.id);
           if (check.state === "unknown") {
-            throw new Error(
-              `Der Datenbestand für ${kind === "agent" ? "Agenten" : "Teams"} ist wegen eines offenen Lösch-Reparaturfalls (${intent.txId}) unklar (${check.reason ?? "unbekannt"}); Neuanlage und Schreiben sind bis zur bestätigten Wiederherstellung gesperrt.`,
-            );
+            throw codedError("repair-open", say("The stored data for {{extra}} is unclear because of an open deletion repair case ({{intent_txId}}, {{extra2}}); creating and writing are locked until it has been restored and confirmed.", { extra: kind === "agent" ? say("agents") : say("teams"), intent_txId: intent.txId, extra2: check.reason ?? say("unknown") }));
           }
         }
         // K47: agent deletion journals with team snapshots make teams.json a dependent base.
@@ -5304,9 +5300,7 @@ export default Plugin.define({
           for (const snapshot of intent.teamSnapshots) {
             const check = await deletionTargetState("team", snapshot.id);
             if (check.state === "unknown") {
-              throw new Error(
-                `Der Teamdatenbestand ist wegen des offenen Agenten-Lösch-Reparaturfalls (${intent.txId}) unklar (${check.reason ?? "unbekannt"}); Schreiben ist bis zur bestätigten Wiederherstellung gesperrt.`,
-              );
+              throw codedError("repair-open", say("The stored team data is unclear because of the open agent deletion repair case ({{intent_txId}}, {{extra}}); writing is locked until it has been restored and confirmed.", { intent_txId: intent.txId, extra: check.reason ?? say("unknown") }));
             }
           }
         }
@@ -5319,9 +5313,7 @@ export default Plugin.define({
         ) {
           const check = await deletionTargetState("agent", "__dependency_check__");
           if (check.state === "unknown") {
-            throw new Error(
-              `Der Agentendatenbestand ist wegen des offenen Team-Lösch-Reparaturfalls (${intent.txId}) unklar (${check.reason ?? "unbekannt"}); Schreiben ist bis zur bestätigten Wiederherstellung gesperrt.`,
-            );
+            throw codedError("repair-open", say("The stored agent data is unclear because of the open team deletion repair case ({{intent_txId}}, {{extra}}); writing is locked until it has been restored and confirmed.", { intent_txId: intent.txId, extra: check.reason ?? say("unknown") }));
           }
         }
       }
@@ -5335,18 +5327,14 @@ export default Plugin.define({
           (intent.kind === "team" && intent.teamSnapshots.some((team) => team.memberIDs.includes(agentId))),
       );
       if (blocking) {
-        throw new Error(
-          `Für diesen Agenten gibt es einen offenen Lösch-Reparaturfall (${blocking.txId}). Bitte starte OpenCode neu, damit er abgeglichen wird – Änderungen sind bis dahin gesperrt.`,
-        );
+        throw codedError("repair-open", say("This agent has an open deletion repair case ({{blocking_txId}}). Please restart OpenCode so that it can be resolved – changes are locked until then.", { blocking_txId: blocking.txId }));
       }
     }
 
     async function assertNoOpenDeletionForTeam(teamId: string): Promise<void> {
       const leadJournal = Array.from(teamLeadJournals.values()).find((entry) => entry.teamId === teamId);
       if (leadJournal) {
-        throw new Error(
-          `Für dieses Team gibt es einen offenen Lead-Reparaturfall (${leadJournal.txId}). Bitte starte OpenCode neu, damit er abgeglichen wird – Änderungen sind bis dahin gesperrt.`,
-        );
+        throw codedError("repair-open", say("This team has an open lead repair case ({{leadJournal_txId}}). Please restart OpenCode so that it can be resolved – changes are locked until then.", { leadJournal_txId: leadJournal.txId }));
       }
       const intents = await listOpenDeletionIntentsForMutation();
       const blocking = intents.find(
@@ -5355,9 +5343,7 @@ export default Plugin.define({
           (intent.kind === "agent" && intent.teamSnapshots.some((team) => team.id === teamId)),
       );
       if (blocking) {
-        throw new Error(
-          `Für dieses Team gibt es einen offenen Lösch-Reparaturfall (${blocking.txId}). Bitte starte OpenCode neu, damit er abgeglichen wird – Änderungen sind bis dahin gesperrt.`,
-        );
+        throw codedError("repair-open", say("This team has an open deletion repair case ({{blocking_txId}}). Please restart OpenCode so that it can be resolved – changes are locked until then.", { blocking_txId: blocking.txId }));
       }
     }
 
@@ -5378,7 +5364,7 @@ export default Plugin.define({
       if (writeError && removeError) {
         // W100: if both completion marker write and removal fail, surface the combined error.
         throw new Error(
-          `Routine-Journal ${journal.txId} konnte weder als abgeschlossen markiert noch entfernt werden: ${errorMessage(writeError)}; Entfernen: ${errorMessage(removeError)}`,
+          say("Routine journal {{journal_txId}} could neither be marked as completed nor removed: {{error}}; removal: {{error2}}", { journal_txId: journal.txId, error: errorMessage(writeError), error2: errorMessage(removeError) }),
         );
       }
     }
@@ -5388,9 +5374,7 @@ export default Plugin.define({
         unresolvedJournals.find((journal) => journal.agentId === agentId) ??
         (await listRoutineJournals()).find((journal) => journal.agentId === agentId);
       if (open) {
-        throw new Error(
-          `Für diesen Agenten gibt es einen offenen Routine-Reparaturfall (${open.txId}). Bitte behebe ihn zuerst oder starte OpenCode neu, damit er abgeglichen wird.`,
-        );
+        throw codedError("repair-open", say("This agent has an open routine repair case ({{open_txId}}). Please fix it first, or restart OpenCode so that it can be resolved.", { open_txId: open.txId }));
       }
       await assertNoOpenDeletionForAgent(agentId);
     }
@@ -5404,14 +5388,14 @@ export default Plugin.define({
           if (track) knownContents.set(file, null);
           return undefined;
         }
-        throw new Error(`${label} konnte nicht gelesen werden: ${errorMessage(error)}`);
+        throw new Error(say("{{label}} could not be read: {{error}}", { label, error: errorMessage(error) }));
       }
       // K159: the records and the content they are compared with come from the same read.
       if (track) knownContents.set(file, text);
       try {
         return JSON.parse(text) as unknown;
       } catch (error) {
-        throw new Error(`${label} enthält kein gültiges JSON: ${errorMessage(error)}`);
+        throw new Error(say("{{label}} does not contain valid JSON: {{error}}", { label, error: errorMessage(error) }));
       }
     }
 
@@ -5427,7 +5411,7 @@ export default Plugin.define({
       try {
         validated = validateTeamPayload(raw);
       } catch (error) {
-        throw new Error(`teams.json hat ein ungültiges Format: ${errorMessage(error)}`);
+        throw new Error(say("teams.json has an invalid format: {{error}}", { error: errorMessage(error) }));
       }
       const rawList: unknown[] = Array.isArray(raw)
         ? raw
@@ -5509,7 +5493,7 @@ export default Plugin.define({
         return await fs.readFile(teamBoardFile(id), "utf8");
       } catch (error) {
         if (errorCode(error) === "ENOENT") return "";
-        throw new Error(`Team-Board konnte nicht gelesen werden: ${errorMessage(error)}`);
+        throw new Error(say("The team board could not be read: {{error}}", { error: errorMessage(error) }));
       }
     }
 
@@ -5519,7 +5503,7 @@ export default Plugin.define({
         return await fs.readFile(teamMessagesFile(id), "utf8");
       } catch (error) {
         if (errorCode(error) === "ENOENT") return "";
-        throw new Error(`Team-Nachrichten konnten nicht gelesen werden: ${errorMessage(error)}`);
+        throw new Error(say("The team messages could not be read: {{error}}", { error: errorMessage(error) }));
       }
     }
 
@@ -5635,11 +5619,11 @@ export default Plugin.define({
           current = await fs.readFile(teamMessagesFile(id), "utf8");
         } catch (error) {
           if (errorCode(error) !== "ENOENT") {
-            throw new Error(`Team-Nachrichten konnten nicht gelesen werden: ${errorMessage(error)}`);
+            throw new Error(say("The team messages could not be read: {{error}}", { error: errorMessage(error) }));
           }
         }
         if (guard && !guard()) return false;
-        if (!current.trim()) current = "# Team-Nachrichten\n\n";
+        if (!current.trim()) current = `# ${say("Team messages")}\n\n`;
         const commit = beginTeamCommit(id, guard);
         if (!commit) return false;
         try {
@@ -5655,8 +5639,8 @@ export default Plugin.define({
       const board = await readTeamBoard(id);
       const messages = await readTeamMessages(id);
       const parts: string[] = [];
-      parts.push(board.trim() ? board.trim() : "(Das Team-Board ist noch leer.)");
-      if (messages.trim()) parts.push(`## Nachrichten\n${messages.trim()}`);
+      parts.push(board.trim() ? board.trim() : say("(The team board is still empty.)"));
+      if (messages.trim()) parts.push(`## ${say("Messages")}\n${messages.trim()}`);
       return parts.join("\n\n");
     }
 
@@ -5676,7 +5660,7 @@ export default Plugin.define({
           memories.set(id, "");
           return "";
         }
-        throw new Error(`Memory von ${id} konnte nicht gelesen werden: ${errorMessage(error)}`);
+        throw new Error(say("The memory of {{id}} could not be read: {{error}}", { id, error: errorMessage(error) }));
       }
     }
 
@@ -5695,7 +5679,7 @@ export default Plugin.define({
       return withFileLock(`memory:${id}`, async () => {
         // W79: re-check record existence and journal state under the shared memory lock
         // immediately before any read-modify-write, so a deletion cannot be recreated.
-        if (!getRecord(id)) throw new Error("Agent wurde inzwischen entfernt; Memory wurde nicht geändert.");
+        if (!getRecord(id)) throw new Error(say("The agent has been removed in the meantime; its memory was not changed."));
         await assertNoOpenJournal(id);
         await assertNoUnknownDeletionBase("agent");
         await assertNoUnknownDeletionBase("team");
@@ -5746,7 +5730,7 @@ export default Plugin.define({
         try {
           for (const skill of record.customSkills) await writeSkillFile(record.id, skill);
         } catch (error) {
-          throw new Error(`Skill-Dateien von ${record.id} konnten nicht geschrieben werden: ${errorMessage(error)}`);
+          throw new Error(say("The skill files of {{record_id}} could not be written: {{error}}", { record_id: record.id, error: errorMessage(error) }));
         }
       }
     }
@@ -5802,13 +5786,13 @@ export default Plugin.define({
                 target,
                 backupDir,
                 stageDir,
-                reason: `Aktivierung fehlgeschlagen: ${errorMessage(error)}; Rücknahme der Sicherung fehlgeschlagen: ${errorMessage(restoreError)}`,
+                reason: say("Activation failed: {{error}}; restoring the backup failed: {{error2}}", { error: errorMessage(error), error2: errorMessage(restoreError) }),
               });
             } catch (repairError) {
-              repairNote = `; Reparatureintrag konnte nicht gespeichert werden: ${errorMessage(repairError)}`;
+              repairNote = say("; the repair entry could not be saved: {{error}}", { error: errorMessage(repairError) });
             }
             throw new Error(
-              `Skill-Verzeichnis konnte nicht aktiviert werden: ${errorMessage(error)}; Rücknahme der Sicherung ${backupDir} fehlgeschlagen: ${errorMessage(restoreError)}; neuer Stand bleibt unter ${stageDir} erhalten${repairNote}`,
+              say("The skill folder could not be activated: {{error}}; restoring the backup {{backupDir}} failed: {{error2}}; the new version is kept at {{stageDir}}{{repairNote}}", { error: errorMessage(error), backupDir, error2: errorMessage(restoreError), stageDir, repairNote }),
             );
           }
         }
@@ -5825,7 +5809,7 @@ export default Plugin.define({
     ): Promise<void> {
       const target = safePath(skillsDir(), agentID);
       let movedNewAway = false;
-      const failPreserving = async (reason: string): Promise<never> => {
+      const failPreserving = async (reason: string, backup: "expected" | "missing" = "expected"): Promise<never> => {
         let repairNote = "";
         try {
           await recordSkillRepair({
@@ -5836,22 +5820,26 @@ export default Plugin.define({
             reason,
           });
         } catch (repairError) {
-          repairNote = `; Reparatureintrag konnte nicht gespeichert werden: ${errorMessage(repairError)}`;
+          repairNote = say("; the repair entry could not be saved: {{error}}", { error: errorMessage(repairError) });
         }
-        throw new Error(
-          `${reason}; Sicherung bleibt unter ${swap.backupDir ?? "(keine Sicherung vorhanden)"}, neuer Stand unter ${movedNewAway ? stageDir : target}${repairNote}`,
+        const args = { reason, newVersion: movedNewAway ? stageDir : target, repairNote };
+        throw codedError(
+          "backup-kept",
+          backup === "missing" || !swap.backupDir
+            ? say("{{reason}}; there is no backup, the new version is at {{newVersion}}{{repairNote}}", args)
+            : say("{{reason}}; the backup should be at {{backupDir}}, the new version is at {{newVersion}}{{repairNote}}", { ...args, backupDir: swap.backupDir }),
         );
       };
       try {
         await assertNoSymlinkEscape(dataDir(), target).catch(async (error) => {
-          return failPreserving(`Skill-Zielpfad ist unsicher: ${errorMessage(error)}`);
+          return failPreserving(say("The skill target path is unsafe: {{error}}", { error: errorMessage(error) }));
         });
         try {
           await fs.rename(target, stageDir);
           movedNewAway = true;
         } catch (error) {
           if (errorCode(error) !== "ENOENT") {
-            return failPreserving(`Skill-Verzeichnis konnte nicht vom Ziel wegbewegt werden: ${errorMessage(error)}`);
+            return failPreserving(say("The skill folder could not be moved away from its target: {{error}}", { error: errorMessage(error) }));
           }
         }
         if (swap.backupDir) {
@@ -5865,21 +5853,21 @@ export default Plugin.define({
                 throw error;
               });
           } catch (error) {
-            return failPreserving(`Skill-Sicherung ${swap.backupDir} konnte nicht geprüft werden: ${errorMessage(error)}`);
+            return failPreserving(say("Skill backup {{swap_backupDir}} could not be checked: {{error}}", { swap_backupDir: swap.backupDir, error: errorMessage(error) }));
           }
           if (!backupExists) {
-            return failPreserving(`Erwartete Skill-Sicherung ${swap.backupDir} fehlt`);
+            return failPreserving(say("The expected skill backup {{swap_backupDir}} is missing", { swap_backupDir: swap.backupDir }), "missing");
           }
           try {
             await assertNoSymlinkEscape(dataDir(), swap.backupDir);
             await fs.rename(swap.backupDir, target);
           } catch (error) {
-            return failPreserving(`Skill-Sicherung ${swap.backupDir} konnte nicht zurückgeholt werden: ${errorMessage(error)}`);
+            return failPreserving(say("Skill backup {{swap_backupDir}} could not be restored: {{error}}", { swap_backupDir: swap.backupDir, error: errorMessage(error) }));
           }
         }
       } catch (error) {
-        if (error instanceof Error && /Sicherung bleibt unter/.test(error.message)) throw error;
-        return failPreserving(`Skill-Dateien konnten nicht zurückgesetzt werden: ${errorMessage(error)}`);
+        if (hasErrorCode(error, "backup-kept")) throw error;
+        return failPreserving(say("The skill files could not be reset: {{error}}", { error: errorMessage(error) }));
       }
       if (movedNewAway) {
         await fs.rm(stageDir, { recursive: true, force: true }).catch(() => undefined);
@@ -5888,11 +5876,11 @@ export default Plugin.define({
 
     function hydrateStoredRecord(item: unknown): AgentRecord {
       if (!item || typeof item !== "object" || Array.isArray(item)) {
-        throw new Error("Eintrag ist kein gültiger Agent.");
+        throw new Error(say("The entry is not a valid agent."));
       }
       const input = item as Partial<AgentRecord>;
       if (!isSafeRecordID(input.id)) {
-        throw new Error("Eintrag hat eine ungültige Agent-ID.");
+        throw new Error(say("The entry has an invalid agent ID."));
       }
       const normalized = normalizeInput(input, ctx.location.directory) as unknown as AgentRecord;
       // W39: drop any legacy memory copy from the persisted record; memory is read from memory/<id>.md.
@@ -5928,20 +5916,20 @@ export default Plugin.define({
         } else if (raw && typeof raw === "object" && Array.isArray((raw as { agents?: unknown }).agents)) {
           list = (raw as { agents: unknown[] }).agents;
         } else {
-          throw new Error("agents.json hat ein ungültiges Format (Agenten-Liste fehlt).");
+          throw new Error(say("agents.json has an invalid format (the agent list is missing)."));
         }
 
         const seen = new Set<string>();
         for (let index = 0; index < list.length; index++) {
           const item = list[index];
           if (!item || typeof item !== "object" || Array.isArray(item)) {
-            throw new Error(`agents.json: Eintrag ${index + 1} ist kein gültiger Agent.`);
+            throw new Error(say("agents.json: entry {{value}} is not a valid agent.", { value: index + 1 }));
           }
           const input = item as Partial<AgentRecord>;
           if (!isSafeRecordID(input.id)) {
-            throw new Error(`agents.json: Eintrag ${index + 1} hat eine ungültige Agent-ID.`);
+            throw new Error(say("agents.json: entry {{value}} has an invalid agent ID.", { value: index + 1 }));
           }
-          if (seen.has(input.id)) throw new Error(`agents.json: doppelte Agent-ID „${input.id}“.`);
+          if (seen.has(input.id)) throw new Error(say("agents.json: duplicate agent ID “{{id}}”.", { id: input.id }));
           seen.add(input.id);
           const record = hydrateStoredRecord(item);
           await readMemory(record.id, true);
@@ -6206,10 +6194,10 @@ export default Plugin.define({
           try {
             const currentMemory = await readMemory(journal.agentId, true);
             if (currentMemory === journal.memoryAfter) {
-              if (typeof journal.memoryBefore !== "string") throw new Error("Memory-Rücknahmestand fehlt");
+              if (typeof journal.memoryBefore !== "string") throw new Error(say("The memory state to roll back to is missing"));
               await writeMemoryRaw(journal.agentId, journal.memoryBefore);
             } else if (currentMemory !== journal.memoryBefore) {
-              throw new Error("Memory wurde außerhalb des Vorgangs geändert; automatische Rücknahme abgelehnt");
+              throw new Error(say("The memory was changed outside this operation; it was not rolled back automatically"));
             }
             delete journal.memoryRollbackPending;
             delete journal.memoryBefore;
@@ -6864,7 +6852,7 @@ export default Plugin.define({
                       await compensateCreatedSession(
                         restoredSnapshot.sessionID,
                         journal.agentId,
-                        "Bereinigung einer wiederhergestellten Ersatzsession fehlgeschlagen",
+                        say("Cleaning up a restored replacement session failed"),
                       );
                     }
                   } catch {
@@ -7325,7 +7313,7 @@ export default Plugin.define({
       let globalOk = false;
       try {
         const parsed = automationList(await ctx.experimental.automation.list());
-        if (!parsed) throw new Error("Ungültige Automationsliste");
+        if (!parsed) throw new Error(say("Invalid automation list"));
         globalOk = true;
         const found = parsed.find(
           (item) => String(item.id ?? item.automationID ?? "") === automationID,
@@ -7339,7 +7327,7 @@ export default Plugin.define({
       if (directory) {
         try {
           const parsed = automationList(await ctx.experimental.automation.list({ directory }));
-          if (!parsed) throw new Error("Ungültige Automationsliste");
+          if (!parsed) throw new Error(say("Invalid automation list"));
           const found = parsed.find(
             (item) => String(item.id ?? item.automationID ?? "") === automationID,
           );
@@ -7545,7 +7533,7 @@ Regeln:
 
     async function ensureTeamSession(team: TeamRecord): Promise<string> {
       const leadID = teamLeadID(team);
-      if (!leadID) throw new Error("Team hat kein gültiges Mitglied als Lead.");
+      if (!leadID) throw new Error(say("The team has no valid member as its lead."));
       const lead = getRecord(leadID)!;
       const originalSessionID = team.sessionID;
       const originalSessionDirectory = team.sessionDirectory;
@@ -7562,33 +7550,33 @@ Regeln:
           const info = raw?.data ?? raw;
           if (!info || typeof info !== "object" || Array.isArray(info)) {
             throw new Error(
-              `Team-Chat-Antwort für ${team.sessionID} ist leer oder unbrauchbar; der Chatzustand ist unbestätigt.`,
+              say("The team chat response for {{team_sessionID}} is empty or unusable; the state of the chat is unconfirmed.", { team_sessionID: team.sessionID }),
             );
           }
           if (typeof info.id !== "string" || info.id !== team.sessionID) {
             throw new Error(
-              `Team-Chat-Antwort für ${team.sessionID} nennt eine fehlende oder abweichende ID (${String(info.id ?? "")}); er wurde nicht verwendet.`,
+              say("The team chat response for {{team_sessionID}} has a missing or different ID ({{extra}}); it was not used.", { team_sessionID: team.sessionID, extra: String(info.id ?? "") }),
             );
           }
           if (!info.time?.archived) {
             if (!isTeamOwnSession(team.id, team.sessionID, info)) {
               throw new Error(
-                `Team-Chat ${team.sessionID} konnte nicht als Session dieses Teams bestätigt werden; er wurde nicht verändert.`,
+                say("Team chat {{team_sessionID}} could not be confirmed as this team's session; it was not changed.", { team_sessionID: team.sessionID }),
               );
             }
             try {
               await ctx.session.switchAgent({ sessionID: team.sessionID, agent: leadID });
             } catch (error) {
-              throw new Error(`Team-Chat konnte nicht auf den Lead umgestellt werden: ${errorMessage(error)}`);
+              throw codedError("lead-switch", say("The team chat could not be switched to the lead: {{error}}", { error: errorMessage(error) }));
             }
             if (info.location?.directory) team.sessionDirectory = info.location.directory;
             return team.sessionID;
           }
           missing = true;
         } catch (error) {
-          if (error instanceof Error && error.message.startsWith("Team-Chat konnte nicht auf den Lead")) throw error;
+          if (hasErrorCode(error, "lead-switch")) throw error;
           if (!isSessionNotFoundError(error)) {
-            throw new Error(`Team-Chat konnte nicht geprüft werden: ${errorMessage(error)}`);
+            throw new Error(say("The team chat could not be checked: {{error}}", { error: errorMessage(error) }));
           }
           missing = true;
         }
@@ -7648,7 +7636,7 @@ Regeln:
           }
           if (pending) await markPendingSessionCreationConflict(pending);
           throw sessionCreationRepairError(
-            `Team-Session konnte nicht erstellt oder nicht sicher zugeordnet werden: mehrere Sessions tragen den Erstellungsmarker ${createMarker} (${lookup.candidates.join(", ")}${responseID ? `; Create-Antwort ${responseID}` : ""}). Offener Erstellungsreparaturfall ${createMarker} (Team ${team.id}).`,
+            say("The team session could not be created or safely assigned: several sessions carry the creation marker {{createMarker}} ({{list}}{{extra}}). Open creation repair case {{createMarker2}} (team {{team_id}}).", { createMarker, list: lookup.candidates.join(", "), extra: responseID ? say("; create response {{responseID}}", { responseID }) : "", createMarker2: createMarker, team_id: team.id }),
           );
         }
         const verifiedIDs = new Set<string>();
@@ -7673,7 +7661,7 @@ Regeln:
           const pending = pendingSessionCreations.get(createMarker);
           if (pending) await markPendingSessionCreationConflict(pending);
           throw sessionCreationRepairError(
-            `Team-Session konnte nicht erstellt oder nicht sicher zugeordnet werden: mehrere unterschiedliche Session-Kandidaten (${[...Array.from(verifiedIDs), ...(sawUnknown ? ["unbestätigt"] : [])].join(", ")}). Offener Erstellungsreparaturfall ${createMarker} (Team ${team.id}).`,
+            say("The team session could not be created or safely assigned: several different session candidates ({{extra}}). Open creation repair case {{createMarker}} (team {{team_id}}).", { extra: [...Array.from(verifiedIDs), ...(sawUnknown ? [say("unconfirmed")] : [])].join(", "), createMarker, team_id: team.id }),
           );
         }
         const verifiedID = verifiedIDs.size === 1 ? Array.from(verifiedIDs)[0] : "";
@@ -7681,15 +7669,15 @@ Regeln:
           const provedNone = lookup.state === "none" && !sawUnknown;
           const cleared = provedNone ? await clearPendingSessionCreation(createMarker) : false;
           const detail = sawForeign
-            ? "Die Create-Antwort oder ein Marker-Treffer verwies auf eine fremde oder nicht bestätigte Session; sie wurde weder verwendet noch verändert."
-            : "Die tatsächliche Session konnte nicht eindeutig bestätigt werden.";
+            ? say("The create response or a marker match pointed to a foreign or unconfirmed session; it was neither used nor changed.")
+            : say("The actual session could not be clearly confirmed.");
           const pendingNote =
             provedNone && cleared
-              ? "Die vollständige Host-Liste enthält keine Session mit diesem Marker; der Erstellungsfall wurde geschlossen."
+              ? say("The complete host list contains no session with this marker; the creation case was closed.")
               : provedNone
-                ? `Der Erstellungsfall konnte nicht dauerhaft geschlossen werden; Offener Erstellungsreparaturfall ${createMarker} (Team ${team.id}).`
-                : `Offener Erstellungsreparaturfall ${createMarker} (Team ${team.id}).`;
-          const message = `Team-Session konnte nicht erstellt oder nicht sicher zugeordnet werden: ${detail} ${pendingNote}${createError ? `: ${errorMessage(createError)}` : ""}`;
+                ? say("The creation case could not be closed permanently; open creation repair case {{createMarker}} (team {{team_id}}).", { createMarker, team_id: team.id })
+                : say("Open creation repair case {{createMarker}} (team {{team_id}}).", { createMarker, team_id: team.id });
+          const message = say("The team session could not be created or safely assigned: {{detail}} {{pendingNote}}{{extra}}", { detail, pendingNote, extra: createError ? `: ${errorMessage(createError)}` : "" });
           if (pendingSessionCreations.has(createMarker)) throw sessionCreationRepairError(message);
           throw new Error(message);
         }
@@ -7703,15 +7691,15 @@ Regeln:
           const compensation = await compensateCreatedSession(
             verifiedID,
             leadID,
-            `Team ${team.id} konnte nicht gespeichert werden (${errorMessage(persistError)})`,
+            say("Team {{team_id}} could not be saved ({{error}})", { team_id: team.id, error: errorMessage(persistError) }),
           );
           restoreTeam();
           if (compensation.ok) {
-            const msg = `Team konnte nach neuer Session nicht gespeichert werden; die neue Session wurde entfernt: ${errorMessage(persistError)}`;
+            const msg = say("The team could not be saved after creating a new session; the new session was removed: {{error}}", { error: errorMessage(persistError) });
             if (sessionCreationStillOpen(createMarker, compensation)) throw sessionCreationRepairError(msg);
             throw new Error(msg);
           }
-          const msg = `Team konnte nicht gespeichert und die neue Session ${verifiedID} nicht entfernt werden; Reparaturfall ${compensation.repairID ?? "nicht dauerhaft schreibbar"}: ${errorMessage(persistError)}; ${compensation.error}`;
+          const msg = say("The team could not be saved and the new session {{verifiedID}} could not be removed; repair case {{extra}}: {{error}}; {{compensation_error}}", { verifiedID, extra: compensation.repairID ?? say("could not be stored permanently"), error: errorMessage(persistError), compensation_error: compensation.error });
           if (sessionCreationStillOpen(createMarker, compensation)) throw sessionCreationRepairError(msg);
           throw new Error(msg);
         }
@@ -7724,7 +7712,7 @@ Regeln:
 
     async function prepareTeamSession(team: TeamRecord): Promise<string> {
       const leadID = teamLeadID(team);
-      if (!leadID) throw new Error("Team hat kein gültiges Mitglied als Lead.");
+      if (!leadID) throw new Error(say("The team has no valid member as its lead."));
       const lead = getRecord(leadID)!;
       const sessionID = await ensureTeamSession(team);
       await ctx.session.instructions.entry
@@ -7769,7 +7757,7 @@ Regeln:
     ): Promise<string> {
       const model = member.model ?? (await resolveDefaultModel());
       const input: Record<string, unknown> = {
-        title: `Teilaufgabe: ${team.name} – ${member.name}`,
+        title: `${say("Subtask")}: ${team.name} – ${member.name}`,
         agent: member.id,
         location: { directory },
         metadata: {
@@ -7802,14 +7790,14 @@ Regeln:
       }
       if (!resolvedID) {
         if (createError) throw createError;
-        throw new Error("Delegationssession konnte nicht erstellt werden.");
+        throw new Error(say("The delegation session could not be created."));
       }
       // K61: re-read and confirm team/member/pending-id ownership before registration/prompt.
       let checked: SessionInfoResult;
       try {
         checked = await readSessionInfoForOwnership(resolvedID);
       } catch (error) {
-        throw new Error(`Delegationssession konnte nicht bestätigt werden: ${errorMessage(error)}`);
+        throw new Error(say("The delegation session could not be confirmed: {{error}}", { error: errorMessage(error) }));
       }
       if (
         !checked.exists ||
@@ -7819,7 +7807,7 @@ Regeln:
         )
       ) {
         throw new Error(
-          `Delegationssession ${resolvedID} konnte nicht als temporäre Session dieses Teams/Mitglieds bestätigt werden.`,
+          say("Delegation session {{resolvedID}} could not be confirmed as a temporary session of this team/member.", { resolvedID }),
         );
       }
       return resolvedID;
@@ -7892,7 +7880,7 @@ Regeln:
     /** W183: an automation that no list shows cannot be verified; never delete one of another agent. */
     async function deleteUnlistedAutomation(agentID: string, automationID: string) {
       if (records.some((item) => item.id !== agentID && item.routine?.automationId === automationID)) {
-        throw new Error(`Automation ${automationID} ist einem anderen Agenten zugeordnet; sie wurde nicht gelöscht`);
+        throw new Error(say("Automation {{automationID}} belongs to another agent; it was not deleted", { automationID }));
       }
       return deleteAutomation(automationID);
     }
@@ -7908,7 +7896,7 @@ Regeln:
       } catch (error) {
         if (!isAutomationNotFoundError(error)) {
           throw Object.assign(
-            new Error(`Routine konnte nicht entfernt werden: ${errorMessage(error)}`),
+            new Error(say("The routine could not be removed: {{error}}", { error: errorMessage(error) })),
             { automationDeleteOutcome: "unknown" },
           );
         }
@@ -7923,13 +7911,13 @@ Regeln:
       }
       if (!listed) {
         throw Object.assign(
-          new Error(`Abwesenheit der Automation ${automationID} konnte nicht bestätigt werden.`),
+          new Error(say("The absence of automation {{automationID}} could not be confirmed.", { automationID })),
           { automationDeleteOutcome: "unknown" },
         );
       }
       if (listed.some((item) => automationIDOf(item) === automationID)) {
         throw Object.assign(
-          new Error(`Automation ${automationID} ist nach der Löschanfrage weiterhin vorhanden; Löschung nicht bestätigt.`),
+          new Error(say("Automation {{automationID}} still exists after the delete request; the deletion is not confirmed.", { automationID })),
           { automationDeleteOutcome: "contradiction" },
         );
       }
@@ -8029,11 +8017,11 @@ Regeln:
     async function captureAutomationListing(): Promise<Array<Record<string, unknown>>> {
       try {
         const listed = automationList(await ctx.experimental.automation.list());
-        if (!listed) throw new Error("Ungültige Automationsliste");
+        if (!listed) throw new Error(say("Invalid automation list"));
         return listed;
       } catch (error) {
         throw new Error(
-          `Automationsliste konnte vor der Anlage nicht geprüft werden; keine Automation angelegt: ${errorMessage(error)}`,
+          say("The automation list could not be checked before creating; no automation was created: {{error}}", { error: errorMessage(error) }),
         );
       }
     }
@@ -8049,7 +8037,7 @@ Regeln:
       const previous = previousAutomationIDs.filter((id) => !!id);
       if (previous.some((id) => ids.includes(id))) {
         const unknown = new Error(
-          "Vorherige Automation ist beim erneuten Baseline-Abruf wieder sichtbar; keine neue Automation angelegt.",
+          say("The previous automation is visible again on a repeated baseline check; no new automation was created."),
         ) as Error & { automationOutcomeUnknown?: boolean };
         unknown.automationOutcomeUnknown = true;
         throw unknown;
@@ -8106,7 +8094,7 @@ Regeln:
       options: { baselineIDs?: string[]; createMarker?: string; originalAutomationIDs?: string[] } = {},
     ): Promise<string> {
       const routine = record.routine;
-      if (!routine) throw new Error("Keine Routine vorhanden.");
+      if (!routine) throw new Error(say("There is no routine."));
       const sessionID = preparedSessionID ?? (await ensureSession(record, false));
       const directory = record.sessionDirectory || record.directory || ctx.location.directory;
       const actionPrompt = routine.prompt || record.runPrompt || "Führe deine Aufgabe aus.";
@@ -8147,20 +8135,20 @@ Regeln:
         const invalidField = (value: unknown) =>
           value !== undefined && value !== null && (typeof value !== "string" || !value.trim());
         if (invalidField(rawId) || invalidField(rawAlt)) {
-          responseIdProblem = "Ungültige Automations-ID in Create-Antwort";
+          responseIdProblem = say("Invalid automation ID in the create response");
         } else if (
           typeof rawId === "string" &&
           typeof rawAlt === "string" &&
           rawId !== rawAlt
         ) {
-          responseIdProblem = "Widersprüchliche Automations-IDs in Create-Antwort";
+          responseIdProblem = say("Contradictory automation IDs in the create response");
         } else if (typeof rawId === "string" && rawId.trim()) {
           id = rawId.trim();
         } else if (typeof rawAlt === "string" && rawAlt.trim()) {
           id = rawAlt.trim();
         }
         if (id && !isSupportedAutomationID(id)) {
-          responseIdProblem = "Nicht unterstütztes Automations-ID-Format in Create-Antwort";
+          responseIdProblem = say("Unsupported automation ID format in the create response");
           id = "";
         }
       }
@@ -8178,7 +8166,7 @@ Regeln:
         const forbidden = new Set((options.originalAutomationIDs ?? []).filter((id) => !!id));
         if (Array.from(forbidden).some((id) => listedAfter!.some((item) => automationIDOf(item) === id))) {
           const unknown = new Error(
-            "Ausgang der Automationsanlage ist unbestätigt (ursprüngliche Automation ist nach der Anlage wieder sichtbar); das Journal bleibt als offener Reparaturfall erhalten.",
+            say("The result of creating the automation is unconfirmed (the original automation is visible again afterwards); the journal stays as an open repair case."),
           ) as Error & { automationOutcomeUnknown?: boolean };
           unknown.automationOutcomeUnknown = true;
           throw unknown;
@@ -8194,7 +8182,7 @@ Regeln:
         );
         const markUnknown = (reason: string): never => {
           const unknown = new Error(
-            `Ausgang der Automationsanlage ist unbestätigt (${reason}); das Journal bleibt als offener Reparaturfall erhalten.`,
+            say("The result of creating the automation is unconfirmed ({{reason}}); the journal stays as an open repair case.", { reason }),
           ) as Error & { automationOutcomeUnknown?: boolean };
           unknown.automationOutcomeUnknown = true;
           throw unknown;
@@ -8202,8 +8190,8 @@ Regeln:
         if (markerClass.conflict) {
           markUnknown(
             markerClass.unverifiedMatching.length > 0
-              ? "neue passende Automation ohne eigenen Erstellungsnachweis gefunden"
-              : "eigene Marker-Ressourcen widersprechen der Signatur, dem Status oder der Create-Antwort",
+              ? say("a new matching automation without our own creation record was found")
+              : say("resources with our own marker contradict the signature, the status or the create response"),
           );
         }
         const ownNewMatches = markerClass.matching.filter(
@@ -8213,24 +8201,24 @@ Regeln:
         if (createError) {
           // K132: default to an unconfirmed create outcome unless the host explicitly rejected it.
           if (!isConfirmedAutomationCreateRejection(createError)) {
-            markUnknown(`Create-Ausgang ist unbestätigt (${errorMessage(createError)})`);
+            markUnknown(say("the create result is unconfirmed ({{error}})", { error: errorMessage(createError) }));
           }
           throw createError;
         }
-        if (responseIdProblem) markUnknown(`Create-Antwort ist unbrauchbar (${responseIdProblem})`);
+        if (responseIdProblem) markUnknown(say("the create response is unusable ({{responseIdProblem}})", { responseIdProblem }));
         markUnknown(
           markerClass.ownMarkedNew.length > 0
-            ? "neu passende Automation mit eigenem Marker ist nicht bestätigt aktiv"
-            : "keine bestätigte eigene neue Automation gefunden",
+            ? say("the new matching automation with our own marker is not confirmed as active")
+            : say("no confirmed new automation of our own was found"),
         );
       }
       const reason = responseIdProblem
         ? responseIdProblem
         : createError
           ? errorMessage(createError)
-          : "Automationsliste konnte nach der Anlage nicht geprüft werden";
+          : say("the automation list could not be checked after creating");
       const unknown = new Error(
-        `Ausgang der Automationsanlage ist unbestätigt (${reason}); das Journal bleibt als offener Reparaturfall erhalten.`,
+        say("The result of creating the automation is unconfirmed ({{reason}}); the journal stays as an open repair case.", { reason }),
       ) as Error & { automationOutcomeUnknown?: boolean };
       unknown.automationOutcomeUnknown = true;
       throw unknown;
@@ -8465,7 +8453,7 @@ Regeln:
         }
         if (pending) await markPendingSessionCreationConflict(pending);
         throw sessionCreationRepairError(
-          `Session konnte nicht erstellt oder nicht sicher zugeordnet werden: mehrere Sessions tragen den Erstellungsmarker ${createMarker} (${lookup.candidates.join(", ")}${responseID ? `; Create-Antwort ${responseID}` : ""}). Offener Erstellungsreparaturfall ${createMarker} (Agent ${record.id}).`,
+          say("The session could not be created or safely assigned: several sessions carry the creation marker {{createMarker}} ({{list}}{{extra}}). Open creation repair case {{createMarker2}} (agent {{record_id}}).", { createMarker, list: lookup.candidates.join(", "), extra: responseID ? say("; create response {{responseID}}", { responseID }) : "", createMarker2: createMarker, record_id: record.id }),
         );
       }
       const verifiedIDs = new Set<string>();
@@ -8490,7 +8478,7 @@ Regeln:
         const pending = pendingSessionCreations.get(createMarker);
         if (pending) await markPendingSessionCreationConflict(pending);
         throw sessionCreationRepairError(
-          `Session konnte nicht erstellt oder nicht sicher zugeordnet werden: mehrere unterschiedliche Session-Kandidaten (${[...Array.from(verifiedIDs), ...(sawUnknown ? ["unbestätigt"] : [])].join(", ")}). Offener Erstellungsreparaturfall ${createMarker} (Agent ${record.id}).`,
+          say("The session could not be created or safely assigned: several different session candidates ({{extra}}). Open creation repair case {{createMarker}} (agent {{record_id}}).", { extra: [...Array.from(verifiedIDs), ...(sawUnknown ? [say("unconfirmed")] : [])].join(", "), createMarker, record_id: record.id }),
         );
       }
       const verifiedID = verifiedIDs.size === 1 ? Array.from(verifiedIDs)[0] : "";
@@ -8498,15 +8486,15 @@ Regeln:
         const provedNone = lookup.state === "none" && !sawUnknown;
         const cleared = provedNone ? await clearPendingSessionCreation(createMarker) : false;
         const detail = sawForeign
-          ? "Die Create-Antwort oder ein Marker-Treffer verwies auf eine fremde oder nicht bestätigte Session; sie wurde weder verwendet noch gelöscht."
-          : "Die tatsächliche Session konnte nicht eindeutig bestätigt werden.";
+          ? say("The create response or a marker match pointed to a foreign or unconfirmed session; it was neither used nor deleted.")
+          : say("The actual session could not be clearly confirmed.");
         const pendingNote =
           provedNone && cleared
-            ? "Die vollständige Host-Liste enthält keine Session mit diesem Marker; der Erstellungsfall wurde geschlossen."
+            ? say("The complete host list contains no session with this marker; the creation case was closed.")
             : provedNone
-              ? `Der Erstellungsfall konnte nicht dauerhaft geschlossen werden; Offener Erstellungsreparaturfall ${createMarker} (Agent ${record.id}).`
-              : `Offener Erstellungsreparaturfall ${createMarker} (Agent ${record.id}).`;
-        const message = `Session konnte nicht erstellt oder nicht sicher zugeordnet werden: ${detail} ${pendingNote}${createError ? `: ${errorMessage(createError)}` : ""}`;
+              ? say("The creation case could not be closed permanently; open creation repair case {{createMarker}} (agent {{record_id}}).", { createMarker, record_id: record.id })
+              : say("Open creation repair case {{createMarker}} (agent {{record_id}}).", { createMarker, record_id: record.id });
+        const message = say("The session could not be created or safely assigned: {{detail}} {{pendingNote}}{{extra}}", { detail, pendingNote, extra: createError ? `: ${errorMessage(createError)}` : "" });
         if (pendingSessionCreations.has(createMarker)) throw sessionCreationRepairError(message);
         throw new Error(message);
       }
@@ -8519,29 +8507,29 @@ Regeln:
           const repairID = await recordSessionRepair(
             verifiedID,
             record.id,
-            `Eigentumskonflikt bei neu bestätigter Session (${errorMessage(error)}); keine Host-Löschung ohne eindeutige Zuordnung (Marker ${createMarker})`,
+            say("Ownership conflict for a newly confirmed session ({{error}}); nothing is deleted on the host without a clear assignment (marker {{createMarker}})", { error: errorMessage(error), createMarker }),
           );
           if (repairID) await clearPendingSessionCreation(createMarker).catch(() => undefined);
           record.sessionID = previousSessionID;
           record.sessionDirectory = previousDirectory;
-          const msg = `Eigentumsnachweis für neue Session ${verifiedID} widerspricht dem Bestand; die Session wurde nicht verändert oder gelöscht: ${errorMessage(error)}`;
+          const msg = say("The ownership record for the new session {{verifiedID}} contradicts existing data; the session was neither changed nor deleted: {{error}}", { verifiedID, error: errorMessage(error) });
           if (repairID || pendingSessionCreations.has(createMarker)) throw sessionCreationRepairError(msg);
           throw new Error(msg);
         }
         const compensation = await compensateCreatedSession(
           verifiedID,
           record.id,
-          `Eigentumsnachweis nicht schreibbar (${errorMessage(error)})`,
+          say("The ownership record cannot be written ({{error}})", { error: errorMessage(error) }),
         );
         record.sessionID = previousSessionID;
         record.sessionDirectory = previousDirectory;
         if (compensation.ok) {
-          const msg = `Eigentumsnachweis für neue Session ${verifiedID} konnte nicht gespeichert werden; die Session wurde entfernt und der Datensatz nicht umgestellt: ${errorMessage(error)}`;
+          const msg = say("The ownership record for the new session {{verifiedID}} could not be saved; the session was removed and the agent was not switched: {{error}}", { verifiedID, error: errorMessage(error) });
           // K124: a still durable creation marker is itself an unresolved repair condition.
           if (sessionCreationStillOpen(createMarker, compensation)) throw sessionCreationRepairError(msg);
           throw new Error(msg);
         }
-        const msg = `Eigentumsnachweis für neue Session ${verifiedID} konnte nicht gespeichert und die Session nicht entfernt werden; Reparaturfall ${compensation.repairID ?? "nicht dauerhaft schreibbar"} (Session ${verifiedID}) bleibt offen: ${errorMessage(error)}; ${compensation.error}`;
+        const msg = say("The ownership record for the new session {{verifiedID}} could not be saved and the session could not be removed; repair case {{extra}} (session {{verifiedID2}}) stays open: {{error}}; {{compensation_error}}", { verifiedID, extra: compensation.repairID ?? say("could not be stored permanently"), verifiedID2: verifiedID, error: errorMessage(error), compensation_error: compensation.error });
         if (sessionCreationStillOpen(createMarker, compensation)) throw sessionCreationRepairError(msg);
         throw new Error(msg);
       }
@@ -8560,18 +8548,18 @@ Regeln:
           const info = existing?.data ?? existing;
           if (!info || typeof info !== "object" || Array.isArray(info)) {
             throw new Error(
-              `Chat-Antwort für ${record.sessionID} ist leer oder unbrauchbar; der Chatzustand ist unbestätigt.`,
+              say("The chat response for {{record_sessionID}} is empty or unusable; the state of the chat is unconfirmed.", { record_sessionID: record.sessionID }),
             );
           }
           if (typeof info.id !== "string" || info.id !== record.sessionID) {
             throw new Error(
-              `Chat-Antwort für ${record.sessionID} nennt eine fehlende oder abweichende ID (${String(info.id ?? "")}); er wurde nicht verwendet.`,
+              say("The chat response for {{record_sessionID}} has a missing or different ID ({{extra}}); it was not used.", { record_sessionID: record.sessionID, extra: String(info.id ?? "") }),
             );
           }
           if (!info.time?.archived) {
             if (!isAgentOwnSession(record.id, record.sessionID, info)) {
               throw new Error(
-                `Chat ${record.sessionID} konnte nicht als eigener Agentenchat bestätigt werden; er wurde nicht verwendet oder verändert.`,
+                say("Chat {{record_sessionID}} could not be confirmed as this agent's own chat; it was neither used nor changed.", { record_sessionID: record.sessionID }),
               );
             }
             return record.sessionID;
@@ -8579,7 +8567,7 @@ Regeln:
           missing = true;
         } catch (error) {
           if (!isSessionNotFoundError(error)) {
-            throw new Error(`Chat konnte nicht geprüft werden: ${errorMessage(error)}`);
+            throw new Error(say("The chat could not be checked: {{error}}", { error: errorMessage(error) }));
           }
           missing = true;
         }
@@ -8598,17 +8586,17 @@ Regeln:
             const compensation = await compensateCreatedSession(
               createdSessionID,
               record.id,
-              `Agentendaten nicht speicherbar (${errorMessage(persistError)})`,
+              say("The agent data cannot be saved ({{error}})", { error: errorMessage(persistError) }),
             );
             record.sessionID = originalSessionID;
             record.sessionDirectory = originalSessionDirectory;
             if (compensation.ok) {
-              const msg = `Agentendaten konnten nach neuer Session nicht gespeichert werden; die neue Session wurde entfernt: ${errorMessage(persistError)}`;
+              const msg = say("The agent data could not be saved after creating a new session; the new session was removed: {{error}}", { error: errorMessage(persistError) });
               // K124: compensation can remove the host session while the marker remains durable.
               if (sessionCreationOpenForSession(createdSessionID, compensation)) throw sessionCreationRepairError(msg);
               throw new Error(msg);
             }
-            const msg = `Agentendaten konnten nicht gespeichert und die neue Session ${createdSessionID} nicht entfernt werden; Reparaturfall ${compensation.repairID ?? "nicht dauerhaft schreibbar"}: ${errorMessage(persistError)}; ${compensation.error}`;
+            const msg = say("The agent data could not be saved and the new session {{createdSessionID}} could not be removed; repair case {{extra}}: {{error}}; {{compensation_error}}", { createdSessionID, extra: compensation.repairID ?? say("could not be stored permanently"), error: errorMessage(persistError), compensation_error: compensation.error });
             // The create marker is internal here; a saved repair still means the session
             // remains and must keep the caller on the structured open-repair path.
             if (!compensation.ok || !!compensation.repairID) throw sessionCreationRepairError(msg);
@@ -8627,9 +8615,9 @@ Regeln:
       try {
         const raw = (await ctx.session.get({ sessionID })) as any;
         const info = raw?.data ?? raw;
-        return `Session-Agent: ${String(info?.agent ?? "unbekannt")}, Ordner: ${String(info?.location?.directory ?? "unbekannt")}`;
+        return say("session agent: {{extra}}, folder: {{extra2}}", { extra: String(info?.agent ?? say("unknown")), extra2: String(info?.location?.directory ?? say("unknown")) });
       } catch (error) {
-        return `Session nicht abfragbar: ${errorMessage(error)}`;
+        return say("the session cannot be queried: {{error}}", { error: errorMessage(error) });
       }
     }
 
@@ -8689,7 +8677,7 @@ Regeln:
         } catch (error) {
           // K131: a failed recovery baseline check must never disable an active old routine.
           const unknown = new Error(
-            `Ausgang der vorherigen Automationsanlage ist unbestätigt (erneuter Baseline-Abruf nicht durchführbar): ${errorMessage(error)}`,
+            say("The result of the previous automation creation is unconfirmed (the baseline could not be checked again): {{error}}", { error: errorMessage(error) }),
           ) as Error & { automationOutcomeUnknown?: boolean };
           unknown.automationOutcomeUnknown = true;
           throw unknown;
@@ -8712,7 +8700,7 @@ Regeln:
             priorClass.unverifiedMatching.length > 0
           ) {
             const unknown = new Error(
-              "Ausgang der vorherigen Automationsanlage ist unbestätigt (beim erneuten Baseline-Abruf wurde eine eigene oder unbestätigt passende Automation sichtbar); keine weitere Automation angelegt.",
+              say("The result of the previous automation creation is unconfirmed (a repeated baseline check showed an automation that is ours or may match); no further automation was created."),
             ) as Error & { automationOutcomeUnknown?: boolean };
             unknown.automationOutcomeUnknown = true;
             throw unknown;
@@ -8724,7 +8712,7 @@ Regeln:
           );
           if (priorAttempt.originalAutomationIDs.some((id) => !!id && originalSeen.has(id))) {
             const unknown = new Error(
-              "Ausgang der vorherigen Automationsanlage ist unbestätigt (ursprüngliche Automation ist unmittelbar vor der Anlage wieder sichtbar); keine weitere Automation angelegt.",
+              say("The result of the previous automation creation is unconfirmed (the original automation is visible again right before creating); no further automation was created."),
             ) as Error & { automationOutcomeUnknown?: boolean };
             unknown.automationOutcomeUnknown = true;
             throw unknown;
@@ -8751,14 +8739,14 @@ Regeln:
           const compensation = await compensateCreatedSession(
             createdSession,
             temp.id,
-            `Bereinigung nach fehlgeschlagener Automationsanlage/-vormerkung: ${errorMessage(error)}`,
+            say("Cleanup after the automation could not be created or recorded: {{error}}", { error: errorMessage(error) }),
           );
           const markerStillOpen = Array.from(pendingSessionCreations.values()).some(
             (entry) => entry.foundSessionID === createdSession,
           );
           if (!compensation.ok || markerStillOpen) {
             throw sessionCreationRepairError(
-              `${errorMessage(error)}; Bereinigung der Wiederherstellungssession ${createdSession} blieb unbestätigt${compensation.repairID ? ` (Reparaturfall ${compensation.repairID})` : ""}`,
+              say("{{error}}; the cleanup of the recovery session {{createdSession}} is unconfirmed{{extra}}", { error: errorMessage(error), createdSession, extra: compensation.repairID ? say(" (repair case {{compensation_repairID}})", { compensation_repairID: compensation.repairID }) : "" }),
             );
           }
         }
@@ -8822,7 +8810,7 @@ Regeln:
         );
       } catch (error) {
         if (journalFailed) {
-          const wrapped = new Error(`Routine-Journal konnte nicht geschrieben werden: ${errorMessage(error)}`) as Error & {
+          const wrapped = new Error(say("The routine journal could not be written: {{error}}", { error: errorMessage(error) })) as Error & {
             journalFailure?: boolean;
           };
           wrapped.journalFailure = true;
@@ -8859,17 +8847,17 @@ Regeln:
             const compensated = await compensateCreatedSession(
               restored.snapshot.sessionID,
               tx.agentId,
-              "Bereinigung einer wiederhergestellten Ersatzsession fehlgeschlagen",
+              say("Cleaning up a restored replacement session failed"),
             );
             if (!compensated.ok) {
-              compensation += `; Session-Bereinigung fehlgeschlagen: ${compensated.error ?? "unbekannter Fehler"}${compensated.repairID ? ` (Reparaturfall ${compensated.repairID})` : ""}`;
+              compensation += say("; session cleanup failed: {{extra}}{{extra2}}", { extra: compensated.error ?? say("unknown error"), extra2: compensated.repairID ? say(" (repair case {{compensated_repairID}})", { compensated_repairID: compensated.repairID }) : "" });
             }
           }
         } catch (cleanupError) {
-          compensation = `; Bereinigung fehlgeschlagen: ${errorMessage(cleanupError)}`;
+          compensation = say("; cleanup failed: {{error}}", { error: errorMessage(cleanupError) });
         }
         const wrapped = new Error(
-          `Routine-Journal konnte nicht geschrieben werden: ${errorMessage(journalError)}${compensation}`,
+          say("The routine journal could not be written: {{error}}{{compensation}}", { error: errorMessage(journalError), compensation }),
         ) as Error & { journalFailure?: boolean };
         wrapped.journalFailure = true;
         throw wrapped;
@@ -8883,12 +8871,12 @@ Regeln:
       if (idWasProvided && !existing) {
         if (incompleteRecords.has(String(rawID))) {
           throw new Error(
-            `Für Agent ${String(rawID)} gibt es einen offenen Routine-Reparaturfall; bitte starte OpenCode neu, damit er abgeglichen wird.`,
+            say("Agent {{value}} has an open routine repair case; please restart OpenCode so that it can be resolved.", { value: String(rawID) }),
           );
         }
         // W46: an explicitly supplied but unknown ID is a stale editor, never a request to create.
         throw new Error(
-          "Agent nicht gefunden oder inzwischen gelöscht. Lade die Liste neu, bevor du speicherst.",
+          say("The agent was not found or has been deleted in the meantime. Reload the list before you save."),
         );
       }
       if (existing) await assertNoOpenJournal(existing.id);
@@ -8899,7 +8887,7 @@ Regeln:
         const checked = await readSessionInfoForOwnership(existing.sessionID);
         if (checked.exists && !isAgentOwnSession(existing.id, existing.sessionID, checked.info)) {
           throw new Error(
-            `Chat ${existing.sessionID} konnte nicht als eigener Agentenchat bestätigt werden; der Agent wurde nicht verändert.`,
+            say("Chat {{existing_sessionID}} could not be confirmed as this agent's own chat; the agent was not changed.", { existing_sessionID: existing.sessionID }),
           );
         }
       }
@@ -8910,7 +8898,7 @@ Regeln:
             .map((value) => String(value ?? "").trim())
             .filter((id) => !!id && (!isSafeSkillID(id) || id.startsWith(CUSTOM_SKILL_PREFIX)));
           if (invalid.length > 0) {
-            throw new Error(`Ungültige Skill-ID(s): ${invalid.join(", ")}`);
+            throw new Error(say("Invalid skill ID(s): {{list}}", { list: invalid.join(", ") }));
           }
         }
       }
@@ -8922,7 +8910,7 @@ Regeln:
         if (openNewJournals.length > 0) {
           const pending = openNewJournals[0];
           throw new Error(
-            `Für „${normalized.name}“ gibt es einen offenen Routine-Reparaturfall (${pending.txId}, Agent ${pending.agentId}). Bitte starte OpenCode neu, damit er abgeglichen wird – ein erneutes Anlegen könnte sonst doppelte Agenten oder Automationen erzeugen.`,
+            say("“{{normalized_name}}” has an open routine repair case ({{pending_txId}}, agent {{pending_agentId}}). Please restart OpenCode so that it can be resolved – creating it again could otherwise produce duplicate agents or automations.", { normalized_name: normalized.name, pending_txId: pending.txId, pending_agentId: pending.agentId }),
           );
         }
       }
@@ -8931,7 +8919,7 @@ Regeln:
           const stat = await fs.stat(normalized.directory);
           if (!stat.isDirectory()) throw new Error("not a directory");
         } catch {
-          throw new Error(`Arbeitsordner existiert nicht: ${normalized.directory}`);
+          throw new Error(say("The working folder does not exist: {{normalized_directory}}", { normalized_directory: normalized.directory }));
         }
       }
       let initialMemory = "";
@@ -8939,7 +8927,7 @@ Regeln:
         initialMemory = await readMemory(existing.id, true);
         if (typeof memoryBase === "string" && memoryBase !== initialMemory && normalized.memory !== initialMemory) {
           throw new Error(
-            "Das Gedächtnis wurde inzwischen geändert. Lade den Agenten neu, bevor du speicherst – dein alter Stand wurde nicht übernommen.",
+            say("The memory has been changed in the meantime. Reload the agent before you save – your older version was not applied."),
           );
         }
       }
@@ -9008,7 +8996,7 @@ Regeln:
           return null;
         } catch (error) {
           // W36: surface failed rollbacks together with the actual session state.
-          return `Rückverschieben in den alten Arbeitsordner fehlgeschlagen: ${errorMessage(error)} (${await describeSessionState(record.sessionID)})`;
+          return say("Moving back to the old working folder failed: {{error}} ({{value}})", { error: errorMessage(error), value: await describeSessionState(record.sessionID) });
         }
       };
       const removeCreatedSession = async (notes?: string[]) => {
@@ -9018,11 +9006,11 @@ Regeln:
         const result = await compensateCreatedSession(
           sessionToClean,
           record.id,
-          "Bereinigung einer neu erzeugten Routine-Session fehlgeschlagen",
+          say("Cleaning up a newly created routine session failed"),
         );
         if (!result.ok) {
           notes?.push(
-            `Neue Session ${sessionToClean} konnte nicht entfernt werden${result.repairID ? `; Reparaturfall ${result.repairID}` : ""}: ${result.error ?? "unbekannter Fehler"}`,
+            say("The new session {{sessionToClean}} could not be removed{{extra}}: {{extra2}}", { sessionToClean, extra: result.repairID ? say("; repair case {{result_repairID}}", { result_repairID: result.repairID }) : "", extra2: result.error ?? say("unknown error") }),
           );
         }
       };
@@ -9035,11 +9023,11 @@ Regeln:
             const operations = memoryOperations.get(memoryID) ?? [];
             const saveOp = memorySaveOperation;
             if (!saveOp) {
-              return "Memory-Operationskette ist nicht verfügbar; der Stand wurde nicht zurückgesetzt";
+              return say("The memory change history is not available; the memory was not reset");
             }
             const index = operations.findIndex((operation) => operation.seq === saveOp.seq);
             if (index < 0) {
-              return "Memory-Operationskette ist nicht vollständig erhalten; der Stand wurde nicht zurückgesetzt";
+              return say("The memory change history is incomplete; the memory was not reset");
             }
             const chain = operations.slice(index);
             const recordedSave = chain[0];
@@ -9048,7 +9036,7 @@ Regeln:
               recordedSave.before !== saveOp.before ||
               recordedSave.after !== saveOp.after
             ) {
-              return "Memory-Operationskette ist inkonsistent; der Stand wurde nicht zurückgesetzt";
+              return say("The memory change history is inconsistent; the memory was not reset");
             }
             let expectedAfter = recordedSave.after;
             for (let operationIndex = 1; operationIndex < chain.length; operationIndex++) {
@@ -9056,12 +9044,12 @@ Regeln:
               // K34: verify every before/after link. An external write between the save and a
               // later tool append breaks the chain and must never be overwritten.
               if (operation.before !== expectedAfter) {
-                return "Memory wurde außerhalb des Plugins geändert und die Operationskette ist unterbrochen; der Stand wurde nicht zurückgesetzt";
+                return say("The memory was changed outside the plugin and its change history is interrupted; the memory was not reset");
               }
               expectedAfter = operation.after;
             }
             if (current !== expectedAfter) {
-              return "Memory wurde außerhalb des Plugins geändert und nicht zurückgesetzt";
+              return say("The memory was changed outside the plugin and was not reset");
             }
             let next = recordedSave.before;
             for (const operation of chain.slice(1)) {
@@ -9070,7 +9058,7 @@ Regeln:
               } else if (operation.kind === "replace" && typeof operation.value === "string") {
                 next = operation.value;
               } else {
-                return "Memory-Operationskette enthält eine nicht rekonstruierbare Operation; der Stand wurde nicht zurückgesetzt";
+                return say("The memory change history contains a change that cannot be reconstructed; the memory was not reset");
               }
             }
             if (!existing && next === "") {
@@ -9084,7 +9072,7 @@ Regeln:
             wroteMemory = false;
             return null;
           } catch (error) {
-            return `Memory konnte nicht zurückgesetzt werden: ${errorMessage(error)}`;
+            return say("The memory could not be reset: {{error}}", { error: errorMessage(error) });
           } finally {
             activeMemorySaves.delete(memoryID);
           }
@@ -9098,13 +9086,13 @@ Regeln:
           const pauseState = await automationPauseState(existing, oldAutomationID);
           if (pauseState === "active") oldAutomationInitiallyActive = true;
           if (pauseState === "unknown") {
-            throw new Error("Pausenzustand der bisherigen Routine konnte nicht geprüft werden; sie wurde nicht verändert.");
+            throw new Error(say("It could not be checked whether the current routine is paused; it was not changed."));
           }
           if (pauseState === "paused") {
             // K13: the server SDK cannot pause a replacement, so a paused routine must never be
             // deleted here: a later failure could not restore its paused state.
             throw new Error(
-              "Die bisherige Routine ist pausiert. Über die Server-Schnittstelle kann eine pausierte Routine nicht automatisch umgestellt oder entfernt werden; aktiviere sie zuerst in der Oberfläche.",
+              say("The current routine is paused. A paused routine cannot be changed or removed automatically through the server interface; resume it in the interface first."),
             );
           }
         }
@@ -9173,7 +9161,7 @@ Regeln:
           } catch (error) {
             await removeCreatedSession();
             await clearTx();
-            throw new Error(`Routine-Journal konnte nicht geschrieben werden: ${errorMessage(error)}`);
+            throw new Error(say("The routine journal could not be written: {{error}}", { error: errorMessage(error) }));
           }
         }
 
@@ -9187,7 +9175,7 @@ Regeln:
             } catch (error) {
               await removeCreatedSession();
               await clearTx();
-              throw new Error(`Routine-Journal konnte nicht geschrieben werden: ${errorMessage(error)}`);
+              throw new Error(say("The routine journal could not be written: {{error}}", { error: errorMessage(error) }));
             }
           }
           try {
@@ -9198,7 +9186,7 @@ Regeln:
           } catch (error) {
             await removeCreatedSession();
             await clearTx();
-            throw new Error(`Chat konnte nicht in den neuen Arbeitsordner verschoben werden: ${errorMessage(error)}`);
+            throw new Error(say("The chat could not be moved to the new working folder: {{error}}", { error: errorMessage(error) }));
           }
           syncJournalWithRecord(tx, record);
           try {
@@ -9208,7 +9196,7 @@ Regeln:
             await removeCreatedSession();
             await clearTx();
             throw new Error(
-              `Routine-Journal konnte nicht geschrieben werden: ${errorMessage(error)}${note ? `; ${note}` : ""}`,
+              say("The routine journal could not be written: {{error}}{{extra}}", { error: errorMessage(error), extra: note ? `; ${note}` : "" }),
             );
           }
         }
@@ -9221,13 +9209,13 @@ Regeln:
             const verification = await verifyRoutineAutomationForMutation(existing!, oldAutomationID);
             if (verification === "invalid") {
               throw new Error(
-                `Bisherige Automation ${oldAutomationID} konnte unmittelbar vor der Änderung nicht als aktive Routine bestätigt werden; sie wurde nicht gelöscht.`,
+                say("The current automation {{oldAutomationID}} could not be confirmed as an active routine right before the change; it was not deleted.", { oldAutomationID }),
               );
             }
             if (verification === "missing" && oldAutomationInitiallyActive) {
               throw Object.assign(
                 new Error(
-                  `Bisherige Automation ${oldAutomationID} war zuvor aktiv, fehlt nun aber ohne eigenen Löschaufruf; der Zustand ist widersprüchlich.`,
+                  say("The current automation {{oldAutomationID}} was active before but is now missing although it was not deleted here; its state is contradictory.", { oldAutomationID }),
                 ),
                 { contradiction: true },
               );
@@ -9260,7 +9248,7 @@ Regeln:
               if (existing) records = records.map((item) => (item.id === existing.id ? existing : item));
               else records = records.filter((item) => item.id !== record.id);
               throw new Error(
-                `Routine konnte nicht angepasst werden: ${errorMessage(error)}; Ausgang der Automationslöschung ungeklärt, der Reparaturfall ${tx?.txId ?? ""} bleibt offen`,
+                say("The routine could not be changed: {{error}}; the result of deleting the automation is unclear, repair case {{extra}} stays open", { error: errorMessage(error), extra: tx?.txId ?? "" }),
               );
             }
             deleteError = error;
@@ -9285,11 +9273,11 @@ Regeln:
                 try {
                   await writeRoutineJournal(tx);
                 } catch (journalError) {
-                  journalNote = `; Journal konnte nicht aktualisiert werden: ${errorMessage(journalError)}`;
+                  journalNote = say("; the journal could not be updated: {{error}}", { error: errorMessage(journalError) });
                 }
               }
               throw new Error(
-                `Routine konnte nicht angepasst werden: ${errorMessage(deleteError)}; der Ausgang der Automationslöschung ist unbestätigt, der Reparaturfall ${tx?.txId ?? ""} bleibt offen${note ? `; ${note}` : ""}${journalNote}`,
+                say("The routine could not be changed: {{error}}; the result of deleting the automation is unconfirmed, repair case {{extra}} stays open{{extra2}}{{journalNote}}", { error: errorMessage(deleteError), extra: tx?.txId ?? "", extra2: note ? `; ${note}` : "", journalNote }),
               );
             }
             // Existing K68 behavior: a technical/lost deletion response may be confirmed by
@@ -9343,16 +9331,13 @@ Regeln:
                 await deleteAutomation(newID);
                 createdAutomationID = null;
                 record.routine.automationId = null;
-                throw new Error(`Routine-Journal konnte nicht geschrieben werden: ${errorMessage(journalError)}`);
+                throw codedError("journal-write", say("The routine journal could not be written: {{error}}", { error: errorMessage(journalError) }));
               } catch (cleanupError) {
-                if (
-                  cleanupError instanceof Error &&
-                  cleanupError.message.startsWith("Routine-Journal konnte nicht geschrieben werden")
-                ) {
+                if (hasErrorCode(cleanupError, "journal-write")) {
                   throw cleanupError;
                 }
                 const failure = new Error(
-                  `Routine-Journal konnte nicht geschrieben werden: ${errorMessage(journalError)}; Bereinigung fehlgeschlagen: ${errorMessage(cleanupError)}`,
+                  say("The routine journal could not be written: {{error}}; cleanup failed: {{error2}}", { error: errorMessage(journalError), error2: errorMessage(cleanupError) }),
                 ) as Error & { keepNewAutomation?: boolean };
                 failure.keepNewAutomation = true;
                 throw failure;
@@ -9372,22 +9357,22 @@ Regeln:
               try {
                 await writeRoutineJournal(tx);
               } catch (journalError) {
-                notes.push(`Journal konnte nicht aktualisiert werden: ${errorMessage(journalError)}`);
+                notes.push(say("The journal could not be updated: {{error}}", { error: errorMessage(journalError) }));
               }
             }
             if (existing) records = records.map((item) => (item.id === existing.id ? existing : item));
             else records = records.filter((item) => item.id !== record.id);
             notes.push(
-              `Automationsausgang ist unbestätigt; der Reparaturfall ${tx?.txId ?? ""} bleibt offen und es wird keine weitere Automation angelegt.`,
+              say("The automation result is unconfirmed; repair case {{extra}} stays open and no further automation is created.", { extra: tx?.txId ?? "" }),
             );
             const moveNote = await revertMove();
             if (moveNote) notes.push(moveNote);
             throw new Error(
-              `Routine konnte nicht angelegt werden: ${errorMessage(routineError)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+              say("The routine could not be created: {{error}}{{extra}}", { error: errorMessage(routineError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
             );
           }
           if (keepNewAutomation && createdAutomationID && record.routine) {
-            // W70: the new automation is live and could not be removed. Do NOT persist this agent
+            // W70: the new automation may still be live because its removal is not confirmed. Do NOT persist this agent
             // yet: memory and skill files have not been committed. Keep the journal open so
             // startup recovery can adopt the live automation safely.
             record.routine.automationId = createdAutomationID;
@@ -9397,13 +9382,13 @@ Regeln:
             try {
               await writeRoutineJournal(tx);
             } catch (journalError) {
-              journalNote = `; Lösch/Routine-Journal konnte nicht aktualisiert werden: ${errorMessage(journalError)}`;
+              journalNote = say("; the deletion/routine journal could not be updated: {{error}}", { error: errorMessage(journalError) });
             }
             notes.push(
-              `Automation ${createdAutomationID} bleibt aktiv und als offener Routine-Reparaturfall ${tx?.txId ?? ""} vorgemerkt; bitte starte OpenCode neu${journalNote}`,
+              say("The state of automation {{createdAutomationID}} is unconfirmed; routine repair case {{extra}} stays open; please restart OpenCode{{journalNote}}", { createdAutomationID, extra: tx?.txId ?? "", journalNote }),
             );
             throw new Error(
-              `Routine konnte nicht angelegt werden: ${errorMessage(routineError)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+              say("The routine could not be created: {{error}}{{extra}}", { error: errorMessage(routineError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
             );
           }
           if (oldRoutineSnapshot) {
@@ -9434,7 +9419,7 @@ Regeln:
             if (journalFailure) {
               if (existing) records = records.map((item) => (item.id === existing.id ? existing : item));
               else records = records.filter((item) => item.id !== record.id);
-              notes.push(`Bisherige Routine konnte nicht bestätigt wiederhergestellt werden: ${journalFailure}`);
+              notes.push(say("The previous routine could not be restored with confirmation: {{journalFailure}}", { journalFailure }));
             } else if (restored) {
               const { automationId: restoredID, snapshot: restoredSnapshot } = restored;
               if (existing) {
@@ -9454,7 +9439,7 @@ Regeln:
               } catch {
                 // keep journal; restart adopts the restored old automation
               }
-              notes.push(`Bisherige Routine wurde wiederhergestellt (Automation ${restoredID}).`);
+              notes.push(say("The previous routine was restored (automation {{restoredID}}).", { restoredID }));
             } else if (restoreErrorCode === "SESSION_CREATION_REPAIR_OPEN") {
               if (existing) records = records.map((item) => (item.id === existing.id ? existing : item));
               else records = records.filter((item) => item.id !== record.id);
@@ -9463,7 +9448,7 @@ Regeln:
                 await writeRoutineJournal(tx).catch(() => undefined);
               }
               notes.push(
-                `Bisherige Routine und der Routine-Reparaturfall ${tx?.txId ?? ""} bleiben offen: ${restoreError ?? "offener Session-Erstellungsreparaturfall"}`,
+                say("The previous routine and routine repair case {{extra}} stay open: {{extra2}}", { extra: tx?.txId ?? "", extra2: restoreError ?? say("open session creation repair case") }),
               );
             } else {
               const repairedRoutine = {
@@ -9496,8 +9481,8 @@ Regeln:
               }
               notes.push(
                 oldRoutineSnapshot.enabled
-                  ? `Bisherige Routine konnte nicht wiederhergestellt werden: ${restoreError ?? "unbekannter Fehler"}`
-                  : "Bisherige Routine wurde deaktiviert, weil ihre Automation entfernt wurde.",
+                  ? say("The previous routine could not be restored: {{extra}}", { extra: restoreError ?? say("unknown error") })
+                  : say("The previous routine was switched off because its automation was removed."),
               );
             }
           } else {
@@ -9509,7 +9494,7 @@ Regeln:
           if (moveNote) notes.push(moveNote);
           await removeCreatedSession(notes);
           throw new Error(
-            `Routine konnte nicht angelegt werden: ${errorMessage(routineError)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+            say("The routine could not be created: {{error}}{{extra}}", { error: errorMessage(routineError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
           );
         }
         routineTouched = true;
@@ -9544,7 +9529,7 @@ Regeln:
           } catch (cleanupError) {
             deleteNewFailed = true;
             notes.push(
-              `Neue Automation ${createdAutomationID} konnte nicht entfernt werden: ${errorMessage(cleanupError)}`,
+              say("The removal of the new automation {{createdAutomationID}} could not be confirmed: {{error}}", { createdAutomationID, error: errorMessage(cleanupError) }),
             );
           }
         }
@@ -9574,7 +9559,7 @@ Regeln:
             try {
               await writeRoutineJournal(tx);
             } catch (journalError) {
-              journalNote = `; Routine-Journal konnte nicht aktualisiert werden: ${errorMessage(journalError)}`;
+              journalNote = say("; the routine journal could not be updated: {{error}}", { error: errorMessage(journalError) });
             }
             if (journalNote) notes.push(journalNote);
           }
@@ -9586,7 +9571,7 @@ Regeln:
             incompleteRecords.set(record.id, record);
           }
           notes.push(
-            `Der aktive Automationsstand und der Reparaturfall ${tx?.txId ?? ""} für Agent ${record.id} bleiben offen; bitte starte OpenCode neu.`,
+            say("The state of the new automation is unconfirmed; repair case {{extra}} for agent {{record_id}} stays open; please restart OpenCode.", { extra: tx?.txId ?? "", record_id: record.id }),
           );
           return notes;
         }
@@ -9620,7 +9605,7 @@ Regeln:
             if (existing) records = records.map((item) => (item.id === existing.id ? existing : item));
             else records = records.filter((item) => item.id !== record.id);
             notes.push(
-              `Der aktive Automationsstand und der Reparaturfall ${tx?.txId ?? ""} für Agent ${record.id} bleiben offen: ${journalFailure}`,
+              say("The state of the automation is unconfirmed; repair case {{extra}} for agent {{record_id}} stays open: {{journalFailure}}", { extra: tx?.txId ?? "", record_id: record.id, journalFailure }),
             );
             return notes;
           }
@@ -9643,7 +9628,7 @@ Regeln:
             } catch {
               // keep journal; restart adopts the restored old automation
             }
-            notes.push(`Bisherige Routine wurde wiederhergestellt (Automation ${restoredID}).`);
+            notes.push(say("The previous routine was restored (automation {{restoredID}}).", { restoredID }));
           } else if (restoreErrorCode === "SESSION_CREATION_REPAIR_OPEN") {
             if (existing) records = records.map((item) => (item.id === existing.id ? existing : item));
             else records = records.filter((item) => item.id !== record.id);
@@ -9652,7 +9637,7 @@ Regeln:
               await writeRoutineJournal(tx).catch(() => undefined);
             }
             notes.push(
-              `Bisherige Routine und der Routine-Reparaturfall ${tx?.txId ?? ""} bleiben offen: ${restoreError ?? "offener Session-Erstellungsreparaturfall"}`,
+              say("The previous routine and routine repair case {{extra}} stay open: {{extra2}}", { extra: tx?.txId ?? "", extra2: restoreError ?? say("open session creation repair case") }),
             );
             return notes;
           } else {
@@ -9686,8 +9671,8 @@ Regeln:
             }
             notes.push(
               oldRoutineSnapshot.enabled
-                ? `Bisherige Routine konnte nicht wiederhergestellt werden: ${restoreError ?? "unbekannter Fehler"}`
-                : "Bisherige Routine wurde deaktiviert, weil ihre Automation entfernt wurde.",
+                ? say("The previous routine could not be restored: {{extra}}", { extra: restoreError ?? say("unknown error") })
+                : say("The previous routine was switched off because its automation was removed."),
             );
           }
         } else if (existing) {
@@ -9714,7 +9699,7 @@ Regeln:
         } catch (error) {
           // Restore the runtime object if a previous move had partially succeeded.
           if (moveApplied) await revertMove();
-          throw new Error(`Chat konnte nicht in den neuen Arbeitsordner verschoben werden: ${errorMessage(error)}`);
+          throw new Error(say("The chat could not be moved to the new working folder: {{error}}", { error: errorMessage(error) }));
         }
       }
 
@@ -9727,7 +9712,7 @@ Regeln:
             if (typeof memoryBase === "string") {
               if (memoryBase !== current && intended !== current) {
                 throw new Error(
-                  "Das Gedächtnis wurde inzwischen geändert. Lade den Agenten neu, bevor du speicherst – dein alter Stand wurde nicht übernommen.",
+                  say("The memory has been changed in the meantime. Reload the agent before you save – your older version was not applied."),
                 );
               }
             } else if (intended === initialMemory) {
@@ -9746,7 +9731,7 @@ Regeln:
               delete tx.memoryBefore;
               delete tx.memoryAfter;
               throw new Error(
-                `Memory-Änderung konnte nicht für eine sichere Rücknahme vorgemerkt werden: ${errorMessage(error)}`,
+                say("The memory change could not be recorded for a safe rollback: {{error}}", { error: errorMessage(error) }),
               );
             }
           }
@@ -9799,7 +9784,7 @@ Regeln:
           try {
             await restoreSkillDirectory(record.id, skillSwap, skillStageDir);
           } catch (error) {
-            skillRestoreNote = `Skill-Dateien konnten nicht zurückgesetzt werden (Sicherung ${skillSwap.backupDir ?? "unbekannt"}): ${errorMessage(error)}`;
+            skillRestoreNote = say("The skill files could not be reset (backup {{extra}}): {{error}}", { extra: skillSwap.backupDir ?? say("unknown"), error: errorMessage(error) });
           }
         } else if (skillStageDir) {
           const reservedByRepair = Array.from(skillRepairs.values()).some(
@@ -9810,8 +9795,8 @@ Regeln:
           }
         }
         const failureMessage = skillFailure
-          ? `Skill-Dateien konnten nicht gespeichert werden: ${skillFailure}`
-          : `Speichern fehlgeschlagen: ${errorMessage(persistFailure)}`;
+          ? say("The skill files could not be saved: {{skillFailure}}", { skillFailure })
+          : say("Saving failed: {{error}}", { error: errorMessage(persistFailure) });
         const rollbackNotes: string[] = skillRestoreNote ? [skillRestoreNote] : [];
         if (routineTouched) {
           rollbackNotes.push(...(await rollbackRoutineAfterFailure(failureMessage, undefined, !skillFailure)));
@@ -9882,7 +9867,7 @@ Regeln:
       const savedView = await agentView(record);
       if (journalCompletionError) {
         throw new Error(
-          `Agent wurde gespeichert, aber das Routine-Journal konnte nicht abgeschlossen werden: ${errorMessage(journalCompletionError)}`,
+          say("The agent was saved, but the routine journal could not be completed: {{error}}", { error: errorMessage(journalCompletionError) }),
         );
       }
       return savedView;
@@ -9890,18 +9875,17 @@ Regeln:
 
     // Load persistent agents and teams, then register everything in OpenCode.
     let ownedElsewhere = false;
+    const blocked = (reason: string) => say("The agent data could not be loaded: {{reason}}", { reason });
     const loadState = async (): Promise<void> => {
     // K164: every action stays blocked until the state is loaded completely.
-    loadError = "Die Daten werden noch geladen.";
-    let failure: string | null = null;
+    loadError = () => blocked(say("The data is still loading."));
+    let failure: (() => string) | null = null;
     let foreign = false;
     try {
       // K159/K160: a second process would act on an outdated copy, even on chats and automations.
       foreign = !(await claimDataDirectory(dataDir()));
       if (foreign) {
-        throw new Error(
-          "Ein anderer OpenCode-Prozess verwaltet die Bots bereits. Bitte dort weiterarbeiten oder ihn beenden und es erneut versuchen.",
-        );
+        throw new Error(say("Another OpenCode process is already managing the bots. Please continue there, or quit it and try again."));
       }
       await loadSessionOwners();
       await loadSessionRepairs();
@@ -9928,7 +9912,11 @@ Regeln:
     } catch (error) {
       // Fail closed: keep the process running so errors are visible, but block all mutations
       // instead of overwriting unreadable/corrupt data with an empty or partial list.
-      failure = errorMessage(error);
+      // Details of a load error stay in the language of the startup, so that the message is never mixed.
+      const message = blocked(errorMessage(error));
+      failure = foreign
+        ? () => blocked(say("Another OpenCode process is already managing the bots. Please continue there, or quit it and try again."))
+        : () => message;
       records = [];
       teams = [];
       memories.clear();
@@ -9936,7 +9924,8 @@ Regeln:
     loadError = failure;
     ownedElsewhere = foreign;
     };
-    await loadState();
+    // One language for the whole startup, even if another window calls meanwhile.
+    await withCallLocale(undefined, loadState);
     /** Takes over once the other process has ended, e.g. after an update of the background service. */
     const retryOwnership = (): Promise<void> =>
       withLock(async () => {
@@ -9971,7 +9960,7 @@ Regeln:
             );
           });
           if (hasOpenDeletion || hasOpenRoutine || hasOpenLead) {
-            throw new Error("Titelabgleich wegen offenem Reparaturfall zurückgestellt");
+            throw new Error(say("The title update was postponed because of an open repair case"));
           }
           const checked = await readSessionInfoForOwnership(sessionID);
           if (
@@ -10002,7 +9991,7 @@ Regeln:
             (entry) => entry.teamId === team.id,
           );
           if (hasOpenDeletion || hasOpenLead) {
-            throw new Error("Titelabgleich wegen offenem Reparaturfall zurückgestellt");
+            throw new Error(say("The title update was postponed because of an open repair case"));
           }
           const checked = await readSessionInfoForOwnership(sessionID);
           if (
@@ -10077,31 +10066,31 @@ Regeln:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: `Agent-Daten konnten nicht geladen werden: ${loadError}` };
+          if (loadError) return { content: loadError() };
           const input = (rawInput ?? {}) as { action?: string; text?: string };
           const agentID = String(context?.agent ?? "");
           const record = getRecord(agentID);
           if (!record) {
-            return { content: "Dieses Werkzeug ist nur für Agenten aus dem Agents-Panel verfügbar." };
+            return { content: say("This tool is only available to agents from the agents panel.") };
           }
           const action = input.action ?? "read";
           if (action === "read") {
-            return { content: (await readMemory(record.id)) || "(Gedächtnis ist noch leer)" };
+            return { content: (await readMemory(record.id)) || say("(The memory is still empty)") };
           }
           if (action !== "append" && action !== "replace") {
-            return { content: "Unbekannte Aktion. Erlaubt: read, append, replace." };
+            return { content: say("Unknown action. Allowed: read, append, replace.") };
           }
           try {
             await assertNoOpenJournal(record.id);
           } catch (error) {
             const message = errorMessage(error);
-            if (message.includes("Reparaturfall") || message.includes("Löschjournal") || message.includes("Lösch-Reparatur")) {
+            if (hasErrorCode(error, "repair-open")) {
               return { content: message };
             }
             throw error;
           }
           const text = String(input.text ?? "");
-          if (!text.trim()) return { content: "Kein Text angegeben – das Gedächtnis wurde nicht geändert." };
+          if (!text.trim()) return { content: say("No text given – the memory was not changed.") };
           if (action === "append") {
             const raw = text.trim();
             await updateMemory(record.id, (current) => appendMemoryText(current, raw), { kind: "append", raw });
@@ -10113,8 +10102,8 @@ Regeln:
           return {
             content:
               action === "append"
-                ? "Notiz wurde an dein Gedächtnis angehängt."
-                : "Dein Gedächtnis wurde aktualisiert.",
+                ? say("The note was added to your memory.")
+                : say("Your memory was updated."),
           };
         },
       });
@@ -10134,15 +10123,15 @@ Regeln:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: `Agent-Daten konnten nicht geladen werden: ${loadError}` };
+          if (loadError) return { content: loadError() };
           const input = (rawInput ?? {}) as { member?: string; task?: string };
           const sessionID = String(context?.sessionID ?? "");
           const agentID = String(context?.agent ?? "");
           const resolved = resolveTeamContext(sessionID, agentID);
-          if (!resolved) return { content: "Dieses Werkzeug ist nur innerhalb eines Team-Laufs verfügbar." };
+          if (!resolved) return { content: say("This tool is only available during a team run.") };
           const team = resolved.team;
           if (resolved.role !== "lead") {
-            return { content: "Nur der Team-Lead darf Teilaufgaben delegieren. Nutze agent_sidebar_team_board oder agent_sidebar_team_message für Beiträge." };
+            return { content: say("Only the team lead may delegate subtasks. Use agent_sidebar_team_board or agent_sidebar_team_message to contribute.") };
           }
           try {
             await assertNoUnknownDeletionBase("agent");
@@ -10152,13 +10141,13 @@ Regeln:
             return { content: errorMessage(error) };
           }
           const task = String(input.task ?? "").trim();
-          if (!task) return { content: "Bitte gib eine Aufgabe (task) an." };
+          if (!task) return { content: say("Please provide a task (task).") };
           // Counted per team chat, not per message ID: a single run spans several model steps/messages
           // and the counter is reset when a new team run starts via runTeam.
           const used = activeTeamRuns.get(sessionID)?.count ?? 0;
           if (used >= MAX_DELEGATIONS_PER_CHAT) {
             return {
-              content: `Delegationslimit erreicht (${MAX_DELEGATIONS_PER_CHAT} pro Team-Chat, zurückgesetzt bei runTeam und stopTeam). Fasse die bisherigen Ergebnisse zusammen und gib dem Nutzer ein Gesamtergebnis.`,
+              content: say("Delegation limit reached ({{MAX_DELEGATIONS_PER_CHAT}} per team chat, reset by runTeam and stopTeam). Summarize the results so far and give the user one combined result.", { MAX_DELEGATIONS_PER_CHAT }),
             };
           }
           const memberID = resolveTeamMember(team, String(input.member ?? ""));
@@ -10168,23 +10157,23 @@ Regeln:
               .filter((record): record is AgentRecord => !!record)
               .map((record) => `${record.name} (ID: ${record.id})`)
               .join(", ");
-            return { content: `Mitglied „${input.member ?? ""}“ nicht gefunden. Verfügbare Mitglieder: ${names}` };
+            return { content: say("Member “{{extra}}” not found. Available members: {{names}}", { extra: input.member ?? "", names }) };
           }
           const leadID = teamLeadID(team);
           if (!leadID || leadID !== agentID) {
-            return { content: "Nur der aktuelle Team-Lead darf Teilaufgaben delegieren." };
+            return { content: say("Only the current team lead may delegate subtasks.") };
           }
           if (memberID === leadID || memberID === agentID) {
-            return { content: "Du bist selbst der Team-Lead. Delegiere an ein anderes Mitglied oder bearbeite die Aufgabe selbst." };
+            return { content: say("You are the team lead yourself. Delegate to another member or do the task yourself.") };
           }
           const member = getRecord(memberID);
           if (!member || !team.memberIDs.includes(member.id)) {
-            return { content: "Mitglied ist nicht mehr Teil dieses Teams." };
+            return { content: say("The member is no longer part of this team.") };
           }
           activeTeamRuns.set(sessionID, { count: used + 1 });
           const directory = team.sessionDirectory || team.directory || member.directory || ctx.location.directory;
           let memberSessionID: string | null = null;
-          let result = "(keine Antwort erhalten)";
+          let result = say("(no answer received)");
           const signal = context?.signal as AbortSignal | undefined;
           const delegationKey = `${sessionID}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
           const delegation = { teamId: team.id, memberId: member.id, sessionID: null as string | null, aborted: false };
@@ -10250,7 +10239,7 @@ Regeln:
             delegation.sessionID = null;
           };
           try {
-            if (aborted()) return { content: "Delegation wurde abgebrochen." };
+            if (aborted()) return { content: say("The delegation was cancelled.") };
             // W75/K43: journal a stable pending operation before creating any session, so a
             // combined first-persist + session-cleanup failure remains recoverable by metadata.
             delegationPendingId = `delegation-${Date.now().toString(36)}-${randomSuffix()}`;
@@ -10267,7 +10256,7 @@ Regeln:
             } catch (error) {
               pendingDelegationRuns.delete(delegationPendingId);
               delegationPendingId = null;
-              return { content: `Delegationsvormerkung konnte nicht gespeichert werden: ${errorMessage(error)}` };
+              return { content: say("The pending delegation could not be saved: {{error}}", { error: errorMessage(error) }) };
             }
             try {
               memberSessionID = await createDelegationSession(member, directory, team, pendingRun.pendingId);
@@ -10276,7 +10265,7 @@ Regeln:
               // reconciliation instead of discarding the only link to a possible session.
               pendingRun.active = false;
               return {
-                content: `Mitgliedssession konnte nicht gestartet werden oder ihr Ausgang ist unbestätigt: ${errorMessage(error)} (Vormerkung ${pendingRun.pendingId} bleibt offen)`,
+                content: say("The member session could not be started or its result is unconfirmed: {{error}} (pending entry {{pendingRun_pendingId}} stays open)", { error: errorMessage(error), pendingRun_pendingId: pendingRun.pendingId }),
               };
             }
             delegation.sessionID = memberSessionID;
@@ -10296,13 +10285,13 @@ Regeln:
             try {
               await persistPendingDelegationCleanups();
             } catch (error) {
-              return { content: `Delegationsvormerkung konnte nicht gespeichert werden: ${errorMessage(error)}` };
+              return { content: say("The pending delegation could not be saved: {{error}}", { error: errorMessage(error) }) };
             }
             await pushChanged({ teamId: team.id, source: "delegation" });
-            if (aborted()) return { content: "Delegation wurde abgebrochen." };
+            if (aborted()) return { content: say("The delegation was cancelled.") };
             const stillTeam = teams.find((item) => item.id === team.id);
             if (!stillTeam || !stillTeam.memberIDs.includes(member.id) || teamLeadID(stillTeam) !== agentID) {
-              return { content: "Die Teamzugehörigkeit hat sich während der Delegation geändert." };
+              return { content: say("The team membership changed during the delegation.") };
             }
             let beforeCount = 0;
             try {
@@ -10332,11 +10321,11 @@ Regeln für dich:
 - Arbeite nur an dieser Teilaufgabe und bleibe in deiner Rolle.
 - Wenn du etwas Wichtiges fürs Team beitragen willst, nutze agent_sidebar_team_board (action append) oder agent_sidebar_team_message.
 - Fasse dich am Ende knapp und konkret zusammen. Deine letzte Antwort wird an den Team-Lead zurückgegeben.`;
-            if (aborted()) return { content: "Delegation wurde abgebrochen." };
+            if (aborted()) return { content: say("The delegation was cancelled.") };
             try {
               await ctx.session.prompt({ sessionID: memberSessionID, text: memberPrompt, delivery: "queue" } as any);
             } catch (error) {
-              return { content: `Auftrag konnte nicht an ${member.name} gesendet werden: ${errorMessage(error)}` };
+              return { content: say("The task could not be sent to {{member_name}}: {{error}}", { member_name: member.name, error: errorMessage(error) }) };
             }
             try {
               await ctx.session.wait({ sessionID: memberSessionID } as any);
@@ -10344,7 +10333,7 @@ Regeln für dich:
               // collect whatever was produced
             }
             // W30/W37: never adopt a result after stopTeam or an aborted tool context.
-            if (aborted()) return { content: "Delegation wurde abgebrochen." };
+            if (aborted()) return { content: say("The delegation was cancelled.") };
             try {
               const after = messagesFromContext(await ctx.session.context({ sessionID: memberSessionID }));
               const text = lastAssistantText(after, beforeCount);
@@ -10352,11 +10341,11 @@ Regeln für dich:
             } catch {
               // keep fallback
             }
-            if (aborted()) return { content: "Delegation wurde abgebrochen." };
+            if (aborted()) return { content: say("The delegation was cancelled.") };
             // Clean up the temporary member session while the delegation is still registered, then
             // check for a late stop again immediately before adopting the result on the board.
             await cleanupMemberSession();
-            if (aborted()) return { content: "Delegation wurde abgebrochen." };
+            if (aborted()) return { content: say("The delegation was cancelled.") };
             const finalTeam = teams.find((item) => item.id === team.id);
             if (
               !finalTeam ||
@@ -10366,14 +10355,14 @@ Regeln für dich:
             ) {
               return {
                 content:
-                  "Die Teamzugehörigkeit hat sich während der Delegation geändert; das Ergebnis wurde nicht auf das Board übernommen.",
+                  say("The team membership changed during the delegation; the result was not added to the board."),
               };
             }
-            if (aborted()) return { content: "Delegation wurde abgebrochen." };
-            const truncated = result.length > 12000 ? `${result.slice(0, 12000)}\n… (gekürzt)` : result;
+            if (aborted()) return { content: say("The delegation was cancelled.") };
+            const truncated = result.length > 12000 ? say("{{value}}\n… (shortened)", { value: result.slice(0, 12000) }) : result;
             const adopted = await appendTeamBoard(
               team.id,
-              `\n---\n### ${member.name} – Teilaufgabe\n**Aufgabe:** ${task}\n\n**Ergebnis:**\n${truncated}\n`,
+              `\n---\n### ${member.name} – ${say("Subtask")}\n**${say("Task")}:** ${task}\n\n**${say("Result")}:**\n${truncated}\n`,
               () => {
                 if (aborted()) return false;
                 const currentTeam = teams.find((item) => item.id === team.id);
@@ -10384,13 +10373,13 @@ Regeln für dich:
                 return true;
               },
             );
-            if (!adopted) return { content: "Delegation wurde abgebrochen oder die Teamzugehörigkeit hat sich geändert." };
+            if (!adopted) return { content: say("The delegation was cancelled or the team membership has changed.") };
             await pushChanged({ teamId: team.id, source: "team-board" });
             return {
-              content: `Ergebnis von ${member.name} (ID: ${member.id}):\n${truncated}${lastCleanupError ? `\n\nHinweis: Die temporäre Mitgliedssession ${memberSessionID ?? ""} konnte nicht gelöscht werden (${lastCleanupError}); sie wurde für einen erneuten Bereinigungsversuch vorgemerkt.` : ""}`,
+              content: say("Result from {{member_name}} (ID: {{member_id}}):\n{{truncated}}{{extra}}", { member_name: member.name, member_id: member.id, truncated, extra: lastCleanupError ? say("\n\nNote: the temporary member session {{extra}} could not be deleted ({{lastCleanupError}}); another cleanup attempt has been scheduled.", { extra: memberSessionID ?? "", lastCleanupError }) : "" }),
             };
           } catch (error) {
-            return { content: `Delegation fehlgeschlagen: ${errorMessage(error)}` };
+            return { content: say("The delegation failed: {{error}}", { error: errorMessage(error) }) };
           } finally {
             signal?.removeEventListener?.("abort", onAbort);
             await cleanupMemberSession();
@@ -10418,29 +10407,29 @@ Regeln für dich:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: `Agent-Daten konnten nicht geladen werden: ${loadError}` };
+          if (loadError) return { content: loadError() };
           const input = (rawInput ?? {}) as { action?: string; text?: string };
           const resolved = resolveTeamContext(
             String(context?.sessionID ?? ""),
             String(context?.agent ?? ""),
           );
-          if (!resolved) return { content: "Dieses Werkzeug ist nur innerhalb eines Team-Laufs verfügbar." };
+          if (!resolved) return { content: say("This tool is only available during a team run.") };
           const team = resolved.team;
           const action = input.action ?? "read";
           if (action === "read") {
-            return { content: (await readBoardCombined(team.id)) || "(Das Team-Board ist noch leer.)" };
+            return { content: (await readBoardCombined(team.id)) || say("(The team board is still empty.)") };
           }
           try {
             await assertNoOpenDeletionForTeam(team.id);
           } catch (error) {
             const message = errorMessage(error);
-            if (message.includes("Reparaturfall") || message.includes("Löschjournal") || message.includes("Lösch-Reparatur")) {
+            if (hasErrorCode(error, "repair-open")) {
               return { content: message };
             }
             throw error;
           }
           const text = String(input.text ?? "");
-          if (!text.trim()) return { content: "Kein Text angegeben – das Team-Board wurde nicht geändert." };
+          if (!text.trim()) return { content: say("No text given – the team board was not changed.") };
           try {
             await assertNoUnknownDeletionBase("agent");
             await assertNoUnknownDeletionBase("team");
@@ -10453,15 +10442,15 @@ Regeln für dich:
           };
           if (action === "append") {
             const written = await appendTeamBoard(team.id, `\n${text.trim()}\n`, guard);
-            if (!written) return { content: "Das Team-Board wurde nicht geändert, weil die Teamzugehörigkeit inzwischen entfallen ist." };
+            if (!written) return { content: say("The team board was not changed because the team membership has ended in the meantime.") };
           } else if (action === "replace") {
             const written = await writeTeamBoard(team.id, text, guard);
-            if (!written) return { content: "Das Team-Board wurde nicht geändert, weil die Teamzugehörigkeit inzwischen entfallen ist." };
+            if (!written) return { content: say("The team board was not changed because the team membership has ended in the meantime.") };
           } else {
-            return { content: "Unbekannte Aktion. Erlaubt: read, append, replace." };
+            return { content: say("Unknown action. Allowed: read, append, replace.") };
           }
           await pushChanged({ teamId: team.id, source: "team-board" });
-          return { content: action === "append" ? "Notiz wurde ans Team-Board angehängt." : "Team-Board wurde aktualisiert." };
+          return { content: action === "append" ? say("The note was added to the team board.") : say("The team board was updated.") };
         },
       });
 
@@ -10480,23 +10469,23 @@ Regeln für dich:
           additionalProperties: false,
         } as any,
         execute: async (rawInput: any, context: any) => {
-          if (loadError) return { content: `Agent-Daten konnten nicht geladen werden: ${loadError}` };
+          if (loadError) return { content: loadError() };
           const input = (rawInput ?? {}) as { to?: string; message?: string };
           const resolved = resolveTeamContext(
             String(context?.sessionID ?? ""),
             String(context?.agent ?? ""),
           );
-          if (!resolved) return { content: "Dieses Werkzeug ist nur innerhalb eines Team-Laufs verfügbar." };
+          if (!resolved) return { content: say("This tool is only available during a team run.") };
           const team = resolved.team;
           const message = String(input.message ?? "").trim();
-          if (!message) return { content: "Bitte gib eine Nachricht an." };
+          if (!message) return { content: say("Please provide a message.") };
           try {
             await assertNoUnknownDeletionBase("agent");
             await assertNoUnknownDeletionBase("team");
             await assertNoOpenDeletionForTeam(team.id);
           } catch (error) {
             const message = errorMessage(error);
-            if (message.includes("Reparaturfall") || message.includes("Löschjournal") || message.includes("Lösch-Reparatur")) {
+            if (hasErrorCode(error, "repair-open")) {
               return { content: message };
             }
             throw error;
@@ -10505,7 +10494,7 @@ Regeln für dich:
             resolved.role === "lead"
               ? getRecord(resolved.leadId)
               : getRecord(resolved.memberId ?? String(context?.agent ?? ""));
-          const from = fromRecord?.name ?? (resolved.role === "lead" ? "Team-Lead" : "Mitglied");
+          const from = fromRecord?.name ?? (resolved.role === "lead" ? say("Team lead") : say("Member"));
           const to = String(input.to ?? "").trim() || "Team";
           const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
           const messageGuard = () => {
@@ -10514,10 +10503,10 @@ Regeln für dich:
           };
           const written = await appendTeamMessage(team.id, `- [${stamp}] ${from} → ${to}: ${message}`, messageGuard);
           if (!written) {
-            return { content: "Die Nachricht wurde nicht gespeichert, weil die Teamzugehörigkeit inzwischen entfallen ist." };
+            return { content: say("The message was not saved because the team membership has ended in the meantime.") };
           }
           await pushChanged({ teamId: team.id, source: "team-message" });
-          return { content: `Nachricht an ${to} wurde im Team-Protokoll gespeichert. Alle Teammitglieder und der Lead können sie über agent_sidebar_team_board (action read) sehen.` };
+          return { content: say("The message to {{to}} was saved in the team log. All team members and the lead can see it with agent_sidebar_team_board (action read).", { to }) };
         },
       });
     });
@@ -10581,7 +10570,7 @@ Regeln für dich:
       const input = event.input as { pattern?: unknown } | undefined;
       const key = secretSearchKey(event, input?.pattern, input);
       if ((key && confirmedSecretSearches.delete(key)) || event.status !== "completed") return;
-      event.result = redactSecretGrepResult(event.result) as typeof event.result;
+      event.result = redactSecretGrepResult(event.result, say) as typeof event.result;
     });
 
     async function newChatInternal(record: AgentRecord): Promise<Record<string, unknown>> {
@@ -10592,13 +10581,11 @@ Regeln für dich:
             try {
               const initialChecked = await readSessionInfoForOwnership(record.sessionID);
               if (initialChecked.exists && !isAgentOwnSession(record.id, record.sessionID, initialChecked.info)) {
-                throw new Error(
-                  `Chat ${record.sessionID} konnte nicht als eigener Agentenchat bestätigt werden; neuer Chat wurde nicht erstellt.`,
-                );
+                throw codedError("foreign-chat", say("Chat {{record_sessionID}} could not be confirmed as this agent's own chat; no new chat was created.", { record_sessionID: record.sessionID }));
               }
             } catch (error) {
-              if (error instanceof Error && error.message.includes("nicht als eigener Agentenchat bestätigt")) throw error;
-              throw new Error(`Chat konnte nicht geprüft werden: ${errorMessage(error)}`);
+              if (hasErrorCode(error, "foreign-chat")) throw error;
+              throw new Error(say("The chat could not be checked: {{error}}", { error: errorMessage(error) }));
             }
           }
           const routineBefore = cloneRoutine(record.routine);
@@ -10613,12 +10600,12 @@ Regeln für dich:
               const pauseState = await automationPauseState(record, oldAutomationID);
               if (pauseState === "active") oldAutomationInitiallyActive = true;
               if (pauseState === "unknown") {
-                throw new Error("Pausenzustand der bisherigen Routine konnte nicht geprüft werden; sie wurde nicht verändert.");
+                throw new Error(say("It could not be checked whether the current routine is paused; it was not changed."));
               }
               if (pauseState === "paused") {
                 // K13: the server SDK cannot pause a replacement routine.
                 throw new Error(
-                  "Die bisherige Routine ist pausiert. Über die Server-Schnittstelle kann eine pausierte Routine nicht automatisch umgestellt oder entfernt werden; aktiviere sie zuerst in der Oberfläche.",
+                  say("The current routine is paused. A paused routine cannot be changed or removed automatically through the server interface; resume it in the interface first."),
                 );
               }
             }
@@ -10631,24 +10618,22 @@ Regeln für dich:
               const info = rawSession?.data ?? rawSession;
               if (!info || typeof info !== "object" || Array.isArray(info)) {
                 throw new Error(
-                  `Chat-Antwort für ${record.sessionID} ist leer oder unbrauchbar; der Chatzustand ist unbestätigt.`,
+                  say("The chat response for {{record_sessionID}} is empty or unusable; the state of the chat is unconfirmed.", { record_sessionID: record.sessionID }),
                 );
               }
               if (typeof info.id !== "string" || info.id !== record.sessionID) {
                 throw new Error(
-                  `Chat-Antwort für ${record.sessionID} nennt eine fehlende oder abweichende ID (${String(info.id ?? "")}); er wurde nicht verwendet.`,
+                  say("The chat response for {{record_sessionID}} has a missing or different ID ({{extra}}); it was not used.", { record_sessionID: record.sessionID, extra: String(info.id ?? "") }),
                 );
               }
               if (!isAgentOwnSession(record.id, record.sessionID, info)) {
-                throw new Error(
-                  `Chat ${record.sessionID} konnte nicht als eigener Agentenchat bestätigt werden; neuer Chat wurde nicht erstellt.`,
-                );
+                throw codedError("foreign-chat", say("Chat {{record_sessionID}} could not be confirmed as this agent's own chat; no new chat was created.", { record_sessionID: record.sessionID }));
               }
               oldSessionExists = !!info && !info.time?.archived;
             } catch (error) {
-              if (error instanceof Error && error.message.includes("nicht als eigener Agentenchat bestätigt")) throw error;
+              if (hasErrorCode(error, "foreign-chat")) throw error;
               if (!isSessionNotFoundError(error)) {
-                throw new Error(`Chat konnte nicht geprüft werden: ${errorMessage(error)}`);
+                throw new Error(say("The chat could not be checked: {{error}}", { error: errorMessage(error) }));
               }
               oldSessionExists = false;
             }
@@ -10669,7 +10654,7 @@ Regeln für dich:
             );
             if (!result.ok) {
               notes.push(
-                `${label}: ${result.error ?? "unbekannter Fehler"}${result.repairID ? `; Reparaturfall ${result.repairID}` : ""}`,
+                `${label}: ${result.error ?? say("unknown error")}${result.repairID ? say("; repair case {{result_repairID}}", { result_repairID: result.repairID }) : ""}`,
               );
             }
           };
@@ -10678,10 +10663,10 @@ Regeln für dich:
               await persist();
             } catch (persistError) {
               const notes: string[] = [];
-              await cleanupNewSession(notes, "Neuer Chat konnte nicht aufgeräumt werden");
+              await cleanupNewSession(notes, say("The new chat could not be cleaned up"));
               applySessionSnapshot(record, before);
               throw new Error(
-                `Chat konnte nicht gespeichert werden: ${errorMessage(persistError)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                say("The chat could not be saved: {{error}}{{extra}}", { error: errorMessage(persistError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
               );
             }
             await pushChanged({ id: record.id, source: "chat" });
@@ -10758,7 +10743,7 @@ Regeln für dich:
                 setRoutine(routineBefore);
                 applySessionSnapshot(record, before);
                 notes.push(
-                  `Bisherige Routine und der Reparaturfall ${tx.txId} bleiben offen: ${journalFailure}`,
+                  say("The previous routine and repair case {{tx_txId}} stay open: {{journalFailure}}", { tx_txId: tx.txId, journalFailure }),
                 );
                 return;
               }
@@ -10769,8 +10754,8 @@ Regeln für dich:
                 const persisted = await persistWithJournal();
                 notes.push(
                   persisted
-                    ? `Bisherige Routine wurde wiederhergestellt (Automation ${restoredID}).`
-                    : `Bisherige Routine wurde wiederhergestellt (Automation ${restoredID}), konnte aber nicht gespeichert werden.`,
+                    ? say("The previous routine was restored (automation {{restoredID}}).", { restoredID })
+                    : say("The previous routine was restored (automation {{restoredID}}) but could not be saved.", { restoredID }),
                 );
                 return;
               }
@@ -10784,10 +10769,10 @@ Regeln für dich:
                 try {
                   await writeRoutineJournal(tx);
                 } catch (journalError) {
-                  notes.push(`Routine-Journal konnte nicht aktualisiert werden: ${errorMessage(journalError)}`);
+                  notes.push(say("The routine journal could not be updated: {{error}}", { error: errorMessage(journalError) }));
                 }
                 notes.push(
-                  `Bisherige Routine und der Reparaturfall ${tx.txId} bleiben offen: ${restoreError}`,
+                  say("The previous routine and repair case {{tx_txId}} stay open: {{restoreError}}", { tx_txId: tx.txId, restoreError }),
                 );
                 return;
               }
@@ -10797,7 +10782,7 @@ Regeln für dich:
               tx.recoveredOldAutomationId = null;
               await writeRoutineJournal(tx).catch(() => undefined);
               await persistWithJournal();
-              notes.push(`Bisherige Routine konnte nicht wiederhergestellt werden: ${restoreError ?? "unbekannter Fehler"}`);
+              notes.push(say("The previous routine could not be restored: {{extra}}", { extra: restoreError ?? say("unknown error") }));
               return;
             }
             setRoutine({ ...cloneRoutine(routineBefore)!, enabled: false, automationId: null });
@@ -10811,12 +10796,12 @@ Regeln für dich:
             await writeRoutineJournal(tx);
           } catch (journalError) {
             const notes: string[] = [];
-            await cleanupNewSession(notes, "Neuer Chat konnte nicht aufgeräumt werden");
+            await cleanupNewSession(notes, say("The new chat could not be cleaned up"));
             applySessionSnapshot(record, before);
             if (routineBefore) setRoutine(routineBefore);
             await completeRoutineJournal(tx);
             throw new Error(
-              `Routine konnte nicht auf den neuen Chat umgestellt werden: Routine-Journal konnte nicht geschrieben werden: ${errorMessage(journalError)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+              say("The routine could not be switched to the new chat: the routine journal could not be written: {{error}}{{extra}}", { error: errorMessage(journalError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
             );
           }
 
@@ -10838,13 +10823,13 @@ Regeln für dich:
               );
               if (verification === "invalid") {
                 throw new Error(
-                  `Bisherige Automation ${oldAutomationID} konnte unmittelbar vor der Änderung nicht als aktive Routine bestätigt werden; sie wurde nicht gelöscht.`,
+                  say("The current automation {{oldAutomationID}} could not be confirmed as an active routine right before the change; it was not deleted.", { oldAutomationID }),
                 );
               }
               if (verification === "missing" && oldAutomationInitiallyActive) {
                 throw Object.assign(
                   new Error(
-                    `Bisherige Automation ${oldAutomationID} war zuvor aktiv, fehlt nun aber ohne eigenen Löschaufruf; der Zustand ist widersprüchlich.`,
+                    say("The current automation {{oldAutomationID}} was active before but is now missing although it was not deleted here; its state is contradictory.", { oldAutomationID }),
                   ),
                   { contradiction: true },
                 );
@@ -10869,21 +10854,21 @@ Regeln für dich:
                 delete tx.deleteStarted;
                 if (!phaseWriteFailed) tx.incompleteConfig = true;
                 await writeRoutineJournal(tx).catch(() => undefined);
-                await cleanupNewSession(notes, "Neuer Chat konnte nicht aufgeräumt werden");
+                await cleanupNewSession(notes, say("The new chat could not be cleaned up"));
                 setRoutine(routineBefore);
                 applySessionSnapshot(record, before);
                 throw new Error(
-                  `Routine konnte nicht auf den neuen Chat umgestellt werden: ${errorMessage(error)}; der Ausgang der Automationslöschung ist unbestätigt, der Reparaturfall ${tx.txId} bleibt offen${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                  say("The routine could not be switched to the new chat: {{error}}; the result of deleting the automation is unconfirmed, repair case {{tx_txId}} stays open{{extra}}", { error: errorMessage(error), tx_txId: tx.txId, extra: notes.length ? `; ${notes.join("; ")}` : "" }),
                 );
               }
               const lookup = await confirmFailedDeletion(record, oldAutomationID);
               if (lookup.state === "present") {
-                await cleanupNewSession(notes, "Neuer Chat konnte nicht aufgeräumt werden");
+                await cleanupNewSession(notes, say("The new chat could not be cleaned up"));
                 setRoutine(routineBefore);
                 applySessionSnapshot(record, before);
                 await completeRoutineJournal(tx);
                 throw new Error(
-                  `Routine konnte nicht auf den neuen Chat umgestellt werden: ${errorMessage(error)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                  say("The routine could not be switched to the new chat: {{error}}{{extra}}", { error: errorMessage(error), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
                 );
               }
               if (lookup.state !== "missing") {
@@ -10898,13 +10883,13 @@ Regeln für dich:
                 try {
                   await writeRoutineJournal(tx);
                 } catch (journalError) {
-                  notes.push(`Journal konnte nicht aktualisiert werden: ${errorMessage(journalError)}`);
+                  notes.push(say("The journal could not be updated: {{error}}", { error: errorMessage(journalError) }));
                 }
-                await cleanupNewSession(notes, "Neuer Chat konnte nicht aufgeräumt werden");
+                await cleanupNewSession(notes, say("The new chat could not be cleaned up"));
                 setRoutine(routineBefore);
                 applySessionSnapshot(record, before);
                 throw new Error(
-                  `Routine konnte nicht auf den neuen Chat umgestellt werden: ${errorMessage(error)}; der Ausgang der Automationslöschung ist unbestätigt, der Reparaturfall ${tx.txId} bleibt offen${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                  say("The routine could not be switched to the new chat: {{error}}; the result of deleting the automation is unconfirmed, repair case {{tx_txId}} stays open{{extra}}", { error: errorMessage(error), tx_txId: tx.txId, extra: notes.length ? `; ${notes.join("; ")}` : "" }),
                 );
               }
               // Confirmed missing after a technical/lost delete response: continue.
@@ -10949,7 +10934,7 @@ Regeln für dich:
               try {
                 await writeRoutineJournal(tx);
               } catch (journalError) {
-                creationError = new Error(`Routine-Journal konnte nicht geschrieben werden: ${errorMessage(journalError)}`);
+                creationError = new Error(say("The routine journal could not be written: {{error}}", { error: errorMessage(journalError) }));
               }
             } catch (error) {
               creationError = creationError ?? error;
@@ -10965,17 +10950,17 @@ Regeln für dich:
                 try {
                   await writeRoutineJournal(tx);
                 } catch (journalError) {
-                  notes.push(`Journal konnte nicht aktualisiert werden: ${errorMessage(journalError)}`);
+                  notes.push(say("The journal could not be updated: {{error}}", { error: errorMessage(journalError) }));
                 }
                 incompleteRecords.set(record.id, JSON.parse(JSON.stringify(record)) as AgentRecord);
                 setRoutine(routineBefore);
                 applySessionSnapshot(record, before);
                 notes.push(
-                  `Automationsausgang ist unbestätigt; der Reparaturfall ${tx.txId} bleibt offen und der neue Chat/Session bleibt bis zur Klärung erhalten.`,
+                  say("The automation result is unconfirmed; repair case {{tx_txId}} stays open and the new chat/session is kept until it is resolved.", { tx_txId: tx.txId }),
                 );
                 await pushChanged({ id: record.id, source: "chat" }).catch(() => undefined);
                 throw new Error(
-                  `Routine konnte nicht auf den neuen Chat umgestellt werden: ${errorMessage(creationError)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                  say("The routine could not be switched to the new chat: {{error}}{{extra}}", { error: errorMessage(creationError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
                 );
               }
               if (createdAutomationID) {
@@ -10984,7 +10969,7 @@ Regeln für dich:
                   createdAutomationID = null;
                   setRoutine({ ...cloneRoutine(record.routine)!, automationId: null });
                 } catch (cleanupError) {
-                  // K43: the new automation stays active. Keep its journal snapshot (never a
+                  // K43: the new automation may still be active. Keep its journal snapshot (never a
                   // duplicate) and restore the old runtime view instead of persisting an
                   // incomplete configuration.
                   updateTx(createdAutomationID);
@@ -10992,25 +10977,25 @@ Regeln für dich:
                   try {
                     await writeRoutineJournal(tx);
                   } catch (journalError) {
-                    journalNote = `; Routine-Journal konnte nicht aktualisiert werden: ${errorMessage(journalError)}`;
+                    journalNote = say("; the routine journal could not be updated: {{error}}", { error: errorMessage(journalError) });
                   }
                   incompleteRecords.set(record.id, JSON.parse(JSON.stringify(record)) as AgentRecord);
                   setRoutine(routineBefore);
                   applySessionSnapshot(record, before);
                   notes.push(
-                    `Neue Automation ${createdAutomationID} konnte nicht entfernt werden und bleibt als Reparaturfall ${tx.txId} offen: ${errorMessage(cleanupError)}${journalNote}`,
+                    say("The removal of the new automation {{createdAutomationID}} could not be confirmed; repair case {{tx_txId}} stays open: {{error}}{{journalNote}}", { createdAutomationID, tx_txId: tx.txId, error: errorMessage(cleanupError), journalNote }),
                   );
                   await pushChanged({ id: record.id, source: "chat" }).catch(() => undefined);
                   throw new Error(
-                    `Routine konnte nicht auf den neuen Chat umgestellt werden: ${errorMessage(creationError)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                    say("The routine could not be switched to the new chat: {{error}}{{extra}}", { error: errorMessage(creationError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
                   );
                 }
               }
-              await cleanupNewSession(notes, "Neuer Chat konnte nicht aufgeräumt werden");
+              await cleanupNewSession(notes, say("The new chat could not be cleaned up"));
               await restoreBeforeRoutine(notes);
               await pushChanged({ id: record.id, source: "chat" }).catch(() => undefined);
               throw new Error(
-                `Routine konnte nicht auf den neuen Chat umgestellt werden: ${errorMessage(creationError)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                say("The routine could not be switched to the new chat: {{error}}{{extra}}", { error: errorMessage(creationError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
               );
             }
           }
@@ -11032,23 +11017,23 @@ Regeln für dich:
                 try {
                   await writeRoutineJournal(tx);
                 } catch (journalError) {
-                  journalNote = `; Routine-Journal konnte nicht aktualisiert werden: ${errorMessage(journalError)}`;
+                  journalNote = say("; the routine journal could not be updated: {{error}}", { error: errorMessage(journalError) });
                 }
                 incompleteRecords.set(record.id, JSON.parse(JSON.stringify(record)) as AgentRecord);
                 setRoutine(routineBefore);
                 applySessionSnapshot(record, before);
                 notes.push(
-                  `Neue Automation ${createdAutomationID} konnte nicht entfernt werden und bleibt als Reparaturfall ${tx.txId} offen: ${errorMessage(cleanupError)}${journalNote}`,
+                  say("The removal of the new automation {{createdAutomationID}} could not be confirmed; repair case {{tx_txId}} stays open: {{error}}{{journalNote}}", { createdAutomationID, tx_txId: tx.txId, error: errorMessage(cleanupError), journalNote }),
                 );
               }
             }
             if (!keepNewAutomation) {
-              await cleanupNewSession(notes, "Neuer Chat konnte nicht aufgeräumt werden");
+              await cleanupNewSession(notes, say("The new chat could not be cleaned up"));
               await restoreBeforeRoutine(notes);
             }
             await pushChanged({ id: record.id, source: "chat" }).catch(() => undefined);
             throw new Error(
-              `Chat konnte nicht gespeichert werden: ${errorMessage(persistError)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+              say("The chat could not be saved: {{error}}{{extra}}", { error: errorMessage(persistError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
             );
           }
           await completeRoutineJournal(tx);
@@ -11066,14 +11051,12 @@ Regeln für dich:
         const checked = await readSessionInfoForOwnership(record.sessionID);
         if (!checked.exists) return true;
         if (!checked.info.time?.archived && !isAgentOwnSession(record.id, record.sessionID, checked.info)) {
-          throw new Error(
-            `Chat ${record.sessionID} konnte nicht als eigener Agentenchat bestätigt werden; die Routine wurde nicht umgehängt.`,
-          );
+          throw codedError("foreign-chat", say("Chat {{record_sessionID}} could not be confirmed as this agent's own chat; the routine was not moved.", { record_sessionID: record.sessionID }));
         }
         return !!checked.info.time?.archived;
       } catch (error) {
-        if (error instanceof Error && error.message.includes("nicht als eigener Agentenchat bestätigt")) throw error;
-        throw new Error(`Chat konnte nicht geprüft werden: ${errorMessage(error)}`);
+        if (hasErrorCode(error, "foreign-chat")) throw error;
+        throw new Error(say("The chat could not be checked: {{error}}", { error: errorMessage(error) }));
       }
     }
 
@@ -11101,7 +11084,7 @@ Regeln für dich:
             id: journal.txId,
             txId: journal.txId,
             agentId: journal.agentId,
-            label: `Offener Routine-Reparaturfall ${journal.txId} (Agent ${journal.agentId})`,
+            label: say("Open routine repair case {{journal_txId}} (agent {{journal_agentId}})", { journal_txId: journal.txId, journal_agentId: journal.agentId }),
           });
         }
         for (const sessionID of Array.from(sessionOwnerConflicts.keys()).sort()) {
@@ -11112,7 +11095,7 @@ Regeln für dich:
             kind: "session",
             id: key,
             txId: key,
-            label: `Widersprüchliche Eigentümerzuordnung für Session ${sessionID} in session-owners.json; Nachweise dieser Session werden nicht verwendet.`,
+            label: say("Contradictory ownership of session {{sessionID}} in session-owners.json; the records of this session are not used.", { sessionID }),
           });
         }
         for (const pending of pendingSessionCreations.values()) {
@@ -11124,7 +11107,7 @@ Regeln für dich:
             id: pending.marker,
             txId: pending.marker,
             agentId: pending.kind === "agent" ? pending.targetId : undefined,
-            label: `Offener Session-Erstellungsreparaturfall (${pending.kind} ${pending.targetId}, Marker ${pending.marker})${pending.foundSessionID ? `, gefundene Session ${pending.foundSessionID}` : ""}`,
+            label: say("Open session creation repair case ({{pending_kind}} {{pending_targetId}}, marker {{pending_marker}}){{extra}}", { pending_kind: pending.kind, pending_targetId: pending.targetId, pending_marker: pending.marker, extra: pending.foundSessionID ? say(", session found: {{pending_foundSessionID}}", { pending_foundSessionID: pending.foundSessionID }) : "" }),
           });
         }
         for (const repair of sessionRepairs.values()) {
@@ -11136,7 +11119,7 @@ Regeln für dich:
             id: repair.id,
             txId: repair.id,
             agentId: repair.agentId,
-            label: `Offener Session-Eigentumsreparaturfall ${repair.id} (Agent ${repair.agentId}, Session ${repair.sessionID}): ${repair.reason}`,
+            label: say("Open session ownership repair case {{repair_id}} (agent {{repair_agentId}}, session {{repair_sessionID}}): {{repair_reason}}", { repair_id: repair.id, repair_agentId: repair.agentId, repair_sessionID: repair.sessionID, repair_reason: repair.reason }),
           });
         }
         for (const entry of teamLeadJournals.values()) {
@@ -11148,7 +11131,7 @@ Regeln für dich:
             id: entry.txId,
             txId: entry.txId,
             teamId: entry.teamId,
-            label: `Offener Team-Lead-Reparaturfall ${entry.txId} (Team ${entry.teamId}, Session ${entry.sessionID}, ${entry.fromLeadId} -> ${entry.toLeadId})`,
+            label: say("Open team lead repair case {{entry_txId}} (team {{entry_teamId}}, session {{entry_sessionID}}, {{entry_fromLeadId}} -> {{entry_toLeadId}})", { entry_txId: entry.txId, entry_teamId: entry.teamId, entry_sessionID: entry.sessionID, entry_fromLeadId: entry.fromLeadId, entry_toLeadId: entry.toLeadId }),
           });
         }
         for (const item of await listDeletionRepairs()) {
@@ -11167,7 +11150,7 @@ Regeln für dich:
             kind: "delegation",
             id: entry.sessionID,
             teamId: entry.teamId,
-            label: `Offene Delegationsbereinigung ${entry.sessionID} (Team ${entry.teamId})${detail ? `: ${detail}` : ""}`,
+            label: say("Open delegation cleanup {{entry_sessionID}} (team {{entry_teamId}}){{extra}}", { entry_sessionID: entry.sessionID, entry_teamId: entry.teamId, extra: detail ? `: ${detail}` : "" }),
           });
         }
         for (const pending of pendingDelegationRuns.values()) {
@@ -11179,7 +11162,7 @@ Regeln für dich:
             kind: "delegation",
             id: pending.pendingId,
             teamId: pending.teamId,
-            label: `Offene Delegationsvormerkung ${pending.pendingId} (Team ${pending.teamId}) ohne bestätigte Session-ID`,
+            label: say("Open pending delegation {{pending_pendingId}} (team {{pending_teamId}}) without a confirmed session ID", { pending_pendingId: pending.pendingId, pending_teamId: pending.teamId }),
           });
         }
         for (const repair of skillRepairs.values()) {
@@ -11190,7 +11173,7 @@ Regeln für dich:
             kind: "skill",
             id: repair.id,
             agentId: repair.agentId,
-            label: `Offener Skill-Reparaturfall für Agent ${repair.agentId}: ${repair.reason} (Sicherung ${repair.backupDir ?? "keine"}, neuer Stand ${repair.stageDir ?? repair.target})`,
+            label: say("Open skill repair case for agent {{repair_agentId}}: {{repair_reason}} (backup {{extra}}, new version {{extra2}})", { repair_agentId: repair.agentId, repair_reason: repair.reason, extra: repair.backupDir ?? say("none"), extra2: repair.stageDir ?? repair.target }),
           });
         }
         const result: ListResult = { agents, teams: teams.map(teamView), meta: await metaView(), repairs };
@@ -11200,7 +11183,7 @@ Regeln für dich:
       get: async (raw): Promise<Record<string, unknown>> => {
         const input = raw as { id?: string };
         const record = incompleteRecords.get(String(input?.id ?? "")) ?? getRecord(input?.id);
-        if (!record) throw new Error("Agent nicht gefunden.");
+        if (!record) throw new Error(say("Agent not found."));
         return (await agentView(record)) as unknown as Record<string, unknown>;
       },
 
@@ -11215,7 +11198,7 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string };
           const record = getRecord(input?.id);
-          if (!record) throw new Error("Agent nicht gefunden.");
+          if (!record) throw new Error(say("Agent not found."));
           // K32: a direct retry of a failed deletion first reconciles its open journal; other
           // mutations remain blocked until the repair state is consistent.
           await reconcileOpenDeletionIntentsFromDisk("agent", record.id);
@@ -11236,11 +11219,11 @@ Regeln für dich:
           if (record.routine?.automationId) {
             const pauseState = await automationPauseState(record, record.routine.automationId);
             if (pauseState === "unknown") {
-              throw new Error("Pausenzustand der Routine konnte nicht geprüft werden; der Agent wurde nicht verändert.");
+              throw new Error(say("It could not be checked whether the routine is paused; the agent was not changed."));
             }
             if (pauseState === "paused") {
               throw new Error(
-                "Die Routine des Agenten ist pausiert. Über die Server-Schnittstelle kann eine pausierte Routine nicht sicher wiederhergestellt werden; aktiviere sie zuerst in der Oberfläche.",
+                say("The agent's routine is paused. A paused routine cannot be safely restored through the server interface; resume it in the interface first."),
               );
             }
             if (pauseState === "active" && record.routine.enabled) {
@@ -11251,7 +11234,7 @@ Regeln für dich:
               );
               if (preflightAutomation !== "valid") {
                 throw new Error(
-                  "Die aktive Automation konnte vor der Agentenlöschung nicht konsistent bestätigt werden; der Agent wurde nicht verändert.",
+                  say("The active automation could not be consistently confirmed before deleting the agent; the agent was not changed."),
                 );
               }
               automationPreconfirmed = true;
@@ -11303,13 +11286,13 @@ Regeln für dich:
                 checked = await readSessionInfoForOwnership(plan.team.sessionID);
               } catch (error) {
                 throw new Error(
-                  `Teamchat „${plan.team.name}“ konnte nicht geprüft werden; der Agent wurde nicht gelöscht: ${errorMessage(error)}`,
+                  say("Team chat “{{team_name}}” could not be checked; the agent was not deleted: {{error}}", { team_name: plan.team.name, error: errorMessage(error) }),
                 );
               }
               if (checked.exists) {
                 if (!isTeamOwnSession(plan.team.id, plan.team.sessionID, checked.info)) {
                   throw new Error(
-                    `Teamchat „${plan.team.name}“ (${plan.team.sessionID}) konnte nicht als Session dieses Teams bestätigt werden; der Agent wurde nicht gelöscht.`,
+                    say("Team chat “{{team_name}}” ({{team_sessionID}}) could not be confirmed as this team's session; the agent was not deleted.", { team_name: plan.team.name, team_sessionID: plan.team.sessionID }),
                   );
                 }
                 title = typeof checked.info.title === "string" ? checked.info.title : null;
@@ -11404,7 +11387,7 @@ Regeln für dich:
                 }
                 if (!reverted) {
                   notes.push(
-                    `Rückgabe von Teamchat ${item.sessionID} an ${record.name} fehlgeschlagen: ${errorMessage(rollbackError)} (${await describeSessionState(item.sessionID)})`,
+                    say("Returning team chat {{item_sessionID}} to {{record_name}} failed: {{error}} ({{value}})", { item_sessionID: item.sessionID, record_name: record.name, error: errorMessage(rollbackError), value: await describeSessionState(item.sessionID) }),
                   );
                 }
               }
@@ -11426,7 +11409,7 @@ Regeln für dich:
                 await restoreSessionPermissions(change.sessionID, change.previousPermissions);
               } catch (error) {
                 if (!isSessionNotFoundError(error)) {
-                  notes.push(`Team-Berechtigungen für ${change.sessionID} konnten nicht zurückgesetzt werden: ${errorMessage(error)}`);
+                  notes.push(say("The team permissions for {{change_sessionID}} could not be reset: {{error}}", { change_sessionID: change.sessionID, error: errorMessage(error) }));
                 }
               }
               try {
@@ -11440,7 +11423,7 @@ Regeln für dich:
                 }
               } catch (error) {
                 if (!isSessionNotFoundError(error)) {
-                  notes.push(`Team-Anweisungen für ${change.sessionID} konnten nicht zurückgesetzt werden: ${errorMessage(error)}`);
+                  notes.push(say("The team instructions for {{change_sessionID}} could not be reset: {{error}}", { change_sessionID: change.sessionID, error: errorMessage(error) }));
                 }
               }
               if (change.previousTitle !== null) {
@@ -11449,7 +11432,7 @@ Regeln für dich:
                   await markRestoredHostTitle(change.sessionID);
                 } catch (error) {
                   if (!isSessionNotFoundError(error)) {
-                    notes.push(`Session-Titel für ${change.sessionID} konnte nicht zurückgesetzt werden: ${errorMessage(error)}`);
+                    notes.push(say("The session title for {{change_sessionID}} could not be reset: {{error}}", { change_sessionID: change.sessionID, error: errorMessage(error) }));
                   }
                 }
               }
@@ -11487,7 +11470,7 @@ Regeln für dich:
               intent.handoffSteps = intent.handoffSteps.filter((item) => item !== step);
               const rollbackNotes = await rollbackHandoffs();
               throw new Error(
-                `Teamchat „${plan.team.name}“ konnte nicht dauerhaft journalisiert werden: ${errorMessage(error)}${rollbackNotes.length ? `; Rücknahme fehlgeschlagen: ${rollbackNotes.join("; ")}` : ""}`,
+                say("Team chat “{{team_name}}” could not be recorded permanently in the journal: {{error}}{{extra}}", { team_name: plan.team.name, error: errorMessage(error), extra: rollbackNotes.length ? say("; rollback failed: {{list}}", { list: rollbackNotes.join("; ") }) : "" }),
               );
             }
             try {
@@ -11526,7 +11509,7 @@ Regeln für dich:
                   await writeDeletionIntent(intent).catch(() => undefined);
                 }
                 throw new Error(
-                  `Teamchat „${plan.team.name}“ konnte nicht an den neuen Lead übergeben werden: ${errorMessage(error)}${rollbackNotes.length ? `; Rücknahme fehlgeschlagen: ${rollbackNotes.join("; ")}` : ""}`,
+                  say("Team chat “{{team_name}}” could not be handed over to the new lead: {{error}}{{extra}}", { team_name: plan.team.name, error: errorMessage(error), extra: rollbackNotes.length ? say("; rollback failed: {{list}}", { list: rollbackNotes.join("; ") }) : "" }),
                 );
               } else if (checked && !checked.exists) {
                 missingSessions.add(plan.team.id);
@@ -11539,7 +11522,7 @@ Regeln für dich:
                 // are rolled back by rollbackHandoffs.
                 await writeDeletionIntent(intent).catch(() => undefined);
                 throw new Error(
-                  `Teamchat „${plan.team.name}“ konnte nicht an den neuen Lead übergeben werden: ${errorMessage(error)}; der tatsächliche Session-Agent ist unbestätigt, der Reparaturfall ${intent.txId} bleibt offen${rollbackNotes.length ? `; Rücknahme fehlgeschlagen: ${rollbackNotes.join("; ")}` : ""}`,
+                  say("Team chat “{{team_name}}” could not be handed over to the new lead: {{error}}; the actual session agent is unconfirmed, repair case {{intent_txId}} stays open{{extra}}", { team_name: plan.team.name, error: errorMessage(error), intent_txId: intent.txId, extra: rollbackNotes.length ? say("; rollback failed: {{list}}", { list: rollbackNotes.join("; ") }) : "" }),
                 );
               }
             }
@@ -11553,7 +11536,7 @@ Regeln für dich:
               // the old lead and keep the journal open for startup reconciliation.
               const rollbackNotes = await rollbackHandoffs();
               throw new Error(
-                `Löschjournal konnte Lead-Übergabe für Teamchat „${plan.team.name}“ nicht bestätigen: ${errorMessage(error)}${rollbackNotes.length ? `; Rücknahme fehlgeschlagen: ${rollbackNotes.join("; ")}` : ""}`,
+                say("The deletion journal could not confirm the lead handover for team chat “{{team_name}}”: {{error}}{{extra}}", { team_name: plan.team.name, error: errorMessage(error), extra: rollbackNotes.length ? say("; rollback failed: {{list}}", { list: rollbackNotes.join("; ") }) : "" }),
               );
             }
           }
@@ -11569,7 +11552,7 @@ Regeln für dich:
               journalReady = true;
             } catch (error) {
               step.state = "failed";
-              cleanupErrors.push(`Löschjournal konnte Automation ${automationID} nicht vormerken: ${errorMessage(error)}`);
+              cleanupErrors.push(say("The deletion journal could not record automation {{automationID}}: {{error}}", { automationID, error: errorMessage(error) }));
             }
             if (journalReady) {
               const explicitDeletedTargets = new Set(
@@ -11597,13 +11580,13 @@ Regeln für dich:
                 step.state = "failed";
                 await writeDeletionIntent(intent).catch(() => undefined);
                 cleanupErrors.push(
-                  `Automation ${automationID} konnte nicht als Routine von ${record.name} bestätigt werden; sie wurde nicht gelöscht`,
+                  say("Automation {{automationID}} could not be confirmed as the routine of {{record_name}}; it was not deleted", { automationID, record_name: record.name }),
                 );
               } else if (verification === "missing" && automationPreconfirmed) {
                 step.state = "failed";
                 await writeDeletionIntent(intent).catch(() => undefined);
                 cleanupErrors.push(
-                  `Automation ${automationID} war zuvor bestätigt aktiv, ist bei der Löschprüfung aber ohne eigenen Löschaufruf verschwunden; der Zustand bleibt ungeklärt`,
+                  say("Automation {{automationID}} was confirmed as active before but had disappeared at the deletion check although it was not deleted here; its state stays unclear", { automationID }),
                 );
               } else {
                 // K161: a list may omit an existing automation, so a missing one is deleted explicitly too.
@@ -11617,8 +11600,8 @@ Regeln für dich:
                     await writeDeletionIntent(intent).catch(() => undefined);
                     cleanupErrors.push(
                       afterDelete
-                        ? `Automation ${automationID} wird nach der Löschung weiterhin gelistet; Löschung unbestätigt`
-                        : `Automation ${automationID}: Bestätigung der Abwesenheit technisch nicht möglich`,
+                        ? say("Automation {{automationID}} is still listed after the deletion; the deletion is unconfirmed", { automationID })
+                        : say("Automation {{automationID}}: its absence cannot be confirmed for technical reasons", { automationID }),
                     );
                   } else {
                     automationDeleted = true;
@@ -11626,7 +11609,7 @@ Regeln für dich:
                     try {
                       await writeDeletionIntent(intent);
                     } catch (error) {
-                      cleanupErrors.push(`Löschjournal konnte Automation ${automationID} nicht bestätigen: ${errorMessage(error)}`);
+                      cleanupErrors.push(say("The deletion journal could not confirm automation {{automationID}}: {{error}}", { automationID, error: errorMessage(error) }));
                     }
                   }
                 } catch (error) {
@@ -11641,11 +11624,11 @@ Regeln für dich:
           if (cleanupErrors.length === 0) {
             try {
               const stageTargets = [
-                { source: memoryFile(record.id), label: "Memory konnte nicht gelöscht werden" },
-                { source: safePath(skillsDir(), record.id), label: "Skills konnten nicht gelöscht werden" },
+                { source: memoryFile(record.id), label: say("The memory could not be deleted") },
+                { source: safePath(skillsDir(), record.id), label: say("The skills could not be deleted") },
                 ...planned
                   .filter((plan) => plan.memberIDs.length === 0)
-                  .map((plan) => ({ source: teamDir(plan.team.id), label: `Team-Dateien von „${plan.team.name}“ konnten nicht gelöscht werden` })),
+                  .map((plan) => ({ source: teamDir(plan.team.id), label: say("The team files of “{{team_name}}” could not be deleted", { team_name: plan.team.name }) })),
               ];
               for (const item of stageTargets) {
                 try {
@@ -11668,12 +11651,12 @@ Regeln für dich:
             try {
               checked = await readSessionInfoForOwnership(sessionID);
             } catch (error) {
-              cleanupErrors.push(`Chat ${sessionID} konnte nicht geprüft werden: ${errorMessage(error)}`);
+              cleanupErrors.push(say("Chat {{sessionID}} could not be checked: {{error}}", { sessionID, error: errorMessage(error) }));
               break;
             }
             if (checked.exists && !isAgentOwnSession(record.id, sessionID, checked.info)) {
               cleanupErrors.push(
-                `Chat ${sessionID} konnte nicht als eigener Agentenchat bestätigt werden; er wurde nicht gelöscht`,
+                say("Chat {{sessionID}} could not be confirmed as this agent's own chat; it was not deleted", { sessionID }),
               );
               break;
             }
@@ -11681,7 +11664,7 @@ Regeln für dich:
             try {
               step = await planSessionStep(sessionID, "agent");
             } catch (error) {
-              cleanupErrors.push(`Löschjournal konnte Chat ${sessionID} nicht vormerken: ${errorMessage(error)}`);
+              cleanupErrors.push(say("The deletion journal could not record chat {{sessionID}}: {{error}}", { sessionID, error: errorMessage(error) }));
               break;
             }
             try {
@@ -11692,10 +11675,10 @@ Regeln für dich:
                 try {
                   await confirmSessionStep(step);
                 } catch (journalError) {
-                  cleanupErrors.push(`Löschjournal konnte Chat ${sessionID} nicht bestätigen: ${errorMessage(journalError)}`);
+                  cleanupErrors.push(say("The deletion journal could not confirm chat {{sessionID}}: {{error}}", { sessionID, error: errorMessage(journalError) }));
                 }
               } else {
-                cleanupErrors.push(`Chat ${sessionID} konnte nicht gelöscht werden: ${errorMessage(error)}`);
+                cleanupErrors.push(say("Chat {{sessionID}} could not be deleted: {{error}}", { sessionID, error: errorMessage(error) }));
               }
             }
           }
@@ -11706,12 +11689,12 @@ Regeln für dich:
             try {
               checked = await readSessionInfoForOwnership(plan.team.sessionID);
             } catch (error) {
-              cleanupErrors.push(`Team-Chat ${plan.team.sessionID} konnte nicht geprüft werden: ${errorMessage(error)}`);
+              cleanupErrors.push(say("Team chat {{team_sessionID}} could not be checked: {{error}}", { team_sessionID: plan.team.sessionID, error: errorMessage(error) }));
               break;
             }
             if (checked.exists && !isTeamOwnSession(plan.team.id, plan.team.sessionID, checked.info)) {
               cleanupErrors.push(
-                `Team-Chat ${plan.team.sessionID} konnte nicht als Session von Team „${plan.team.name}“ bestätigt werden; er wurde nicht gelöscht`,
+                say("Team chat {{team_sessionID}} could not be confirmed as the session of team “{{team_name}}”; it was not deleted", { team_sessionID: plan.team.sessionID, team_name: plan.team.name }),
               );
               break;
             }
@@ -11719,7 +11702,7 @@ Regeln für dich:
             try {
               step = await planSessionStep(plan.team.sessionID, "team", plan.team.id);
             } catch (error) {
-              cleanupErrors.push(`Löschjournal konnte Team-Chat ${plan.team.sessionID} nicht vormerken: ${errorMessage(error)}`);
+              cleanupErrors.push(say("The deletion journal could not record team chat {{team_sessionID}}: {{error}}", { team_sessionID: plan.team.sessionID, error: errorMessage(error) }));
               break;
             }
             try {
@@ -11730,10 +11713,10 @@ Regeln für dich:
                 try {
                   await confirmSessionStep(step);
                 } catch (journalError) {
-                  cleanupErrors.push(`Löschjournal konnte Team-Chat ${plan.team.sessionID} nicht bestätigen: ${errorMessage(journalError)}`);
+                  cleanupErrors.push(say("The deletion journal could not confirm team chat {{team_sessionID}}: {{error}}", { team_sessionID: plan.team.sessionID, error: errorMessage(journalError) }));
                 }
               } else {
-                cleanupErrors.push(`Team-Chat ${plan.team.sessionID} konnte nicht gelöscht werden: ${errorMessage(error)}`);
+                cleanupErrors.push(say("Team chat {{team_sessionID}} could not be deleted: {{error}}", { team_sessionID: plan.team.sessionID, error: errorMessage(error) }));
               }
             }
           }
@@ -11759,7 +11742,7 @@ Regeln für dich:
                     await writeDeletionIntent(intent);
                   } catch (journalError) {
                     cleanupErrors.push(
-                      `Löschjournal konnte fehlende Team-Session ${team.sessionID} nicht vormerken: ${errorMessage(journalError)}`,
+                      say("The deletion journal could not record the missing team session {{team_sessionID}}: {{error}}", { team_sessionID: team.sessionID, error: errorMessage(journalError) }),
                     );
                     break;
                   }
@@ -11771,7 +11754,7 @@ Regeln für dich:
                 try {
                   checked = await readSessionInfoForOwnership(team.sessionID);
                 } catch (error) {
-                  cleanupErrors.push(`Team-Chat ${team.sessionID} konnte nicht geprüft werden: ${errorMessage(error)}`);
+                  cleanupErrors.push(say("Team chat {{team_sessionID}} could not be checked: {{error}}", { team_sessionID: team.sessionID, error: errorMessage(error) }));
                   break;
                 }
                 if (!checked.exists) {
@@ -11783,7 +11766,7 @@ Regeln für dich:
                     await writeDeletionIntent(intent);
                   } catch (journalError) {
                     cleanupErrors.push(
-                      `Löschjournal konnte fehlende Team-Session ${team.sessionID} nicht vormerken: ${errorMessage(journalError)}`,
+                      say("The deletion journal could not record the missing team session {{team_sessionID}}: {{error}}", { team_sessionID: team.sessionID, error: errorMessage(journalError) }),
                     );
                     break;
                   }
@@ -11794,7 +11777,7 @@ Regeln für dich:
                 }
                 if (!isTeamOwnSession(team.id, team.sessionID, checked.info)) {
                   cleanupErrors.push(
-                    `Team-Chat ${team.sessionID} konnte nicht als Session dieses Teams bestätigt werden; er wurde nicht verändert`,
+                    say("Team chat {{team_sessionID}} could not be confirmed as this team's session; it was not changed", { team_sessionID: team.sessionID }),
                   );
                   break;
                 }
@@ -11821,7 +11804,7 @@ Regeln für dich:
                 } catch (journalError) {
                   intent.sessionUpdates = intent.sessionUpdates.filter((item) => item !== updateStep);
                   cleanupErrors.push(
-                    `Löschjournal konnte Team-Chat-Änderung ${team.sessionID} nicht vormerken: ${errorMessage(journalError)}`,
+                    say("The deletion journal could not record the change to team chat {{team_sessionID}}: {{error}}", { team_sessionID: team.sessionID, error: errorMessage(journalError) }),
                   );
                   break;
                 }
@@ -11838,7 +11821,7 @@ Regeln für dich:
                     if (isSessionNotFoundError(error)) {
                       sessionVanished = true;
                     } else {
-                      cleanupErrors.push(`Team-Chat ${team.sessionID} konnte nicht aktualisiert werden: ${errorMessage(error)}`);
+                      cleanupErrors.push(say("Team chat {{team_sessionID}} could not be updated: {{error}}", { team_sessionID: team.sessionID, error: errorMessage(error) }));
                     }
                   }
                 }
@@ -11854,7 +11837,7 @@ Regeln für dich:
                     if (isSessionNotFoundError(error)) {
                       sessionVanished = true;
                     } else {
-                      cleanupErrors.push(`Team-Anweisungen für ${team.sessionID} konnten nicht aktualisiert werden: ${errorMessage(error)}`);
+                      cleanupErrors.push(say("The team instructions for {{team_sessionID}} could not be updated: {{error}}", { team_sessionID: team.sessionID, error: errorMessage(error) }));
                     }
                   }
                 }
@@ -11868,7 +11851,7 @@ Regeln für dich:
                     await writeDeletionIntent(intent);
                   } catch (journalError) {
                     cleanupErrors.push(
-                      `Löschjournal konnte fehlende Team-Session ${team.sessionID} nicht vormerken: ${errorMessage(journalError)}`,
+                      say("The deletion journal could not record the missing team session {{team_sessionID}}: {{error}}", { team_sessionID: team.sessionID, error: errorMessage(journalError) }),
                     );
                     break;
                   }
@@ -11884,7 +11867,7 @@ Regeln für dich:
                   } catch (journalError) {
                     updateStep.state = "planned";
                     cleanupErrors.push(
-                      `Löschjournal konnte Team-Chat-Änderung ${team.sessionID} nicht bestätigen: ${errorMessage(journalError)}`,
+                      say("The deletion journal could not confirm the change to team chat {{team_sessionID}}: {{error}}", { team_sessionID: team.sessionID, error: errorMessage(journalError) }),
                     );
                     break;
                   }
@@ -11961,10 +11944,10 @@ Regeln für dich:
                   intent.automationDeletes = [];
                   automationDeleted = false;
                 } else {
-                  cleanupErrors.push("Gelöschte Automation konnte nicht wiederhergestellt werden");
+                  cleanupErrors.push(say("The deleted automation could not be restored"));
                 }
               } catch (error) {
-                cleanupErrors.push(`Gelöschte Automation konnte nicht wiederhergestellt werden: ${errorMessage(error)}`);
+                cleanupErrors.push(say("The deleted automation could not be restored: {{error}}", { error: errorMessage(error) }));
               }
             }
             // K39: never delete the journal before every local and host rollback is confirmed.
@@ -11985,7 +11968,7 @@ Regeln für dich:
               await writeDeletionIntent(intent).catch(() => undefined);
             }
             throw new Error(
-              `Agent konnte nicht vollständig gelöscht werden: ${cleanupErrors.join("; ")}${restoreNotes.length ? `; ${restoreNotes.join("; ")}` : ""}${sessionNotes.length ? `; ${sessionNotes.join("; ")}` : ""}${rollbackNotes.length ? `; Rücknahme fehlgeschlagen: ${rollbackNotes.join("; ")}` : ""}`,
+              say("The agent could not be fully deleted: {{list}}{{extra}}{{extra2}}{{extra3}}", { list: cleanupErrors.join("; "), extra: restoreNotes.length ? `; ${restoreNotes.join("; ")}` : "", extra2: sessionNotes.length ? `; ${sessionNotes.join("; ")}` : "", extra3: rollbackNotes.length ? say("; rollback failed: {{list}}", { list: rollbackNotes.join("; ") }) : "" }),
             );
           }
 
@@ -12057,15 +12040,15 @@ Regeln für dich:
                   intent.replacement = plannedReplacement;
                   intent.replacementAutomationId = restored.automationId;
                   intent.replacementSnapshot = restored.snapshot;
-                  restoredAutomationNote = `Automation ${restored.automationId} wurde wiederhergestellt`;
+                  restoredAutomationNote = say("Automation {{restored_automationId}} was restored", { restored_automationId: restored.automationId });
                   try {
                     await writeDeletionIntent(intent);
                   } catch (journalError) {
-                    restoredAutomationNote += `; Löschjournal konnte nicht aktualisiert werden: ${errorMessage(journalError)}`;
+                    restoredAutomationNote += say("; the deletion journal could not be updated: {{error}}", { error: errorMessage(journalError) });
                   }
                 }
               } catch (error) {
-                restoredAutomationNote = `Automation konnte nicht wiederhergestellt werden: ${errorMessage(error)}`;
+                restoredAutomationNote = say("The automation could not be restored: {{error}}", { error: errorMessage(error) });
               }
             }
             const restoreNotes = await restoreStagedDeletion(intent);
@@ -12077,7 +12060,7 @@ Regeln für dich:
                 await persistTeams();
               } catch (teamRollbackError) {
                 teamRollbackFailed = true;
-                rollbackNotes.push(`Teamliste konnte nicht zurückgesetzt werden: ${errorMessage(teamRollbackError)}`);
+                rollbackNotes.push(say("The team list could not be reset: {{error}}", { error: errorMessage(teamRollbackError) }));
               }
             }
             rollbackNotes.push(...sessionNotes);
@@ -12098,17 +12081,17 @@ Regeln für dich:
               try {
                 await persist();
               } catch (secondPersistError) {
-                persistRestoreNote = `Wiederhergestellter Stand konnte nicht gespeichert werden: ${errorMessage(secondPersistError)}`;
+                persistRestoreNote = say("The restored state could not be saved: {{error}}", { error: errorMessage(secondPersistError) });
               }
             }
             if (needsRepair) {
-              rollbackNotes.push(`Offener Lösch-Reparaturfall ${intent.txId}`);
+              rollbackNotes.push(say("Open deletion repair case {{intent_txId}}", { intent_txId: intent.txId }));
             } else {
               await clearDeletionIntent(intent).catch(() => undefined);
             }
             if (persistRestoreNote) rollbackNotes.push(persistRestoreNote);
             throw new Error(
-              `Agent konnte nicht gelöscht werden: ${errorMessage(persistError)}${rollbackNotes.length ? `; ${rollbackNotes.join("; ")}` : ""}`,
+              say("The agent could not be deleted: {{error}}{{extra}}", { error: errorMessage(persistError), extra: rollbackNotes.length ? `; ${rollbackNotes.join("; ")}` : "" }),
             );
           }
           intent.phase = "committed";
@@ -12128,7 +12111,7 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string; name?: string };
           const source = getRecord(input?.id);
-          if (!source) throw new Error("Agent nicht gefunden.");
+          if (!source) throw new Error(say("Agent not found."));
           const memory = await readMemory(source.id);
           const copyInput: AgentInput = {
             ...source,
@@ -12144,18 +12127,18 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string; memory?: string; base?: string };
           const record = getRecord(input?.id);
-          if (!record) throw new Error("Agent nicht gefunden.");
+          if (!record) throw new Error(say("Agent not found."));
           await assertNoOpenJournal(record.id);
           await assertNoUnknownDeletionBase("agent");
           await assertNoUnknownDeletionBase("team");
           const next = String(input?.memory ?? "");
           await withFileLock(`memory:${record.id}`, async () => {
-            if (!getRecord(record.id)) throw new Error("Agent wurde inzwischen entfernt; Memory wurde nicht geändert.");
+            if (!getRecord(record.id)) throw new Error(say("The agent has been removed in the meantime; its memory was not changed."));
             await assertNoOpenJournal(record.id);
             const current = await readMemory(record.id, true);
             if (typeof input?.base === "string" && input.base !== current && next !== current) {
               throw new Error(
-                "Das Gedächtnis wurde inzwischen geändert. Lade den Agenten neu, bevor du speicherst – dein alter Stand wurde nicht übernommen.",
+                say("The memory has been changed in the meantime. Reload the agent before you save – your older version was not applied."),
               );
             }
             await writeMemoryRaw(record.id, next);
@@ -12170,7 +12153,7 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string };
           const record = getRecord(input?.id);
-          if (!record) throw new Error("Agent nicht gefunden.");
+          if (!record) throw new Error(say("Agent not found."));
           await assertNoOpenJournal(record.id);
           await assertNoUnknownDeletionBase("agent");
           await assertNoUnknownDeletionBase("team");
@@ -12192,14 +12175,14 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string };
           const record = getRecord(input?.id);
-          if (!record) throw new Error("Agent nicht gefunden.");
+          if (!record) throw new Error(say("Agent not found."));
           return newChatInternal(record);
         }),
 
       listChats: async (raw): Promise<Record<string, unknown>> => {
         const input = raw as { id?: string };
         const record = getRecord(input?.id);
-        if (!record) throw new Error("Agent nicht gefunden.");
+        if (!record) throw new Error(say("Agent not found."));
         const chats: Array<{ id: string; title: string; created: number | null }> = [];
         for (const sessionID of [...record.previousSessions].reverse()) {
           try {
@@ -12223,7 +12206,7 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string; prompt?: string };
           const record = getRecord(input?.id);
-          if (!record) throw new Error("Agent nicht gefunden.");
+          if (!record) throw new Error(say("Agent not found."));
           await assertNoOpenJournal(record.id);
           await assertNoUnknownDeletionBase("agent");
           await assertNoUnknownDeletionBase("team");
@@ -12245,7 +12228,7 @@ Regeln für dich:
             !isAgentOwnSession(record.id, sessionID, confirmedSession.info)
           ) {
             throw new Error(
-              `Chat ${sessionID} konnte vor der Prompt-Zustellung nicht als eigener Agentenchat bestätigt werden; es wurde kein Prompt gesendet.`,
+              say("Chat {{sessionID}} could not be confirmed as this agent's own chat before sending the prompt; no prompt was sent.", { sessionID }),
             );
           }
           const text =
@@ -12262,7 +12245,7 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string };
           const record = getRecord(input?.id);
-          if (!record) throw new Error("Agent nicht gefunden.");
+          if (!record) throw new Error(say("Agent not found."));
           await assertNoUnknownDeletionBase("agent");
           await assertNoUnknownDeletionBase("team");
           if (record.sessionID) {
@@ -12271,11 +12254,11 @@ Regeln für dich:
             try {
               checked = await readSessionInfoForOwnership(sessionID);
             } catch (error) {
-              throw new Error(`Chat konnte nicht geprüft werden; er wurde nicht unterbrochen: ${errorMessage(error)}`);
+              throw new Error(say("The chat could not be checked; it was not interrupted: {{error}}", { error: errorMessage(error) }));
             }
             if (checked.exists && !isAgentOwnSession(record.id, sessionID, checked.info)) {
               throw new Error(
-                `Chat ${sessionID} konnte nicht als eigener Agentenchat bestätigt werden; er wurde nicht unterbrochen.`,
+                say("Chat {{sessionID}} could not be confirmed as this agent's own chat; it was not interrupted.", { sessionID }),
               );
             }
             if (checked.exists) {
@@ -12283,7 +12266,7 @@ Regeln für dich:
                 await ctx.session.interrupt({ sessionID, resume: false });
               } catch (error) {
                 if (!isSessionNotFoundError(error)) {
-                  throw new Error(`Chat konnte nicht unterbrochen werden: ${errorMessage(error)}`);
+                  throw new Error(say("The chat could not be interrupted: {{error}}", { error: errorMessage(error) }));
                 }
               }
             }
@@ -12294,7 +12277,7 @@ Regeln für dich:
       exportAgent: async (raw): Promise<Record<string, unknown>> => {
         const input = raw as { id?: string };
         const record = getRecord(input?.id);
-        if (!record) throw new Error("Agent nicht gefunden.");
+        if (!record) throw new Error(say("Agent not found."));
         const memory = await readMemory(record.id, true);
         const agent: AgentInput = {
           name: record.name,
@@ -12338,11 +12321,11 @@ Regeln für dich:
           try {
             parsed = typeof input?.data === "string" ? JSON.parse(input.data) : input?.data;
           } catch {
-            throw new Error("Die Datei enthält kein gültiges JSON.");
+            throw new Error(say("The file does not contain valid JSON."));
           }
           const agentData = parsed?.agent ?? parsed;
           if (!agentData || typeof agentData !== "object" || !agentData.name) {
-            throw new Error("Ungültiges Agent-Format: name fehlt.");
+            throw new Error(say("Invalid agent format: name is missing."));
           }
           const imported: AgentInput = {
             ...agentData,
@@ -12357,22 +12340,22 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { path?: string };
           const filePath = String(input?.path ?? "");
-          if (!filePath) throw new Error("Kein Dateipfad angegeben.");
+          if (!filePath) throw new Error(say("No file path given."));
           let text: string;
           try {
             text = await fs.readFile(filePath, "utf8");
           } catch {
-            throw new Error("Datei konnte nicht gelesen werden.");
+            throw new Error(say("The file could not be read."));
           }
           let parsed: any;
           try {
             parsed = JSON.parse(text);
           } catch {
-            throw new Error("Die Datei enthält kein gültiges JSON.");
+            throw new Error(say("The file does not contain valid JSON."));
           }
           const agentData = parsed?.agent ?? parsed;
           if (!agentData || typeof agentData !== "object" || !agentData.name) {
-            throw new Error("Ungültiges Agent-Format: name fehlt.");
+            throw new Error(say("Invalid agent format: name is missing."));
           }
           const imported: AgentInput = {
             ...agentData,
@@ -12392,7 +12375,7 @@ Regeln für dich:
           const existing = idProvided ? teams.find((team) => team.id === String(input.id)) : undefined;
           if (idProvided && !existing) {
             throw new Error(
-              "Team nicht gefunden oder inzwischen gelöscht. Lade die Liste neu, bevor du speicherst.",
+              say("The team was not found or has been deleted in the meantime. Reload the list before you save."),
             );
           }
           if (existing) await assertNoOpenDeletionForTeam(existing.id);
@@ -12402,7 +12385,7 @@ Regeln für dich:
           const memberIDs = Array.isArray(data.memberIDs)
             ? Array.from(new Set(data.memberIDs.map((value) => String(value ?? "")).filter((id) => !!getRecord(id))))
             : [];
-          if (memberIDs.length === 0) throw new Error("Ein Team braucht mindestens ein Mitglied.");
+          if (memberIDs.length === 0) throw new Error(say("A team needs at least one member."));
           for (const memberID of memberIDs) await assertNoOpenDeletionForAgent(memberID);
           const leadID =
             typeof data.leadID === "string" && memberIDs.includes(data.leadID) ? data.leadID : memberIDs[0];
@@ -12417,7 +12400,7 @@ Regeln für dich:
               const stat = await fs.stat(directory);
               if (!stat.isDirectory()) throw new Error("not a directory");
             } catch {
-              throw new Error(`Arbeitsordner existiert nicht: ${directory}`);
+              throw new Error(say("The working folder does not exist: {{directory}}", { directory }));
             }
           }
           if (!directory) directory = getRecord(leadID)?.directory || ctx.location.directory;
@@ -12482,7 +12465,7 @@ Regeln für dich:
                 await markRestoredHostTitle(team.sessionID);
               } catch (rollbackError) {
                 notes.push(
-                  `Rücknahme des Session-Titels fehlgeschlagen: ${errorMessage(rollbackError)} (${await describeSessionState(team.sessionID)})`,
+                  say("Rolling back the session title failed: {{error}} ({{value}})", { error: errorMessage(rollbackError), value: await describeSessionState(team.sessionID) }),
                 );
               }
             }
@@ -12491,7 +12474,7 @@ Regeln für dich:
                 await ctx.session.move({ sessionID: team.sessionID, directory: previousDirectory });
               } catch (rollbackError) {
                 notes.push(
-                  `Rücknahme des Verschiebens fehlgeschlagen: ${errorMessage(rollbackError)} (${await describeSessionState(team.sessionID)})`,
+                  say("Rolling back the move failed: {{error}} ({{value}})", { error: errorMessage(rollbackError), value: await describeSessionState(team.sessionID) }),
                 );
               }
             }
@@ -12533,12 +12516,12 @@ Regeln für dich:
                   if (leadJournal && (await clearTeamLeadJournal(leadJournal.txId))) leadJournal = null;
                 } else {
                   notes.push(
-                    `Rücknahme des Lead-Wechsels fehlgeschlagen: ${errorMessage(rollbackFailure)} (${await describeSessionState(team.sessionID)})${leadJournal ? `; Lead-Reparaturfall ${leadJournal.txId} bleibt offen` : ""}`,
+                    say("Rolling back the lead change failed: {{error}} ({{value}}){{extra}}", { error: errorMessage(rollbackFailure), value: await describeSessionState(team.sessionID), extra: leadJournal ? say("; lead repair case {{leadJournal_txId}} stays open", { leadJournal_txId: leadJournal.txId }) : "" }),
                   );
                 }
               } else {
                 notes.push(
-                  `Rücknahme des Lead-Wechsels nicht bestätigt; Session-Zustand: ${await describeSessionState(team.sessionID)}${leadJournal ? `; Lead-Reparaturfall ${leadJournal.txId} bleibt offen` : ""}`,
+                  say("The rollback of the lead change is not confirmed; session state: {{value}}{{extra}}", { value: await describeSessionState(team.sessionID), extra: leadJournal ? say("; lead repair case {{leadJournal_txId}} stays open", { leadJournal_txId: leadJournal.txId }) : "" }),
                 );
               }
             }
@@ -12550,17 +12533,17 @@ Regeln für dich:
             try {
               checkedTeamSession = await readSessionInfoForOwnership(team.sessionID);
             } catch (error) {
-              throw new Error(`Team-Chat konnte nicht geprüft werden: ${errorMessage(error)}`);
+              throw new Error(say("The team chat could not be checked: {{error}}", { error: errorMessage(error) }));
             }
             const info = checkedTeamSession.exists ? checkedTeamSession.info : null;
             if (!info) {
               throw new Error(
-                `Team-Chat ${team.sessionID} wurde nicht gefunden; das Team wurde nicht geändert.`,
+                say("Team chat {{team_sessionID}} was not found; the team was not changed.", { team_sessionID: team.sessionID }),
               );
             }
             if (!isTeamOwnSession(existing.id, team.sessionID, info)) {
               throw new Error(
-                `Team-Chat ${team.sessionID} konnte nicht als Session dieses Teams bestätigt werden; das Team wurde nicht geändert.`,
+                say("Team chat {{team_sessionID}} could not be confirmed as this team's session; the team was not changed.", { team_sessionID: team.sessionID }),
               );
             }
             previousTitle = String(info.title ?? "");
@@ -12586,7 +12569,7 @@ Regeln für dich:
                   leadJournal = entry;
                 } catch (journalError) {
                   throw new Error(
-                    `Lead-Wechsel konnte nicht dauerhaft vorgemerkt werden; das Team und der Team-Chat wurden nicht verändert: ${errorMessage(journalError)}`,
+                    say("The lead change could not be recorded permanently; the team and its chat were not changed: {{error}}", { error: errorMessage(journalError) }),
                   );
                 }
               }
@@ -12626,13 +12609,13 @@ Regeln für dich:
                     if (await clearTeamLeadJournal(leadJournal.txId)) leadJournal = null;
                   }
                   throw new Error(
-                    `Team-Chat konnte nicht auf den neuen Lead umgestellt werden: ${errorMessage(error)}`,
+                    say("The team chat could not be switched to the new lead: {{error}}", { error: errorMessage(error) }),
                   );
                 } else {
                   // Ownership/post-check unconfirmed or foreign: never compensate blindly;
                   // keep the durable repair journal open.
                   throw new Error(
-                    `Team-Chat konnte nicht auf den neuen Lead umgestellt werden: ${errorMessage(error)}; Session-Zustand unbestätigt (${await describeSessionState(team.sessionID)})${leadJournal ? `; Lead-Reparaturfall ${leadJournal.txId} bleibt offen` : ""}`,
+                    say("The team chat could not be switched to the new lead: {{error}}; session state unconfirmed ({{value}}){{extra}}", { error: errorMessage(error), value: await describeSessionState(team.sessionID), extra: leadJournal ? say("; lead repair case {{leadJournal_txId}} stays open", { leadJournal_txId: leadJournal.txId }) : "" }),
                   );
                 }
               }
@@ -12645,7 +12628,7 @@ Regeln für dich:
               } catch (error) {
                 const notes = await rollbackTeamSession();
                 throw new Error(
-                  `Team-Chat konnte nicht in den neuen Arbeitsordner verschoben werden: ${errorMessage(error)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                  say("The team chat could not be moved to the new working folder: {{error}}{{extra}}", { error: errorMessage(error), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
                 );
               }
             }
@@ -12655,7 +12638,7 @@ Regeln für dich:
             } catch (error) {
               const notes = await rollbackTeamSession();
               throw new Error(
-                `Team-Chat konnte nicht umbenannt werden: ${errorMessage(error)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                say("The team chat could not be renamed: {{error}}{{extra}}", { error: errorMessage(error), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
               );
             }
           }
@@ -12667,7 +12650,7 @@ Regeln für dich:
             teams = previousTeams;
             const notes = await rollbackTeamSession();
             throw new Error(
-              `Team konnte nicht gespeichert werden: ${errorMessage(persistError)}${notes.length ? `; ${notes.join("; ")}` : ""}`,
+              say("The team could not be saved: {{error}}{{extra}}", { error: errorMessage(persistError), extra: notes.length ? `; ${notes.join("; ")}` : "" }),
             );
           }
           if (leadJournal) {
@@ -12682,7 +12665,7 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string };
           const team = teams.find((item) => item.id === String(input?.id ?? ""));
-          if (!team) throw new Error("Team nicht gefunden.");
+          if (!team) throw new Error(say("Team not found."));
           await reconcileOpenDeletionIntentsFromDisk("team", team.id);
           await assertNoOpenDeletionForTeam(team.id);
           // K56: dependency locks must block before delegation cleanup, file moves or chat deletion.
@@ -12696,7 +12679,7 @@ Regeln für dich:
             // Check this before creating a deletion journal, so a refused deletion leaves nothing new.
             const pendingErrors = await retryPendingDelegationCleanups(team.id);
             if (pendingErrors.length > 0) {
-              throw new Error(`Team konnte nicht vollständig gelöscht werden: ${pendingErrors.join("; ")}`);
+              throw new Error(say("The team could not be fully deleted: {{list}}", { list: pendingErrors.join("; ") }));
             }
             // K36: verify the team chat belongs to this team before creating a deletion journal
             // or staging any directory.
@@ -12706,12 +12689,12 @@ Regeln für dich:
                 checked = await readSessionInfoForOwnership(team.sessionID);
               } catch (error) {
                 throw new Error(
-                  `Team-Chat konnte nicht geprüft werden; das Team wurde nicht gelöscht: ${errorMessage(error)}`,
+                  say("The team chat could not be checked; the team was not deleted: {{error}}", { error: errorMessage(error) }),
                 );
               }
               if (checked.exists && !isTeamOwnSession(team.id, team.sessionID, checked.info)) {
                 throw new Error(
-                  `Team-Chat ${team.sessionID} konnte nicht als Session dieses Teams bestätigt werden; das Team wurde nicht gelöscht.`,
+                  say("Team chat {{team_sessionID}} could not be confirmed as this team's session; the team was not deleted.", { team_sessionID: team.sessionID }),
                 );
               }
             }
@@ -12746,7 +12729,7 @@ Regeln für dich:
               if (restoreNotes.length === 0) await clearDeletionIntent(intent).catch(() => undefined);
               else await writeDeletionIntent(intent).catch(() => undefined);
               throw new Error(
-                `Team-Dateien konnten nicht gelöscht werden: ${errorMessage(error)}${restoreNotes.length ? `; ${restoreNotes.join("; ")}` : ""}`,
+                say("The team files could not be deleted: {{error}}{{extra}}", { error: errorMessage(error), extra: restoreNotes.length ? `; ${restoreNotes.join("; ")}` : "" }),
               );
             }
             if (team.sessionID) {
@@ -12761,11 +12744,11 @@ Regeln für dich:
                   info = checked.exists ? checked.info : null;
                   sessionMissing = !checked.exists;
                 } catch (error) {
-                  throw new Error(`Team-Chat ${sessionID} konnte nicht geprüft werden: ${errorMessage(error)}`);
+                  throw new Error(say("Team chat {{sessionID}} could not be checked: {{error}}", { sessionID, error: errorMessage(error) }));
                 }
                 if (info && !isTeamOwnSession(team.id, sessionID, info)) {
                   cleanupErrors.push(
-                    `Team-Chat ${sessionID} konnte nicht als Session dieses Teams bestätigt werden; er wurde nicht gelöscht`,
+                    say("Team chat {{sessionID}} could not be confirmed as this team's session; it was not deleted", { sessionID }),
                   );
                 }
                 if (cleanupErrors.length === 0) {
@@ -12789,7 +12772,7 @@ Regeln für dich:
                   if (!intent.deletedSessions.includes(sessionID)) intent.deletedSessions.push(sessionID);
                   await writeDeletionIntent(intent).catch(() => undefined);
                 } else {
-                  cleanupErrors.push(`Team-Chat ${sessionID} konnte nicht gelöscht werden: ${errorMessage(error)}`);
+                  cleanupErrors.push(say("Team chat {{sessionID}} could not be deleted: {{error}}", { sessionID, error: errorMessage(error) }));
                 }
               }
             }
@@ -12802,7 +12785,7 @@ Regeln für dich:
                 await writeDeletionIntent(intent).catch(() => undefined);
               }
               throw new Error(
-                `Team konnte nicht vollständig gelöscht werden: ${cleanupErrors.join("; ")}${restoreNotes.length ? `; ${restoreNotes.join("; ")}` : ""}`,
+                say("The team could not be fully deleted: {{list}}{{extra}}", { list: cleanupErrors.join("; "), extra: restoreNotes.length ? `; ${restoreNotes.join("; ")}` : "" }),
               );
             }
             const previousTeams = teams;
@@ -12820,7 +12803,7 @@ Regeln für dich:
               await writeDeletionIntent(intent).catch(() => undefined);
               if (!needsRepair) await clearDeletionIntent(intent).catch(() => undefined);
               throw new Error(
-                `Team konnte nicht gelöscht werden: ${errorMessage(persistError)}${restoreNotes.length ? `; ${restoreNotes.join("; ")}` : ""}${needsRepair ? `; Offener Lösch-Reparaturfall ${intent.txId}` : ""}`,
+                say("The team could not be deleted: {{error}}{{extra}}{{extra2}}", { error: errorMessage(persistError), extra: restoreNotes.length ? `; ${restoreNotes.join("; ")}` : "", extra2: needsRepair ? say("; open deletion repair case {{intent_txId}}", { intent_txId: intent.txId }) : "" }),
               );
             }
             intent.phase = "committed";
@@ -12834,7 +12817,7 @@ Regeln für dich:
       getTeamBoard: async (raw): Promise<Record<string, unknown>> => {
         const input = raw as { id?: string };
         const team = teams.find((item) => item.id === String(input?.id ?? ""));
-        if (!team) throw new Error("Team nicht gefunden.");
+        if (!team) throw new Error(say("Team not found."));
         const result: TeamBoard = {
           board: await readTeamBoard(team.id),
           messages: await readTeamMessages(team.id),
@@ -12846,7 +12829,7 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string; board?: string; base?: string };
           const team = teams.find((item) => item.id === String(input?.id ?? ""));
-          if (!team) throw new Error("Team nicht gefunden.");
+          if (!team) throw new Error(say("Team not found."));
           await assertNoOpenDeletionForTeam(team.id);
           await assertNoUnknownDeletionBase("team");
           await assertNoUnknownDeletionBase("agent");
@@ -12855,7 +12838,7 @@ Regeln für dich:
             const current = await readTeamBoard(team.id);
             if (typeof input?.base === "string" && input.base !== current && next !== current) {
               throw new Error(
-                "Das Team-Board wurde inzwischen geändert. Lade das Team neu, bevor du speicherst – dein alter Stand wurde nicht übernommen.",
+                say("The team board has been changed in the meantime. Reload the team before you save – your older version was not applied."),
               );
             }
             await writeTeamBoardRaw(team.id, next);
@@ -12872,7 +12855,7 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string };
           const team = teams.find((item) => item.id === String(input?.id ?? ""));
-          if (!team) throw new Error("Team nicht gefunden.");
+          if (!team) throw new Error(say("Team not found."));
           await assertNoOpenDeletionForTeam(team.id);
           await assertNoUnknownDeletionBase("team");
           await assertNoUnknownDeletionBase("agent");
@@ -12889,7 +12872,7 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string; prompt?: string };
           const team = teams.find((item) => item.id === String(input?.id ?? ""));
-          if (!team) throw new Error("Team nicht gefunden.");
+          if (!team) throw new Error(say("Team not found."));
           await assertNoOpenDeletionForTeam(team.id);
           await assertNoUnknownDeletionBase("team");
           await assertNoUnknownDeletionBase("agent");
@@ -12901,7 +12884,7 @@ Regeln für dich:
         withLock(async () => {
           const input = raw as { id?: string };
           const team = teams.find((item) => item.id === String(input?.id ?? ""));
-          if (!team) throw new Error("Team nicht gefunden.");
+          if (!team) throw new Error(say("Team not found."));
           await assertNoOpenDeletionForTeam(team.id);
           await assertNoUnknownDeletionBase("team");
           await assertNoUnknownDeletionBase("agent");
@@ -12935,7 +12918,7 @@ Regeln für dich:
             try {
               checked = await readSessionInfoForOwnership(sessionID);
             } catch (error) {
-              interruptErrors.push(`${sessionID}: Prüfung fehlgeschlagen: ${errorMessage(error)}`);
+              interruptErrors.push(say("{{sessionID}}: check failed: {{error}}", { sessionID, error: errorMessage(error) }));
               continue;
             }
             if (!checked.exists) continue;
@@ -12954,7 +12937,7 @@ Regeln für dich:
                   )
                 : isTeamOwnSession(team.id, sessionID, checked.info);
             if (!owns) {
-              interruptErrors.push(`${sessionID}: nicht als aktive Delegationssession bestätigt; nicht unterbrochen`);
+              interruptErrors.push(say("{{sessionID}}: not confirmed as an active delegation session; not interrupted", { sessionID }));
               continue;
             }
             try {
@@ -12969,10 +12952,10 @@ Regeln für dich:
             try {
               checked = await readSessionInfoForOwnership(sessionID);
             } catch (error) {
-              interruptErrors.push(`${sessionID}: Prüfung fehlgeschlagen: ${errorMessage(error)}`);
+              interruptErrors.push(say("{{sessionID}}: check failed: {{error}}", { sessionID, error: errorMessage(error) }));
             }
             if (checked?.exists && !isTeamOwnSession(team.id, sessionID, checked.info)) {
-              interruptErrors.push(`${sessionID}: nicht als Teamchat bestätigt; nicht unterbrochen`);
+              interruptErrors.push(say("{{sessionID}}: not confirmed as the team chat; not interrupted", { sessionID }));
             } else if (checked?.exists) {
               try {
                 await ctx.session.interrupt({ sessionID, resume: false });
@@ -12985,7 +12968,7 @@ Regeln für dich:
           const cleanupErrors = await retryPendingDelegationCleanups(team.id);
           const allErrors = [...interruptErrors, ...cleanupErrors];
           if (allErrors.length > 0) {
-            throw new Error(`Team konnte nicht vollständig gestoppt werden: ${allErrors.join("; ")}`);
+            throw new Error(say("The team could not be fully stopped: {{list}}", { list: allErrors.join("; ") }));
           }
           return {};
         }),

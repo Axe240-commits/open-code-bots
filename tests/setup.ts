@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll } from "vitest";
+import { afterAll, beforeEach } from "vitest";
+import { setServerLocale } from "../src/server-i18n.js";
 
 // Isolate every test worker from the real OpenCode configuration. The harness switches
 // XDG_CONFIG_HOME per test and restores it after cleanup; keeping the original value
@@ -13,3 +14,6 @@ process.env.XDG_CONFIG_HOME = guard;
 afterAll(() => {
   fs.rmSync(guard, { recursive: true, force: true });
 });
+
+// Most tests check the German server messages; tests for other languages set their own.
+beforeEach(() => setServerLocale("de"));

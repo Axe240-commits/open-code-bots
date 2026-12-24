@@ -48,7 +48,7 @@ git config core.hooksPath scripts/githooks
 
 ## Sprache
 
-Die Oberfläche folgt automatisch der Spracheinstellung von OpenCode: Deutsch bei deutscher Oberfläche, sonst Englisch. Weitere Sprachen brauchen nur eine Datei `locales/<id>.json`; die Vorlagen gibt es auf Deutsch (`src/templates.ts`) und Englisch (`src/templates.en.ts`). Fehlermeldungen des Server-Teils sind derzeit noch immer deutsch.
+Die Oberfläche folgt automatisch der Spracheinstellung von OpenCode: Deutsch bei deutscher Oberfläche, sonst Englisch. Weitere Sprachen brauchen nur eine Datei `locales/<id>.json`; die Vorlagen gibt es auf Deutsch (`src/templates.ts`) und Englisch (`src/templates.en.ts`). Auch die Meldungen des Server-Teils folgen dieser Einstellung (`src/server-i18n.ts`, deutsche Texte in `src/messages.de.ts`). Fehler beim Laden der Daten während des Starts erscheinen in der dabei geltenden Sprache, beim ersten Start in der des Betriebssystems. Die internen Anweisungen und Werkzeugbeschreibungen für Agenten, die Standardaufträge und die Automationsnamen sind noch deutsch; die Agenten antworten in der Sprache des Nutzers.
 
 ## Öffnen
 
@@ -144,7 +144,7 @@ Agenten- und Teamlöschungen erfassen ihre Absicht, Datensatz-Snapshots und gepl
 
 **Phasen im Routine-Journal:** `abortGuard` bedeutet „noch nichts geändert“, zusammen mit `deleteStarted` „Löschung der bisherigen Automation angefordert“. In beiden Phasen wird nach einem Abbruch ausschließlich der alte Stand wiederhergestellt. Während einer Memory-Rücknahme enthält das Journal vorübergehend vollständige Kopien des Memory-Inhalts (`memoryBefore`, `memoryAfter`).
 
-**Reviewstand 24.12.2026:** Die Reviews 1–38 sind durchgeführt; das Achtunddreißigstreview hat die Mehrsprachigkeit freigegeben. Bekannte Warnungen sind als Folgearbeit in STATUS.md aufgeführt. Der manuelle Klicktest der Oberfläche ist offen. Einzelheiten: [STATUS.md](STATUS.md).
+**Reviewstand 24.12.2026:** Die Reviews 1–41 sind durchgeführt; das Einundvierzigstreview hat die Sprache der Server-Meldungen freigegeben. Bekannte Warnungen sind als Folgearbeit in STATUS.md aufgeführt. Der manuelle Klicktest der Oberfläche ist offen. Einzelheiten: [STATUS.md](STATUS.md).
 
 Wichtig zur Abgrenzung: Das Plugin speichert in `agents.json` und `teams.json` nur **Verweise** auf Chats (Session-IDs). Die eigentlichen Sessions, Nachrichten und Läufe verwaltet OpenCode selbst über `ctx.session` (Session-Store von OpenCode). Ein Backup oder eine Migration des Plugin-Datenordners sichert daher Konfiguration, Memory, Skills, Boards und die Zuordnung zu Sessions – nicht die Session-Inhalte selbst; diese liegen im OpenCode-Datenbestand.
 
@@ -160,6 +160,8 @@ gui/init.ts              GUI-Einstieg (Fenster-Hälfte, Panel/Commands/Menü/Dia
 icons/                   eigene animierte SVG-Avatare (avatar-*.svg)
 src/index.ts             Server-Teil (Storage, Skills/Tools, RPC, Automations, Sessions)
 src/rpc.ts               RPC-Vertrag zwischen Server und GUI
+src/server-i18n.ts       Sprache der Server-Meldungen, Fehlerkennungen
+src/messages.de.ts       deutsche Texte der Server-Meldungen
 src/types.ts             Datentypen
 src/permissions.ts       Rechte-Presets und Guardrails
 src/templates.ts         Agentenvorlagen

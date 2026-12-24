@@ -1221,6 +1221,7 @@ describe("GUI language", () => {
     expect(host.commands.map((command) => command.title)).toEqual(["Open agents panel"]);
 
     host.i18n.change("de");
+    expect(host.rpcCalls[0]).toMatchObject({ method: "list", input: { locale: "fr" } });
     expect(findButton(host, "Neuer Agent")).toBeTruthy();
     expect(host.commands.map((command) => command.title)).toEqual(["Agents-Panel öffnen"]);
     expect(host.dialogs.filter((dialog) => dialog.id === "skill-editor").map((dialog) => dialog.title)).toEqual(["Eigener Skill"]);

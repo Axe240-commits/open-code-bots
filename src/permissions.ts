@@ -195,7 +195,11 @@ export type GrepResult = { output?: unknown; content?: unknown; metadata?: unkno
  * Removes matches in protected files from a grep result. A search over a whole folder cannot be
  * judged before it runs, so its result is filtered. Unknown result shapes are withheld completely.
  */
-export function redactSecretGrepResult(result: GrepResult): GrepResult {
+// The interface loads this file too, so the server's translation is passed in instead of imported.
+export function redactSecretGrepResult(
+  result: GrepResult,
+  say: (key: string, args?: Record<string, unknown>) => string,
+): GrepResult {
   const matches = result.output;
   const valid =
     Array.isArray(matches) &&
@@ -209,7 +213,7 @@ export function redactSecretGrepResult(result: GrepResult): GrepResult {
   if (!valid) {
     return {
       output: [],
-      content: "Suchergebnis zurückgehalten: Das Format ist unbekannt, geschützte Dateien konnten nicht ausgeschlossen werden.",
+      content: say("Search result withheld: the format is unknown, so protected files could not be excluded."),
       metadata: { matches: 0, truncated: true },
     };
   }
@@ -234,7 +238,7 @@ export function redactSecretGrepResult(result: GrepResult): GrepResult {
   const previous = result.metadata as { truncated?: unknown } | undefined;
   const truncated = shown < visible.length || previous?.truncated === true;
   if (truncated) lines.push("", `(Results are truncated: showing first ${shown} results.)`);
-  lines.push("", `(${hidden} Treffer in geschützten Dateien ausgeblendet.)`);
+  lines.push("", say("({{hidden}} matches in protected files hidden.)", { hidden }));
   return { output: visible, content: lines.join("\n"), metadata: { matches: visible.length, truncated } };
 }
 

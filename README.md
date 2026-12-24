@@ -26,9 +26,9 @@ Then add the plugin under `plugins` in `~/.config/opencode/opencode.jsonc` and r
 
 ## Language
 
-The interface follows OpenCode's language setting: German for a German interface, English for every other language. To add a language, add `locales/<id>.json` with the same keys as `locales/en.json`. The agent templates exist in English and German.
+The interface follows OpenCode's language setting: German for a German interface, English for every other language. To add an interface language, add `locales/<id>.json` with the same keys as `locales/en.json`. The agent templates exist in English and German.
 
-Error messages from the server part of the plugin are still in German.
+Messages from the server part of the plugin follow the same setting; their German texts are in `src/messages.de.ts`. Errors found while loading the data at startup appear in the language known at that moment, which is that of your operating system on the first start. The internal instructions and tool descriptions the plugin gives to agents, the default tasks and the automation names are still in German; agents are told to answer in your language.
 
 ## Opening it
 

@@ -391,7 +391,8 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 ## Mehrsprachigkeit
 
 - [x] Oberfläche, Vorlagen und Avatarnamen folgen der OpenCode-Sprache (Deutsch, sonst Englisch).
-- [ ] Meldungen des Server-Teils und interne Agenten-Anweisungen übersetzen.
+- [x] Meldungen des Server-Teils folgen der Sprache der Oberfläche (`src/server-i18n.ts`, `src/messages.de.ts`).
+- [ ] Interne Agenten-Anweisungen, Werkzeugbeschreibungen und Standardaufträge übersetzen (Automationsnamen bleiben fest, weil sie der Zuordnung dienen).
 
 ---
 

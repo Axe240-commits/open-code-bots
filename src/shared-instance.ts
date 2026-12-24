@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { say, withCallLocale } from "./server-i18n.js";
 import type { Plugin } from "@opencode/plugin";
 
 type Context = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0];
@@ -29,7 +30,7 @@ const caller: AsyncLocalStorage<Instance> = ((globalThis as any)[Symbol.for("ope
 
 /** K165: a closed location or a core that failed to start must not act on its outdated state. */
 function assertLive(instance: Instance): void {
-  if (!instance.live) throw new Error("Die Bots sind in diesem Ordner nicht aktiv. Bitte OpenCode vollständig neu starten.");
+  if (!instance.live) throw new Error(say("The bots are not active in this folder. Please restart OpenCode completely."));
 }
 
 function boundAction<Args extends unknown[], Result>(instance: Instance, fn: (...args: Args) => Result) {
@@ -117,7 +118,10 @@ function createFacade(hub: Hub, first: Instance): Context {
       register: async (definition: unknown, handlers: Record<string, (...args: unknown[]) => unknown>) => {
         await register(async (instance) => {
           const bound = Object.fromEntries(
-            Object.entries(handlers).map(([name, handler]) => [name, boundAction(instance, handler)]),
+            Object.entries(handlers).map(([name, handler]) => {
+              const action = boundAction(instance, handler);
+              return [name, (...args: unknown[]) => withCallLocale((args[0] as any)?.locale, () => action(...args))];
+            }),
           );
           const registration = await (instance.ctx as any).rpc.register(definition, bound);
           instance.emit = (name, data) => registration.events.emit(name, data);
@@ -149,7 +153,7 @@ export function sharedSetup(dataKey: () => string, core: (ctx: Context) => Promi
     const instance: Instance = { ctx, live: true, guards: new Set() };
     const existing = registry.get(key);
     if (existing?.failed) {
-      throw new Error("Die Bots konnten nicht gestartet werden. Bitte OpenCode vollständig neu starten.");
+      throw new Error(say("The bots could not be started. Please restart OpenCode completely."));
     }
     const hub: Hub = existing ?? { instances: new Set(), attachments: [] };
     const leave = () => {
