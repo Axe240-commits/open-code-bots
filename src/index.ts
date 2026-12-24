@@ -7368,6 +7368,7 @@ export default Plugin.define({
         // A run that began in the same millisecond might just as well have been there before; its trigger would stay unknown.
         // Not for long: if the clock was set back, that is better than holding up everything else.
         for (let tries = 0; tries < 20 && Date.now() <= pressed; tries++) await new Promise((resolve) => setTimeout(resolve, 2));
+        if (Date.now() <= pressed) runHistory.unsure(sessionID);
         await ctx.session.prompt({ sessionID, text, delivery: "queue" } as any);
       } catch (error) {
         runHistory.unexpect(sessionID);

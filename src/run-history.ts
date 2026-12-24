@@ -524,6 +524,14 @@ export function createRunHistory(options: Options) {
       expected.set(sessionID, [...recent, { time, during: connection, joins: active.has(sessionID) }]);
       return time;
     },
+    /**
+     * The clock has not moved on since `expect`, or was even set back. The prompt still belongs to the next run, so that
+     * it is not taken for a later one, but how that run has begun stays unknown.
+     */
+    unsure(sessionID: string): void {
+      const prompt = expected.get(sessionID)?.at(-1);
+      if (prompt) Object.assign(prompt, { time: now(), joins: true });
+    },
     /** The prompt could not be sent. */
     unexpect(sessionID: string): void {
       const prompts = expected.get(sessionID);
