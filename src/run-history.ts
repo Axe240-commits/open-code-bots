@@ -523,7 +523,11 @@ export function createRunHistory(options: Options) {
       expected.set(sessionID, [...recent, { time: now(), during: connection, joins: active.has(sessionID) }]);
     },
     /** The prompt could not be sent. */
-    unexpect: (sessionID: string) => void expected.get(sessionID)?.pop(),
+    unexpect(sessionID: string): void {
+      const prompts = expected.get(sessionID);
+      prompts?.pop();
+      if (prompts?.length === 0) expected.delete(sessionID);
+    },
     /** Records what a delegation has used, right before its session is deleted. */
     observe(sessionID: string, owner: RunOwner, session: Session): void {
       const total = usageOf(session);
@@ -593,9 +597,9 @@ export function createRunHistory(options: Options) {
       else {
         active.delete(sessionID);
         // The run of a prompt would have started before this end. So the prompt has joined the run that ends here,
-        // unless that was over already.
-        const waiting = (expected.get(sessionID) ?? []).filter((prompt) => prompt.during !== connection || prompt.time > created);
-        for (const prompt of waiting) if (prompt.during === connection) prompt.joins = false;
+        // unless that was over already. In the same millisecond both are possible.
+        const waiting = (expected.get(sessionID) ?? []).filter((prompt) => prompt.during !== connection || prompt.time >= created);
+        for (const prompt of waiting) if (prompt.during === connection) prompt.joins = prompt.time === created;
         if (waiting.length > 0) expected.set(sessionID, waiting);
         else expected.delete(sessionID);
       }

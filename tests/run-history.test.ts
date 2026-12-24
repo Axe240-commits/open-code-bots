@@ -100,10 +100,14 @@ describe("recording runs", () => {
     });
     const at = Date.now();
     const step = async (index: number, message: Record<string, unknown> | null, trigger: string) => {
-      if (message) harness!.sessions.get("ses-lead")!.messages.push({ ...message, time: { created: at + index * 5000 + 1 } } as any);
-      else await harness!.rpc("run", { id: LEAD });
-      begin("ses-lead", at + index * 5000);
-      end("ses-lead", "succeeded", {}, at + index * 5000 + 10);
+      if (message) harness!.sessions.get("ses-lead")!.messages.push({ ...message, time: { created: at + 1000 + index * 5000 + 1 } } as any);
+      else {
+        await harness!.rpc("run", { id: LEAD });
+        for (const sent of harness!.sessions.get("ses-lead")!.messages) if (sent.type === "user") sent.time = { created: at + 1001 };
+      }
+      // Well after the button, however long the call has taken.
+      begin("ses-lead", at + 1000 + index * 5000);
+      end("ses-lead", "succeeded", {}, at + 1000 + index * 5000 + 10);
       await until((runs) => expect(runs.map((run) => run.trigger)[0]).toBe(trigger));
       expect((await list()).runs).toHaveLength(index + 1);
     };
@@ -972,6 +976,30 @@ describe("review 53", () => {
 });
 
 describe("review 54", () => {
+  it("W213 leaves the trigger open when button and end share a millisecond", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T - 5, idle: T - 10 } });
+    void h.event("started", T - 5);
+    h.history.expect("s");
+    h.set({ ...total(110), outcome: "succeeded", time: { busy: T - 5, idle: T } });
+    void h.event("succeeded", T);
+    h.set({ ...total(110), time: { busy: T + 2, idle: T } });
+    void h.event("started", T + 2);
+    expect((await h.runs()).map((run) => run.trigger)).toEqual([null, "chat"]);
+  });
+
+  it("H126 forgets only the prompt that was not sent", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.history.expect("s");
+    h.history.expect("s");
+    h.history.unexpect("s");
+    h.set({ ...total(100), time: { busy: T + 5, idle: T - 10 } });
+    void h.event("started", T + 5);
+    expect(await h.runs()).toMatchObject([{ trigger: "manual" }]);
+  });
+
   it.each([[2, "chat"], [0, null]])("W212 does not count a button %s ms after the start of a run for it", async (later, trigger) => {
     const h = await unit();
     await h.history.load();
@@ -1058,26 +1086,29 @@ describe("any order of events", () => {
     const deliver = () => {
       for (const event of underway.splice(0)) void history.handle(event);
     };
-    const emit = (type: string, data = {}, delay = 3) => {
+    const emit = (type: string, data = {}) => {
       if (!connected) return;
-      underway.push({ type, created: clock + delay, data: { sessionID: "s", ...data } });
+      underway.push({ type, created: clock, data: { sessionID: "s", ...data } });
       if (chance(0.7)) deliver();
     };
     const begin = () => {
-      tick();
+      // Sometimes as close to the end before it as the host has been seen to be.
+      const close = chance(0.3);
+      if (!close) tick();
       const trigger = mode === "member" ? "delegation" : ["manual", "chat", "routine"][Math.floor(random() * 3)];
       if (trigger === "manual") {
         history.expect("s");
         clock += 1 + Math.floor(random() * 5);
       }
+      if (close) clock += 2;
       active = { busy: clock, idle: null, outcome: "running", used: none(), own, trigger };
       truth.push(active);
       prompts.push({ created: clock + 1, type: trigger });
       note(`start ${trigger} own=${own} connected=${connected}`);
-      emit("session.execution.started", {}, 0);
+      emit("session.execution.started");
     };
-    const finishRun = () => {
-      tick();
+    const finishRun = (now = false) => {
+      if (!now) tick();
       const outcome = ["succeeded", "failed", "interrupted"][Math.floor(random() * 3)];
       Object.assign(active!, { idle: clock, outcome });
       prompts.push({ created: clock, type: "idle" });
@@ -1104,6 +1135,10 @@ describe("any order of events", () => {
           tick(20);
           history.expect("s");
           note("button joins");
+          if (chance(0.3)) {
+            finishRun(true);
+            continue;
+          }
         }
         if (chance(0.6)) spend();
         else finishRun();
