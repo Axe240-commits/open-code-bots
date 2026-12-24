@@ -810,6 +810,42 @@ describe("findings of review 100", () => {
     expect([w.log, w.items.length]).toEqual([["create auto-1"], what === "deleted" ? 0 : 1]);
   });
 
+  it("does not bring back what the user has deleted after it could not be taken away (K196)", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unprepared = true;
+    w.fail.delete = () => true;
+    await r.reconcile();
+    w.items = [];
+    Object.assign(w, { unprepared: false, fail: {} });
+    await r.reconcile();
+    expect([r.list()[0]!.status, w.log]).toEqual(["missing", ["create auto-1"]]);
+  });
+
+  it("brings back what it has taken away although the proof came late", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unprepared = true;
+    w.beforeDelete = async () => void (w.fail.list = true);
+    await r.reconcile();
+    expect([w.items, r.list()[0]!.status]).toEqual([[], "error"]);
+    Object.assign(w, { unprepared: false, beforeDelete: null, fail: {} });
+    await r.reconcile();
+    expect([r.list()[0]!.status, w.items.length]).toEqual(["active", 1]);
+  });
+
+  it("also takes away an automation that the host does not list (W251)", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unlisted = ["auto-1"];
+    w.unprepared = true;
+    await r.reconcile();
+    expect(w.items).toEqual([]);
+  });
+
   it("leaves a paused automation alone, which does not run anyway", async () => {
     const w = world();
     const r = await w.start();

@@ -432,6 +432,15 @@ describe("routines of teams", () => {
     expect(live()).toEqual([]);
   }, 20_000);
 
+  it("lets nothing write to a chat that belongs to something else by now (K195)", async () => {
+    const { id, team } = await setUp();
+    h!.sessions.get(team.sessionID!)!.metadata = { agentSidebarTeamId: "team-fremd" };
+    await h!.rpc("saveRoutine", { teamId: id, routine: routine("Zweite") });
+    expect(live()).toEqual([]);
+    expect((await teamNow(id)).routines.map((item) => item.status)).toEqual(["error", "error"]);
+    expect(h!.sessions.get(team.sessionID!)!.metadata).toEqual({ agentSidebarTeamId: "team-fremd" });
+  });
+
   it("keeps the routine when only a look at a chat that is ready fails", async () => {
     const { id, team } = await setUp();
     h!.failNextSessionGet(team.sessionID!, new Error("Kurz weg"));

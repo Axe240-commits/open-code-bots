@@ -7333,7 +7333,11 @@ export default Plugin.define({
           if (!sessionID) return false;
           const checked = await answered(() => readSessionInfoForOwnership(sessionID));
           if (!checked.exists || checked.info.time?.archived) return false;
-          if (!owns(checked.info)) throw new Error(say("Chat {{sessionID}} does not belong to this bot or team; the routine was not set up there.", { sessionID }));
+          if (!owns(checked.info)) {
+            const message = say("Chat {{sessionID}} does not belong to this bot or team; the routine was not set up there.", { sessionID });
+            // A team must not write there any longer. For a bot everything stays as it is until the conflict is settled (K100).
+            throw owner.teamId === null ? new Error(message) : new UnpreparedError(message);
+          }
           return true;
         };
         const team = owner.teamId === null ? undefined : teams.find((item) => item.id === owner.teamId);
@@ -7352,7 +7356,7 @@ export default Plugin.define({
             return hasErrorCode(error, "repair-open") ? error : new UnpreparedError(say("The team chat could not be prepared: {{error}}", { error: errorMessage(error) }));
           };
           const usable = await isUsable(team.sessionID, (session) => isTeamOwnSession(team.id, team.sessionID!, session)).catch((error: unknown) => {
-            throw isPrepared ? error : unprepared(error);
+            throw isPrepared || error instanceof UnpreparedError ? error : unprepared(error);
           });
           assertOpen();
           const sessionID = usable

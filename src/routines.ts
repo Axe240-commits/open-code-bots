@@ -177,6 +177,8 @@ export function createRoutines(options: RoutineOptions) {
   const states = new Map<string, RoutineState>();
   /** Why the automations of deleted routines are still there. */
   const removals = new Map<string, string>();
+  /** Automations whose deletion the host has confirmed. */
+  const taken = new Set<string>();
   /** The chat each routine was last set up for. */
   const targets = new Map<string, string>();
   let queue: Promise<unknown> = Promise.resolve();
@@ -332,9 +334,11 @@ export function createRoutines(options: RoutineOptions) {
       await ask(() => options.automations.delete(item.id)).catch((error: unknown) => {
         throw failed(error);
       });
+      taken.add(item.id);
     }
     // An answer alone is no proof.
     const after = await survey(id);
+    for (const item of after.own) taken.delete(item.id);
     if (after.own.some((item) => item.id !== kept?.id)) throw failed(say("The response of the host is unusable."));
     // Meanwhile it may have become something else, or be gone.
     if (kept && !after.own.some((item) => item.id === kept.id)) throw foreignError(kept.id);
@@ -342,17 +346,18 @@ export function createRoutines(options: RoutineOptions) {
 
   /** Takes the automation of a routine away until its chat is ready again. One that is paused does not run and stays. */
   async function suspend(id: string): Promise<void> {
-    const { own, hidden } = await survey(id);
-    if (own.length === 0) {
-      if (hidden.length > 0) throw new Error(say("The folder {{directory}} cannot be checked for an old automation of this routine.", { directory: hidden[0]!.directory }));
-      // Deleted by the user, or something else by now. Either way it must not come back by itself.
-      return;
+    const { own } = await survey(id);
+    if (own.length > 0 && own.every((item) => item.status === "paused")) return;
+    try {
+      // Also without one in the list: the host may leave out one that still runs.
+      await vacate(id);
+    } catch (error) {
+      // Taken away here, only the proof is missing.
+      if (own.length > 0 && own.every((item) => taken.has(item.id))) await change(id, { pending: true });
+      throw error;
     }
-    if (own.every((item) => item.status === "paused")) return;
-    // Noted first, or it would count as deleted by the user.
-    await change(id, { pending: true });
-    await vacate(id);
-    await change(id, { known: [] });
+    // It comes back only if it was taken away here, not if the user has deleted it or made it something else.
+    if (own.length > 0) await change(id, { known: [], pending: true });
   }
 
   type Target = Awaited<ReturnType<RoutineOptions["target"]>>;
