@@ -7,6 +7,15 @@ import { MESSAGES_DE } from "../src/messages.de.js";
 import { say, setServerLocale, withCallLocale } from "../src/server-i18n.js";
 import type { AgentView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "does not call an automation active when only its deletion is unconfirmed (W188, de)",
+  "does not call an automation active when only its deletion is unconfirmed (W188, en)",
+  "reports only the journal error when the automation was removed again (de)",
+  "reports only the journal error when the automation was removed again (en)",
+]);
 
 const placeholders = (text: string) => [...new Set(text.match(/\{\{\w+\}\}/g) ?? [])].sort();
 const isText = (node: ts.Node): node is ts.StringLiteralLike | ts.TemplateExpression =>

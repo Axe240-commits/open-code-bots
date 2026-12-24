@@ -4,6 +4,16 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K112 rejects missing/empty/null/non-string old snapshot IDs and allows the consistent positive case",
+  "K113 keeps the old routine active when restore-session compensation and repair persistence both fail",
+  "K114 startup recovery keeps the old active routine and creates no duplicate for conflicting own or unmarked matching automations",
+  "W152 writes parser-consistent intermediate routine journals and restarts each with matching host state",
+  "W153 checks multiple marker hits before closing a finalState journal",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

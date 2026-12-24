@@ -16,6 +16,7 @@ function world(content: unknown = null) {
     log: [] as string[],
     fail: {} as { list?: boolean; write?: boolean; create?: "before" | "after"; delete?: (id: string) => boolean },
     chat: "ses-1" as string | null,
+    hidden: false,
     stored: () => JSON.parse(w.disk!) as Record<string, any>,
     async start() {
       const routines = createRoutines({
@@ -25,9 +26,10 @@ function world(content: unknown = null) {
           w.disk = text;
         },
         automations: {
-          list: async () => {
-            if (w.fail.list) throw new Error("offline");
-            return structuredClone(w.items);
+          // Like the host: the global list leaves out a folder that is switched off, its own list fails.
+          list: async (directory) => {
+            if (w.fail.list || (w.hidden && directory)) throw new Error("offline");
+            return w.hidden ? [] : structuredClone(w.items);
           },
           create: async (input) => {
             if (w.fail.create === "before") throw new Error("refused");
@@ -39,11 +41,13 @@ function world(content: unknown = null) {
           },
           delete: async (id) => {
             if (w.fail.delete?.(id)) throw new Error("locked");
+            if (!w.items.some((item) => item.id === id)) return;
             w.items = w.items.filter((item) => item.id !== id);
             w.log.push(`delete ${id}`);
           },
         },
         target: async () => (w.chat ? { sessionID: w.chat, directory: "/work" } : null),
+        directory: () => "/work",
         changed: () => undefined,
         now: () => 1,
       });
@@ -150,6 +154,7 @@ describe("several routines", () => {
     await r.save(BOT, daily);
     w.fail.list = true;
     await r.save(BOT, hourly);
+    await r.reconcile();
     expect([w.log, r.list().map((item) => item.status)]).toEqual([["create auto-1"], ["error", "error"]]);
     w.fail = {};
     await r.reconcile();
@@ -184,6 +189,77 @@ describe("several routines", () => {
     expect([w.items, r.list()[0]!.enabled, r.list()[0]!.status]).toEqual([[], false, "off"]);
   });
 
+  it("does not bring back an automation the user has deleted until the routine is saved", async () => {
+    const w = world();
+    let r = await w.start();
+    const id = await r.save(BOT, daily);
+    w.items = [];
+    await r.refresh();
+    expect(r.list()[0]!.status).toBe("missing");
+    r = await w.start();
+    await r.reconcile();
+    expect([r.list()[0]!.status, w.items]).toEqual(["missing", []]);
+    await r.save(BOT, daily, id);
+    expect([r.list()[0]!.status, w.items.length, w.stored().removed]).toEqual(["active", 1, []]);
+  });
+
+  it("creates no second one while the folder is switched off, and removes it for certain", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.save(BOT, daily);
+    w.hidden = true;
+    await r.refresh();
+    expect(r.list()[0]!.status).toBe("active");
+    await r.reconcile();
+    expect([r.list()[0]!.status, w.items.length]).toEqual(["error", 1]);
+    await r.remove(BOT, id);
+    expect([w.items, w.stored().removed]).toEqual([[], []]);
+  });
+
+  it.each([true, false])("finishes a change that was cut off after the old automation was removed, taken over: %s", async (old) => {
+    const w = world();
+    let r = await w.start();
+    if (old) {
+      w.items.push(legacyAutomation("old"));
+      await r.takeOver([legacy("old")]);
+      await r.reconcile();
+    } else await r.save(BOT, daily);
+    w.fail.create = "before";
+    await r.save(BOT, { ...daily, prompt: "Neu" }, r.list()[0]!.id);
+    expect([w.items, r.list()[0]!.status]).toEqual([[], "error"]);
+    w.fail = {};
+    r = await w.start();
+    await r.reconcile();
+    expect([w.items.map((item) => item.action.prompt), r.list()[0]!.status, w.stored().removed]).toEqual([["Neu"], "active", []]);
+  });
+
+  it("keeps an old automation in mind that could not be removed yet", async () => {
+    const w = world();
+    w.items.push(legacyAutomation("old"));
+    let r = await w.start();
+    await r.takeOver([legacy("old")]);
+    await r.reconcile();
+    w.fail.delete = () => true;
+    await r.save(BOT, { ...daily, prompt: "Neu" }, r.list()[0]!.id);
+    expect([r.list()[0]!.status, r.isUnfinished(), w.items.length]).toEqual(["error", true, 1]);
+    w.fail = {};
+    r = await w.start();
+    await r.reconcile();
+    expect([w.items.map((item) => item.action.prompt), r.isUnfinished()]).toEqual([["Neu"], false]);
+  });
+
+  it("shows what the user does with the automation and which chat it belongs to", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.save(BOT, daily);
+    w.items[0]!.status = "paused";
+    w.items[0]!.lastOutcome = "fired";
+    await r.refresh();
+    expect(r.list()[0]).toMatchObject({ status: "paused", lastOutcome: "fired" });
+    expect(r.moved(() => "ses-1")).toEqual([]);
+    expect(r.moved(() => "ses-2")).toEqual([BOT]);
+  });
+
   it("changes nothing when it cannot be stored", async () => {
     const w = world();
     const r = await w.start();
@@ -214,7 +290,7 @@ describe("taking over the single routine", () => {
     await r.takeOver([legacy("old")]);
     await r.reconcile();
     expect(w.log).toEqual([]);
-    expect(r.list(BOT)).toMatchObject([{ name: "Agent-Routine: A", ...{ trigger: daily.trigger, prompt: daily.prompt }, status: "active", automationId: "old" }]);
+    expect(r.list(BOT)).toMatchObject([{ name: "Agent-Routine: A", trigger: daily.trigger, prompt: daily.prompt, status: "active", automationId: "old" }]);
   });
 
   it.each([

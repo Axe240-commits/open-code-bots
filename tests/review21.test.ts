@@ -4,6 +4,17 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K104 restores the old routine after a failed agents.json persist with archived session",
+  "K105 validates direct replacement IDs against the creation marker and nested baseline IDs",
+  "K106 keeps old routines out of a permanently disabled state when a pending marker blocks recovery or routine-save rollback",
+  "K107 keeps the replacement session and ownership proof when restoration automation outcome is unconfirmed",
+  "W141 checks recoveredOldAutomationId, finalState marker and completed provenance",
+  "W143 detects mixed-status duplicate markers and conflicting direct/listed session candidates",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

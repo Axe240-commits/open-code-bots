@@ -3,6 +3,15 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K74 performs complete preflight before file restoration or host deletion",
+  "W102 hydrates the host automation name for active and paused legacy routines before rename",
+  "W104 treats done automation status as unknown blocking and accepts a journalized missing target session",
+  "W105 never adopts or confirms a paused or done single matching automation",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

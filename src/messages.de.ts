@@ -911,8 +911,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "Es gibt keinen Chat, in den diese Routine schreiben könnte.",
   "The automation was not created.":
     "Die Automation wurde nicht angelegt.",
-  "The automations could not be compared: {{error}}":
-    "Die Automationen konnten nicht abgeglichen werden: {{error}}",
   "The trigger of the routine is invalid.":
     "Der Auslöser der Routine ist ungültig.",
   "The routine has no task.":

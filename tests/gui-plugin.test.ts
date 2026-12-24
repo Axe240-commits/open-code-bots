@@ -70,6 +70,7 @@ function agent(id: string, name: string): AgentView {
     customSkills: [],
     memory: "",
     routine: null,
+    routines: [],
     templateId: "blank",
     created: 1,
     updated: 1,

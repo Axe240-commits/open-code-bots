@@ -3,6 +3,14 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K30 does not delete an automation when its own journal step cannot be persisted",
+  "W78 adopts a legacy replacement automation using the current agent routine",
+  "does not persist an incomplete runtime repair record through a later save of another agent",
+]);
 
 let harness: Harness | undefined;
 afterEach(async () => {

@@ -37,6 +37,9 @@ export const Agents = Rpc.define({
     stopTeam: method,
     /** Recorded runs, newest first; optionally only those of one bot or team. */
     listRuns: method,
+    /** Adds a routine to a bot, or changes the one with `routineId`. */
+    saveRoutine: method,
+    removeRoutine: method,
     /** Limits of a bot or team and what it has used today. */
     getLimits: method,
     setLimits: method,

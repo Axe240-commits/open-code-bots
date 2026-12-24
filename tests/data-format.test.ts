@@ -4,6 +4,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Migration, MIGRATIONS, migrateData, unknownFields } from "../src/data-format.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "completes a routine journal whose record has unknown fields",
+]);
 
 const fixture = (name: string) => fs.readFile(path.resolve(import.meta.dirname, "fixtures", name), "utf8");
 

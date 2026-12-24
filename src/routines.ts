@@ -17,8 +17,8 @@ export type StoredRoutine = RoutineConfig &
   };
 
 export type RoutineState = {
-  /** `off`: switched off. `waiting`: not compared with the host yet. `error`: does not run, see `error`. */
-  status: "active" | "paused" | "done" | "off" | "waiting" | "error";
+  /** `off`: switched off. `waiting`: not compared with the host yet. `missing`: its automation was deleted elsewhere. */
+  status: "active" | "paused" | "done" | "off" | "waiting" | "missing" | "error";
   error: string | null;
   nextDueAt: unknown;
   lastRunAt: unknown;
@@ -41,14 +41,16 @@ export type RoutineOptions = {
   read: () => Promise<unknown | null>;
   write: (content: string) => Promise<void>;
   automations: {
-    /** All automations of the host. Rejects when the list is not complete. */
-    list: () => Promise<Automation[]>;
+    /** All automations of the host, those of this folder for certain. Rejects when that cannot be told. */
+    list: (directory?: string) => Promise<Automation[]>;
     create: (input: Record<string, unknown>) => Promise<unknown>;
     /** Resolves as well when the automation is gone already. */
     delete: (id: string) => Promise<void>;
   };
   /** The chat a routine writes to, with its folder; null when there is none. */
   target: (owner: RoutineOwner) => Promise<{ sessionID: string; directory: string } | null>;
+  /** The folder of that chat, without creating or changing anything. */
+  directory: (owner: RoutineOwner) => string | undefined;
   changed: () => void;
   now?: () => number;
 };
@@ -113,6 +115,8 @@ export function createRoutines(options: RoutineOptions) {
   let migrated: string[] = [];
   let broken: string | null = say("The routines are not loaded yet.");
   const states = new Map<string, RoutineState>();
+  /** The chat each routine was last set up for. */
+  const targets = new Map<string, string>();
   let queue: Promise<unknown> = Promise.resolve();
 
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
@@ -157,40 +161,58 @@ export function createRoutines(options: RoutineOptions) {
 
   const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-  /** Deletes automations and returns the list afterwards; only that proves that they are gone. */
-  async function clear(items: Automation[]): Promise<Automation[]> {
-    const failures: string[] = [];
-    for (const item of items) await options.automations.delete(item.id).catch((error: unknown) => void failures.push(textOf(error)));
-    const left = await options.automations.list();
-    if (items.some((item) => left.some((other) => other.id === item.id))) {
-      throw new Error(say("The old automation could not be removed: {{error}}", { error: failures[0] ?? say("The response of the host is unusable.") }));
+  /** Deletes automations. Only what the host confirms and no longer lists counts as gone. */
+  async function clear(items: Array<{ id: string }>, directory?: string): Promise<Automation[]> {
+    let failure: unknown = null;
+    for (const item of items) await options.automations.delete(item.id).catch((error: unknown) => void (failure ??= error));
+    const left = await options.automations.list(directory);
+    if (failure || items.some((item) => left.some((other) => other.id === item.id))) {
+      throw new Error(say("The old automation could not be removed: {{error}}", { error: failure ? textOf(failure) : say("The response of the host is unusable.") }));
     }
     return left;
   }
 
-  async function bringInLine(routine: StoredRoutine, before: Automation[]): Promise<Automation[]> {
-    let items = before;
-    const own = items.filter((item) => belongsTo(item, routine));
+  const change = (id: string, next: { automationId: string | null; enabled?: boolean }): StoredRoutine[] => routines.map((item) => (item.id === id ? { ...item, ...next } : item));
+
+  async function bringInLine(id: string): Promise<void> {
+    const routine = routines.find((item) => item.id === id)!;
     if (!routine.enabled) {
-      if (own.length > 0) items = await clear(own);
-      states.set(routine.id, stateOf("off"));
-      return items;
+      const own = (await options.automations.list()).filter((item) => belongsTo(item, routine));
+      const known = routine.automationId;
+      // The list leaves out folders that are switched off, so a known ID is deleted in any case.
+      const all = known && !own.some((item) => item.id === known) ? [...own, { id: known }] : own;
+      if (all.length > 0) await clear(all);
+      if (known) await store({ routines: change(id, { automationId: null }) });
+      targets.delete(id);
+      states.set(id, stateOf("off"));
+      return;
     }
     const target = await options.target(routine);
     if (!target) throw new Error(say("There is no chat this routine could write to."));
+    targets.set(id, target.sessionID);
+    const own = (await options.automations.list(target.directory)).filter((item) => belongsTo(item, routine));
+    if (own.length === 0 && routine.automationId) {
+      // Deleted by the user, or not known to the host any more. It comes back only when the routine is saved.
+      states.set(id, stateOf("missing"));
+      return;
+    }
     const right = own.filter((item) => matches(item, routine, target.sessionID));
     let kept = right.find((item) => item.id === routine.automationId) ?? right[0];
     const wrong = own.filter((item) => item !== kept);
     if (wrong.length > 0) {
       // A new automation would run at once, although the user has paused this routine.
-      if (!kept && wrong.every((item) => item.status === "paused")) {
-        await store({ routines: routines.map((item) => (item.id === routine.id ? { ...item, enabled: false } : item)) });
-        items = await clear(wrong);
-        states.set(routine.id, stateOf("off"));
-        return items;
-      }
+      const paused = !kept && wrong.every((item) => item.status === "paused");
+      // Automations without a marker are only known by their ID, so it is kept until they are gone.
+      const unmarked = wrong.filter((item) => markerOf(item) === undefined).map((item) => ({ id: item.id, automationId: item.id }));
+      await store({ routines: change(id, { automationId: kept?.id ?? null, ...(paused ? { enabled: false } : {}) }), removed: [...removed, ...unmarked] });
       // Removed first: the routine must never run twice.
-      items = await clear(wrong);
+      await clear(wrong, target.directory);
+      if (unmarked.length > 0) await store({ removed: removed.filter((entry) => !unmarked.some((item) => item.id === entry.id)) });
+      if (paused) {
+        targets.delete(id);
+        states.set(id, stateOf("off"));
+        return;
+      }
     }
     if (!kept) {
       let failure: unknown = null;
@@ -201,49 +223,52 @@ export function createRoutines(options: RoutineOptions) {
           name: routine.name,
           trigger: routine.trigger,
           action: { type: "prompt", prompt: routine.prompt, to: { session: target.sessionID } },
-          state: { [MARKER]: routine.id },
+          state: { [MARKER]: id },
         })
         .catch((error: unknown) => void (failure = error));
       // The list decides: an answer may get lost although the automation was created.
-      items = await options.automations.list();
-      const made = items.filter((item) => belongsTo(item, routine) && matches(item, routine, target.sessionID));
+      const made = (await options.automations.list(target.directory)).filter((item) => belongsTo(item, routine) && matches(item, routine, target.sessionID));
       if (made.length === 0) throw failure ?? new Error(say("The automation was not created."));
       kept = made[0]!;
-      if (made.length > 1) items = await clear(made.slice(1));
+      if (made.length > 1) await clear(made.slice(1), target.directory);
     }
-    const id = kept.id;
-    if (routine.automationId !== id) await store({ routines: routines.map((item) => (item.id === routine.id ? { ...item, automationId: id } : item)) });
-    states.set(routine.id, stateOf(kept.status === "paused" || kept.status === "done" ? kept.status : "active", null, kept));
-    return items;
+    if (routines.find((item) => item.id === id)!.automationId !== kept.id) await store({ routines: change(id, { automationId: kept.id }) });
+    states.set(id, stateFrom(kept));
   }
 
-  async function reconcile(): Promise<void> {
+  const stateFrom = (item: Automation) => stateOf(item.status === "paused" || item.status === "done" ? item.status : "active", null, item);
+
+  /** Runs `work` and tells when the states have changed. */
+  async function watched(work: () => Promise<void>): Promise<void> {
     const before = JSON.stringify([...states]);
-    try {
-      let items = await options.automations.list();
-      const gone = items.filter((item) => removed.some((entry) => belongsTo(item, entry)));
-      if (gone.length > 0) {
-        // One that cannot be removed now is tried again next time; it must not hold up the others.
-        items = await clear(gone).catch(() => options.automations.list());
-      }
-      const left = removed.filter((entry) => items.some((item) => belongsTo(item, entry)));
-      if (left.length !== removed.length) await store({ removed: left });
-      for (const { id } of [...routines]) {
-        const routine = routines.find((item) => item.id === id)!;
-        try {
-          items = await bringInLine(routine, items);
-        } catch (error) {
-          states.set(id, stateOf("error", textOf(error)));
-          items = await options.automations.list();
-        }
-      }
-    } catch (error) {
-      // Without the list nothing is certain, and nothing was changed on a guess.
-      for (const { id } of routines) if (states.get(id)?.status !== "error") states.set(id, stateOf("error", say("The automations could not be compared: {{error}}", { error: textOf(error) })));
-    }
-    for (const id of states.keys()) if (!routines.some((item) => item.id === id)) states.delete(id);
+    await work();
+    for (const map of [states, targets]) for (const id of map.keys()) if (!routines.some((item) => item.id === id)) map.delete(id);
     if (JSON.stringify([...states]) !== before) options.changed();
   }
+
+  const reconcile = (owner?: RoutineOwner) =>
+    watched(async () => {
+      for (const entry of removed) {
+        try {
+          const own = (await options.automations.list()).filter((item) => belongsTo(item, entry));
+          const known = entry.automationId;
+          const all = known && !own.some((item) => item.id === known) ? [...own, { id: known }] : own;
+          if (all.length > 0) await clear(all);
+          await store({ removed: removed.filter((item) => item !== entry) });
+        } catch {
+          // Tried again next time; it must not hold up the others.
+        }
+      }
+      for (const { id } of routines.filter((item) => !owner || isOwnedBy(item, owner))) {
+        try {
+          await bringInLine(id);
+        } catch (error) {
+          states.set(id, stateOf("error", textOf(error)));
+        }
+      }
+    });
+
+  const isOwnedBy = (routine: RoutineOwner, owner: RoutineOwner) => routine.agentId === owner.agentId && routine.teamId === owner.teamId;
 
   function check(config: RoutineConfig): RoutineConfig {
     if (!isTrigger(config.trigger)) throw new Error(say("The trigger of the routine is invalid."));
@@ -251,8 +276,6 @@ export function createRoutines(options: RoutineOptions) {
     const trigger = structuredClone(config.trigger);
     return { name: config.name.trim() || say("Routine"), enabled: config.enabled, trigger, prompt: config.prompt };
   }
-
-  const isOwnedBy = (routine: RoutineOwner, owner: RoutineOwner) => routine.agentId === owner.agentId && routine.teamId === owner.teamId;
 
   return {
     load: () =>
@@ -276,9 +299,14 @@ export function createRoutines(options: RoutineOptions) {
         const known = routines.find((item) => item.id === id && isOwnedBy(item, owner));
         if (id !== undefined && !known) throw new Error(say("This routine no longer exists."));
         if (!known && routines.filter((item) => isOwnedBy(item, owner)).length >= MAX_ROUTINES) throw new Error(say("There can be no more than {{count}} routines here.", { count: MAX_ROUTINES }));
-        const routine: StoredRoutine = known ? { ...known, ...checked } : { ...owner, id: `routine-${randomUUID()}`, created: now(), automationId: null, ...checked };
-        await store({ routines: known ? routines.map((item) => (item.id === id ? routine : item)) : [...routines, routine] });
-        await reconcile();
+        const again = known && states.get(known.id)?.status === "missing";
+        const routine: StoredRoutine = known ? { ...known, ...checked, ...(again ? { automationId: null } : {}) } : { ...owner, id: `routine-${randomUUID()}`, created: now(), automationId: null, ...checked };
+        await store({
+          routines: known ? routines.map((item) => (item.id === id ? routine : item)) : [...routines, routine],
+          // Should the missing one turn up again, there would be two.
+          ...(again ? { removed: [...removed, { id: known.automationId!, automationId: known.automationId }] } : {}),
+        });
+        await reconcile(owner);
         return routine.id;
       }),
     remove: (owner: RoutineOwner, id?: string): Promise<void> =>
@@ -288,7 +316,7 @@ export function createRoutines(options: RoutineOptions) {
         if (leaving.length === 0) return;
         // Remembered until the host confirms that their automations are gone.
         await store({ routines: routines.filter((item) => !leaving.includes(item)), removed: [...removed, ...leaving.map((item) => ({ id: item.id, automationId: item.automationId }))] });
-        await reconcile();
+        await reconcile(owner);
       }),
     /** Takes over the single routines from before the list, each exactly once. Their automations go on unchanged. */
     takeOver: (legacy: LegacyRoutine[]): Promise<void> =>
@@ -315,10 +343,41 @@ export function createRoutines(options: RoutineOptions) {
           migrated: [...migrated, ...fresh.map((item) => item.agentId)],
         });
       }),
-    reconcile: () =>
+    reconcile: (owner?: RoutineOwner) =>
       enqueue(async () => {
         assertUsable();
-        await reconcile();
+        await reconcile(owner);
       }),
+    /** Whether another comparison may help. */
+    isUnfinished: () => !broken && (removed.length > 0 || [...states.values()].some((item) => item.status === "error")),
+    /** Owners whose routines still write to another chat than the current one. */
+    moved: (current: (owner: RoutineOwner) => string | null): RoutineOwner[] => {
+      const owners = new Map<string, RoutineOwner>();
+      for (const item of routines) {
+        const target = targets.get(item.id);
+        if (target && target !== current(item)) owners.set(`${item.agentId}/${item.teamId}`, { agentId: item.agentId, teamId: item.teamId } as RoutineOwner);
+      }
+      return [...owners.values()];
+    },
+    /** Reads what became of the automations, for example when the user has paused one. Changes nothing. */
+    refresh: () =>
+      enqueue(() =>
+        watched(async () => {
+          if (broken || !routines.some((item) => item.enabled)) return;
+          const items = await options.automations.list().catch(() => null);
+          for (const routine of items ? routines : []) {
+            const status = states.get(routine.id)?.status;
+            if (!routine.enabled || !routine.automationId || !status || status === "error" || status === "waiting") continue;
+            const item = items!.find((other) => other.id === routine.automationId);
+            if (item) states.set(routine.id, stateFrom(item));
+            else if (status !== "missing") {
+              const directory = await options.directory(routine);
+              // Only a complete list proves that it is gone.
+              const complete = await options.automations.list(directory).catch(() => null);
+              if (complete && !complete.some((other) => belongsTo(other, routine))) states.set(routine.id, stateOf("missing"));
+            }
+          }
+        }),
+      ),
   };
 }

@@ -10,6 +10,8 @@ import { claimDataDirectory } from "./data-owner.js";
 import { createLimits, limitKey } from "./limits.js";
 import { createRunHistory, createStreamState, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
 import { createOpenRequests, type Listing } from "./open-requests.js";
+import { createRoutines, MAX_ROUTINES, type RoutineConfig, type RoutineOwner } from "./routines.js";
+import { singleRoutine } from "./single-routine.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
@@ -29,6 +31,7 @@ import type {
   ModelOption,
   PresetId,
   RepairView,
+  RoutineEntry,
   RoutineInput,
   RoutineView,
   Rule,
@@ -213,6 +216,8 @@ const TEAM_MEMBER_PERMISSIONS: Rule[] = [
 const MAX_DELEGATIONS_PER_CHAT = 8;
 /** How long the control center waits for the chat of a running run, in milliseconds. */
 const SESSION_ANSWER = 2_000;
+/** How long to wait before trying again to bring the routines in line with the host. */
+const ROUTINE_RETRY = 60_000;
 const LOOKUP_LIFETIME = 15_000;
 
 function customSkillGlobalId(agentID: string, skillID: string): string {
@@ -7251,7 +7256,10 @@ export default Plugin.define({
       },
       startedByRoutine: async (sessionID, owner, started) => {
         // Reading the whole chat is only worth it for bots that have a routine at all.
-        if (owner.kind !== "agent" || !getRecord(owner.agentId ?? undefined)?.routine?.automationId) return false;
+        if (owner.kind === "member") return false;
+        const target = owner.kind === "team" ? { agentId: null, teamId: owner.teamId! } : { agentId: owner.agentId!, teamId: null };
+        const single = owner.kind === "agent" && getRecord(owner.agentId ?? undefined)?.routine?.automationId;
+        if (!single && !routines.list(target).some((item) => item.automationId)) return false;
         const messages = messagesFromContext(await ctx.session.context({ sessionID }));
         // The host adds the prompt right after the start; later ones have joined the run or belong to the next.
         const since = messages.filter((message) => Number(message?.time?.created) >= started);
@@ -7264,6 +7272,155 @@ export default Plugin.define({
       changed: () => void pushChanged({ source: "runs" }),
       processStarted: Date.now() - process.uptime() * 1000,
     });
+    const routinesFile = (): string => path.join(dataDir(), "routines.json");
+    const agentOwner = (agentId: string): RoutineOwner => ({ agentId, teamId: null });
+    const chatOf = (owner: RoutineOwner) => (owner.teamId === null ? getRecord(owner.agentId) : teams.find((item) => item.id === owner.teamId));
+    const folderOf = (owner: RoutineOwner) => {
+      const chat = chatOf(owner);
+      return chat?.sessionDirectory || chat?.directory || ctx.location.directory;
+    };
+    const routines = createRoutines({
+      read: async () => {
+        await assertNoSymlinkEscape(dataDir(), routinesFile());
+        return (await readJsonFile(routinesFile(), "routines.json", true, () => readRegularFile(routinesFile(), MAX_RUNS_FILE))) ?? null;
+      },
+      write: async (content) => {
+        // The next core may already be using the file.
+        if (runsReleased) throw new Error(say("The bots are not active in this folder. Please restart OpenCode completely."));
+        await ensureDirs();
+        await assertNoSymlinkEscape(dataDir(), routinesFile());
+        await writeOwnedFile(routinesFile(), content);
+      },
+      automations: {
+        list: async (directory) => {
+          const items = new Map<string, Record<string, unknown> & { id: string }>();
+          // The global list leaves out folders that are switched off or gone; the list of such a folder fails.
+          for (const query of directory ? [undefined, { directory }] : [undefined]) {
+            const raw = (await ctx.experimental.automation.list(query)) as any;
+            const listed = Array.isArray(raw) ? raw : raw?.data;
+            // Not stricter: an automation of others in a format unknown here must not stop the routines.
+            if (!Array.isArray(listed) || listed.some((item) => typeof item?.id !== "string" || !item.id)) throw new Error(say("Invalid automation list"));
+            for (const item of listed) items.set(item.id, item);
+          }
+          return [...items.values()];
+        },
+        create: (input) => ctx.experimental.automation.create(input as Parameters<typeof ctx.experimental.automation.create>[0]),
+        delete: async (id) => {
+          try {
+            await ctx.experimental.automation.delete({ automationID: id } as Parameters<typeof ctx.experimental.automation.delete>[0]);
+          } catch (error) {
+            if (!isAutomationNotFoundError(error)) throw new Error(errorMessage(error));
+          }
+        },
+      },
+      target: async (owner) => {
+        await assertNoUnknownDeletionBase("agent");
+        await assertNoUnknownDeletionBase("team");
+        if (owner.teamId !== null) {
+          const team = teams.find((item) => item.id === owner.teamId);
+          return team ? { sessionID: await prepareTeamSession(team), directory: folderOf(owner) } : null;
+        }
+        const record = getRecord(owner.agentId);
+        if (!record) return null;
+        await assertNoOpenJournal(record.id);
+        return { sessionID: await ensureSession(record), directory: folderOf(owner) };
+      },
+      directory: folderOf,
+      changed: () => void (closed.aborted || pushChanged({ source: "routines" })),
+    });
+    let routinesTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Compares the routines with the host, and tries again later as long as something is left to do. Needs the lock. */
+    async function settleRoutines(work: () => Promise<unknown>): Promise<void> {
+      try {
+        await work();
+      } finally {
+        if (!routinesTimer && !closed.aborted && routines.isUnfinished()) {
+          routinesTimer = setTimeout(() => {
+            routinesTimer = null;
+            void withLock(() => settleRoutines(() => routines.reconcile())).catch(() => undefined);
+          }, ROUTINE_RETRY);
+          routinesTimer.unref?.();
+        }
+      }
+    }
+    /** Routines write to the current chat of their owner; call after anything that may have changed it. */
+    async function followChats(): Promise<void> {
+      const current = (owner: RoutineOwner) => chatOf(owner)?.sessionID ?? null;
+      if (loadError || routines.moved(current).length === 0) return;
+      await withLock(async () => {
+        for (const owner of routines.moved(current)) if (chatOf(owner)) await settleRoutines(() => routines.reconcile(owner));
+      });
+    }
+    /** Routines of bots and teams that are gone, also when the deletion was finished only by a restart. */
+    async function dropOrphanRoutines(): Promise<void> {
+      if (routines.error()) return;
+      for (const item of routines.list()) if (!chatOf(item) && !incompleteRecords.has(item.agentId ?? "")) await settleRoutines(() => routines.remove(item));
+    }
+    /** Moves the single routines from agents.json to the list. The old code finds nothing to manage afterwards. */
+    async function takeOverRoutines(): Promise<void> {
+      await routines.load();
+      if (singleRoutine.kept) return;
+      const open = await listOpenDeletionIntentsForMutation().catch(() => null);
+      const journals = await listRoutineJournals().catch(() => null);
+      if (routines.error() || !open || open.length > 0 || !journals) return;
+      const settled = records.filter((item) => item.routine && !incompleteRecords.has(item.id) && !journals.some((journal) => journal.agentId === item.id));
+      if (settled.length > 0) {
+        await routines.takeOver(settled.map((item) => ({ agentId: item.id, agentName: item.name, runPrompt: item.runPrompt, routine: item.routine! })));
+        for (const item of settled) item.routine = null;
+        // If this fails the next start does it again; what has been taken over is remembered.
+        await persist().catch(() => undefined);
+      }
+      await dropOrphanRoutines();
+    }
+    function routineEntries(record: AgentRecord): RoutineEntry[] {
+      return routines.list(agentOwner(record.id)).map((item) => ({
+        id: item.id,
+        name: item.name,
+        enabled: item.enabled,
+        trigger: item.trigger,
+        prompt: item.prompt,
+        automationId: item.automationId,
+        status: item.status,
+        error: item.error,
+        nextDueAt: toIso(item.nextDueAt),
+        lastRunAt: toIso(item.lastRunAt),
+        lastOutcome: item.lastOutcome ?? undefined,
+      }));
+    }
+    /** What a client sent, with everything filled in that may be left out. */
+    function routineConfig(raw: unknown, bot: { name: string; runPrompt: string }): RoutineConfig {
+      const routine = normalizeRoutine(raw, bot.runPrompt);
+      if (!routine) throw new Error(say("There is no routine."));
+      return { name: routine.name ?? `Agent-Routine: ${bot.name}`, enabled: routine.enabled, trigger: routine.trigger, prompt: routine.prompt || "Führe deine Aufgabe aus." };
+    }
+    /** Saves a bot; `added` are the routines of a new one. The editor so far knows only the first routine. */
+    async function saveBot(raw: unknown, id?: unknown, memoryBase?: unknown, added?: unknown[]): Promise<AgentView> {
+      const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const before = getRecord(id);
+      // Still with its single routine because of an open repair case.
+      if (before?.routine || singleRoutine.kept) return saveAgent(added ? { ...input, routine: added[0] ?? null } : raw, id, memoryBase);
+      const wanted = added ?? (input.routine ? [input.routine] : []);
+      const unusable = routines.error();
+      if (unusable && wanted.length > 0) throw new Error(unusable);
+      const saved = await saveAgent({ ...input, routine: null }, id, memoryBase);
+      const record = getRecord(saved.id)!;
+      const owner = agentOwner(record.id);
+      const first = before ? routines.list(owner)[0] : undefined;
+      await settleRoutines(async () => {
+        if (first && wanted.length === 0) return routines.remove(owner, first.id);
+        for (const item of wanted) {
+          const config = routineConfig(item, record);
+          if (first && !(item as RoutineInput).name) config.name = first.name;
+          const same = first && first.enabled === config.enabled && first.prompt === config.prompt && first.name === config.name && triggersEqual(first.trigger, config.trigger);
+          if (!same || first.status === "missing" || first.status === "error") await routines.save(owner, config, first?.id);
+        }
+      });
+      return agentView(record);
+    }
+    const importedRoutines = (data: { routine?: unknown; routines?: unknown }) => switchedOff(Array.isArray(data.routines) ? data.routines.slice(0, MAX_ROUTINES) : [data.routine]);
+    /** Copies and imports start with their routines switched off. */
+    const switchedOff = (items: unknown[]) => items.filter((item) => item && typeof item === "object").map((item) => ({ ...(item as object), enabled: false }));
+
     const subagents = createSubagentGuard({
       isBot: (agent) => !!getRecord(agent),
       name: (agent) => getRecord(agent)?.name ?? agent,
@@ -7786,7 +7943,22 @@ export default Plugin.define({
         repairTxId !== undefined
           ? repairTxId
           : unresolvedJournals.find((journal) => journal.agentId === record.id)?.txId ?? null;
-      let routine: RoutineView | null = null;
+      const own = routineEntries(record);
+      const first = own[0];
+      let routine: RoutineView | null = first
+        ? {
+            enabled: first.enabled,
+            trigger: first.trigger,
+            prompt: first.prompt,
+            name: first.name,
+            automationId: first.automationId,
+            status: first.status === "off" ? undefined : first.status === "error" || first.status === "waiting" ? "unknown" : first.status,
+            nextDueAt: first.nextDueAt,
+            lastRunAt: first.lastRunAt,
+            lastOutcome: first.lastOutcome,
+          }
+        : null;
+      // Not taken over yet, for example because of an open repair case.
       if (record.routine) {
         const automationID = record.routine.automationId ?? null;
         const lookup = automationID ? await queryAutomation(record, automationID) : { state: "missing" as const };
@@ -7812,6 +7984,7 @@ export default Plugin.define({
       const view: AgentView = {
         ...record,
         routine,
+        routines: own,
         memory,
         ...(repair ? { repairTxId: repair } : {}),
       } as AgentView;
@@ -10328,6 +10501,7 @@ Regeln:
         remainingDeletions === null || remainingDeletions.length > 0 || teamLeadJournals.size > 0,
       );
       await hydrateLegacyAutomationNames();
+      await takeOverRoutines();
       await syncStoredSkillFiles();
       await loadPendingDelegationCleanups();
       await retryPendingDelegationCleanups().catch(() => undefined);
@@ -10356,6 +10530,7 @@ Regeln:
         await loadState();
         if (!loadError) await reloadRuntime();
         await recordRuns();
+        if (!loadError && !routines.error()) await settleRoutines(() => routines.reconcile());
       });
 
     // Mark bot/team sessions with their emoji in the session title (visible in every client, incl. mobile).
@@ -11501,6 +11676,7 @@ Regeln für dich:
 
     const rpcHandlers: Record<string, (raw: any, callContext?: any) => Promise<Record<string, unknown>>> = {
       list: async (): Promise<Record<string, unknown>> => {
+        await routines.refresh();
         const agents: AgentView[] = [];
         const openJournals = await listRoutineJournals().catch(() => unresolvedJournals);
         const openByAgent = new Map(openJournals.map((journal) => [journal.agentId, journal.txId]));
@@ -11629,7 +11805,7 @@ Regeln für dich:
       save: (raw) =>
         withLock(async () => {
           const input = raw as { id?: string | null; input?: unknown; memoryBase?: unknown };
-          const view = await saveAgent(input?.input, input?.id ?? undefined, input?.memoryBase);
+          const view = await saveBot(input?.input, input?.id ?? undefined, input?.memoryBase);
           return view as unknown as Record<string, unknown>;
         }),
 
@@ -12542,6 +12718,8 @@ Regeln für dich:
           await clearDeletionIntent(intent).catch(() => undefined);
           memoryOperations.delete(record.id);
           activeMemorySaves.delete(record.id);
+          // If this fails, the next start does it.
+          await dropOrphanRoutines().catch(() => undefined);
           await reloadRuntime();
           await pushChanged({ id: record.id, removed: true });
           return {};
@@ -12560,9 +12738,9 @@ Regeln für dich:
             ...source,
             name: String(input?.name ?? "").trim() || `${source.name} (Kopie)`,
             memory,
-            routine: source.routine ? { ...source.routine, enabled: false } : null,
+            routine: null,
           };
-          const view = await saveAgent(copyInput);
+          const view = await saveBot(copyInput, undefined, undefined, switchedOff(source.routine ? [source.routine] : routines.list(agentOwner(source.id))));
           return view as unknown as Record<string, unknown>;
         }),
 
@@ -12678,6 +12856,7 @@ Regeln für dich:
             String(input?.prompt ?? "").trim() ||
             record.runPrompt ||
             record.routine?.prompt ||
+            routines.list(agentOwner(record.id))[0]?.prompt ||
             "Führe deine Aufgabe aus und berichte das Ergebnis.";
           await sendExpectedPrompt(sessionID, text, limitKey({ agentId: record.id, teamId: null }));
           await persist();
@@ -12727,6 +12906,30 @@ Regeln für dich:
         return { ...result, interrupted: stream.interrupted(), unreachable: await unreachableChats(result.runs) };
       },
 
+      saveRoutine: (raw) =>
+        withLock(async () => {
+          const input = raw as { agentId?: string; routineId?: string; routine?: unknown };
+          const record = getRecord(input?.agentId);
+          if (!record) throw new Error(say("Agent not found."));
+          await assertNoOpenJournal(record.id);
+          const owner = agentOwner(record.id);
+          let id = input.routineId || undefined;
+          await settleRoutines(async () => {
+            id = await routines.save(owner, routineConfig(input.routine, record), id);
+          });
+          return { id, agent: await agentView(record) };
+        }),
+
+      removeRoutine: (raw) =>
+        withLock(async () => {
+          const input = raw as { agentId?: string; routineId?: string };
+          const record = getRecord(input?.agentId);
+          if (!record) throw new Error(say("Agent not found."));
+          if (!input.routineId) throw new Error(say("This routine no longer exists."));
+          await settleRoutines(() => routines.remove(agentOwner(record.id), input.routineId));
+          return { agent: await agentView(record) };
+        }),
+
       getLimits: async (raw): Promise<Record<string, unknown>> => limits.get(limitTarget(raw)),
 
       setLimits: async (raw): Promise<Record<string, unknown>> => {
@@ -12761,7 +12964,8 @@ Regeln für dich:
         const record = getRecord(input?.id);
         if (!record) throw new Error(say("Agent not found."));
         const memory = await readMemory(record.id, true);
-        const agent: AgentInput = {
+        const exported = (record.routine ? [record.routine] : routines.list(agentOwner(record.id))).map(({ enabled, trigger, prompt, name }) => ({ enabled, trigger, prompt, name }));
+        const agent: AgentInput & { routines: RoutineInput[] } = {
           name: record.name,
           emoji: record.emoji,
           avatar: record.avatar ?? null,
@@ -12776,14 +12980,9 @@ Regeln für dich:
           skills: record.skills,
           customSkills: record.customSkills,
           memory,
-          routine: record.routine
-            ? {
-                enabled: record.routine.enabled,
-                trigger: record.routine.trigger,
-                prompt: record.routine.prompt,
-                name: record.routine.name,
-              }
-            : null,
+          // Older versions of the plugin read only this one.
+          routine: exported[0] ?? null,
+          routines: exported,
           templateId: record.templateId,
         };
         const payload: ExportPayload = {
@@ -12812,9 +13011,9 @@ Regeln für dich:
           const imported: AgentInput = {
             ...agentData,
             name: String(agentData.name),
-            routine: agentData.routine ? { ...agentData.routine, enabled: false } : null,
+            routine: null,
           };
-          const view = await saveAgent(imported);
+          const view = await saveBot(imported, undefined, undefined, importedRoutines(agentData));
           return view as unknown as Record<string, unknown>;
         }),
 
@@ -12842,9 +13041,9 @@ Regeln für dich:
           const imported: AgentInput = {
             ...agentData,
             name: String(agentData.name),
-            routine: agentData.routine ? { ...agentData.routine, enabled: false } : null,
+            routine: null,
           };
-          const view = await saveAgent(imported);
+          const view = await saveBot(imported, undefined, undefined, importedRoutines(agentData));
           return view as unknown as Record<string, unknown>;
         }),
 
@@ -13292,6 +13491,8 @@ Regeln für dich:
             intent.phase = "committed";
             await writeDeletionIntent(intent).catch(() => undefined);
             await clearDeletionIntent(intent).catch(() => undefined);
+            // If this fails, the next start does it.
+            await dropOrphanRoutines().catch(() => undefined);
             await pushChanged({ teamId: team.id, removed: true });
             return {};
           });
@@ -13467,10 +13668,12 @@ Regeln für dich:
               if (ownedElsewhere) await retryOwnership();
               assertLoaded();
             }
-            return await (handler as (raw: unknown, callContext: unknown) => Promise<Record<string, unknown>>)(
+            const result = await (handler as (raw: unknown, callContext: unknown) => Promise<Record<string, unknown>>)(
               raw,
               callContext,
             );
+            await followChats().catch(() => undefined);
+            return result;
           } catch (error) {
             return callContext.error(RPC_FAILURE, errorMessage(error), {});
           }
@@ -13481,7 +13684,9 @@ Regeln für dich:
 
     emitChanged = (data = {}) => registration.events.emit("changed", data);
     await recordRuns();
+    if (!loadError && !routines.error()) await withLock(() => settleRoutines(() => routines.reconcile())).catch(() => undefined);
     return async () => {
+      if (routinesTimer) clearTimeout(routinesTimer);
       // Events that have already arrived still get into the queue.
       await new Promise((resolve) => setImmediate(resolve));
       await Promise.all([limits.close(3_000), runHistory.close(3_000)]);

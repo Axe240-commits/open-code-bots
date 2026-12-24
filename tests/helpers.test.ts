@@ -33,6 +33,7 @@ function agent(overrides: Partial<AgentView> = {}): AgentView {
     customSkills: [],
     memory: "",
     routine: null,
+    routines: [],
     templateId: "blank",
     created: 0,
     updated: 0,

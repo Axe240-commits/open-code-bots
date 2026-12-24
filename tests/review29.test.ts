@@ -3,6 +3,15 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K137 keeps session, agent and journal when direct remove gets a contradictory delete-404",
+  "K138 aborts save before replacing an initially active automation that transiently disappears",
+  "K139 treats status/code/cause contradictions after actual create as unconfirmed",
+  "K140 restores pending memory rollback from the durable journal before routine recovery",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

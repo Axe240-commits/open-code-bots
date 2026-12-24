@@ -3,6 +3,14 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K134 treats response/validation/conflict error codes after create as unconfirmed",
+  "K135 save does not absorb a reappearing original automation into the new baseline",
+  "K136 direct remove aborts before session deletion when an initially active automation then disappears from lists",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

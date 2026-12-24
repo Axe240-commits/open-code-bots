@@ -3,6 +3,18 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "H59 checks K78 variants with a present agent and complete snapshots",
+  "K90 compensates ownership-write failures for newChat, ensureSession and routine save, and keeps a durable session repair",
+  "K90 keeps a durable repair when routine save ownership and cleanup both fail, and restores a missing old session without leaking a session",
+  "K91 rejects a differing old journal routine when agentSnapshot is missing, with per-field variants and a positive control",
+  "K93 treats conflicting/synthetic ownership proofs as unusable and shows conflicts as repairs",
+  "W120 rejects malformed prompt/trigger payloads without String coercion and accepts valid code/shell/prompt variants",
+  "W122 validates malformed create responses, recovers through safe lookup, and keeps a journal on inconclusive outcomes",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

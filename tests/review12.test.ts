@@ -3,6 +3,16 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K57 preserves previous chats for a legacy replacement-id-only journal and detects a conflicting active automation",
+  "K58 keeps a new agent with memory/skills out of regular persistence through foreign saves and restarts",
+  "K59 keeps the journal open when automation creation is ambiguous and the confirmation list fails",
+  "K60 rejects routine recovery and removal when any expected automation criterion differs",
+  "W89 marks a successful routine journal completed so a failed removal does not block after restart",
+]);
 
 let _harness: Harness | undefined;
 const activeHarnesses = new Set<Harness>();

@@ -3,6 +3,15 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K35 survives failed journal update and failed compensation cleanup during old routine recovery",
+  "W70A does not persist an incomplete agent when the routine journal update and compensation fail",
+  "W70B keeps on-disk agent, skills and memory old when skill rollback precedes failed automation cleanup",
+  "recreates a confirmed deleted automation from the durable deletion snapshot after restart",
+]);
 
 let harness: Harness | undefined;
 afterEach(async () => {

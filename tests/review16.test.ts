@@ -3,6 +3,18 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K84 rejects a differing replacement routine even with missing old snapshot on a present agent",
+  "K85 rejects a confirmed deletion while the original automation still exists, including paused, and accepts truly missing",
+  "K86 keeps the repair journal when a failed deletion leaves an active routine on a deleted session",
+  "K87 requires durable proof for missing target sessions and rejects incomplete session-step fields",
+  "K88 rejects malformed automation list entries and duplicate/conflicting IDs",
+  "W115 blocks legacy persistence, skill sync and delegation tool under open repair locks",
+  "W116 displays unknown status and blocks invalid-status automations without coercion",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

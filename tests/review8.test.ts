@@ -3,6 +3,15 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "keeps an incomplete new agent in an open journal when skill and automation cleanup both fail (W62)",
+  "keeps the recreated session and automation across repeated startup persist failures and later saves",
+  "persists the replacement automation and actual session across repeated persist failures",
+  "refuses to delete an agent with a paused routine without touching anything",
+]);
 
 let harness: Harness | undefined;
 afterEach(async () => {

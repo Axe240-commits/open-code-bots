@@ -3,6 +3,16 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K116 keeps a foreign automation when recoveredOldAutomationId is inconsistent and accepts a consistent restored state",
+  "K117 keeps the old active routine after an owner write failure, failed removal and successfully saved repair",
+  "K118 keeps a newly created agent journal open for unmarked, wrong-marker or contradictory recorded automation IDs",
+  "W158 newChat rollback writes only parser-consistent journal states",
+  "W160 updates the complete new snapshot before adopting a marker-found automation and completes after restart",
+]);
 
 const activeHarnesses = new Set<Harness>();
 const reservedByHarness = new WeakMap<Harness, { sessions: string[]; automations: string[] }>();

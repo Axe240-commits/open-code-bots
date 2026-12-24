@@ -3,6 +3,15 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { keepSingleRoutine } from "./single-routine.js";
+
+// The code for the single routine from before the list; see src/single-routine.ts.
+keepSingleRoutine([
+  "K50 accepts a legacy journal with only the replacement automation id when owner and signature match",
+  "creates a restored old routine automation with the journaled original agent name after a rename",
+  "does not adopt a legacy replacement automation with a foreign session or wrong signature",
+  "keeps the early incomplete save journal open with old memory, skills and permissions after restart",
+]);
 
 let harness: Harness | undefined;
 afterEach(async () => {

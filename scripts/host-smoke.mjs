@@ -202,7 +202,7 @@ try {
     assert.equal(list.length, 1);
     assert.equal(list[0].id, bot.routine.automationId);
     assert.deepEqual(targets(list), [bot.sessionID]);
-    assert.match(list[0].state.agentSidebarCreateId, /^aut-create-/);
+    assert.equal(list[0].state.agentSidebarRoutine, bot.routines[0].id);
     assert.ok(await sessionExists(bot.sessionID));
     chats.push(bot.sessionID);
   });
@@ -223,6 +223,23 @@ try {
     assert.deepEqual(targets(await automations()), [result.sessionID]);
     assert.deepEqual((await rpc("listChats", { id: bot.id })).chats.map((item) => item.id), chats);
     chats.push(result.sessionID);
+  });
+
+  await step("Zweite Routine: eigene Automation, zieht mit um, übersteht den Neustart, lässt sich einzeln entfernen", async () => {
+    const { id, agent } = await rpc("saveRoutine", { agentId: bot.id, routine: { ...routine("Zweite"), name: "Zweite" } });
+    assert.deepEqual(agent.routines.map((item) => [item.prompt, item.status]), [["Neu", "active"], ["Zweite", "active"]]);
+    const { sessionID } = await rpc("newChat", { id: bot.id });
+    chats.push(sessionID);
+    assert.deepEqual(targets(await automations()), [sessionID, sessionID]);
+    const ids = (await automations()).map((item) => item.id).sort();
+    await stop();
+    await start();
+    assert.deepEqual((await automations()).map((item) => item.id).sort(), ids);
+    bot = await view(bot.id);
+    assert.deepEqual(bot.routines.map((item) => item.status), ["active", "active"]);
+    assert.ok(bot.routines.every((item) => item.nextDueAt), JSON.stringify(bot.routines));
+    bot = (await rpc("removeRoutine", { agentId: bot.id, routineId: id })).agent;
+    assert.deepEqual((await automations()).map((item) => item.action.prompt), ["Neu"]);
   });
 
   await step("Memory-Konflikt wird erkannt", async () => {
@@ -266,12 +283,16 @@ try {
     assert.equal((await rpc("teamSession", { id: team.id })).sessionID, teamSession);
   });
 
-  await step("Absturz nach der Löschung stellt die alte Routine genau einmal wieder her (K153)", async () => {
+  await step("Absturz nach der Löschung stellt die alte Routine genau einmal wieder her (K153) und übernimmt sie in die Liste", async () => {
     const old = await view(bot.id);
     const [live] = await automations();
     await stop();
     const stored = JSON.parse(await fs.readFile(path.join(pluginData, "agents.json"), "utf8"));
     const record = stored.agents.find((item) => item.id === bot.id);
+    // Der Stand von vor der Liste: eine einzelne Routine in agents.json.
+    const listed = JSON.parse(await fs.readFile(path.join(pluginData, "routines.json"), "utf8")).routines.find((item) => item.agentId === bot.id);
+    assert.equal(record.routine, null);
+    record.routine = { enabled: true, trigger: listed.trigger, prompt: listed.prompt, automationId: live.id, automationName: live.name };
     const snapshot = {
       sessionID: record.sessionID,
       sessionDirectory: record.sessionDirectory,
@@ -285,6 +306,8 @@ try {
     const removed = await request("DELETE", `/api/experimental/automation/${live.id}`);
     assert.ok(removed.status < 300, `Automation löschen: HTTP ${removed.status}`);
     await stop();
+    await fs.rm(path.join(pluginData, "routines.json"));
+    await fs.writeFile(path.join(pluginData, "agents.json"), JSON.stringify(stored));
     await fs.writeFile(
       path.join(pluginData, "routine-journals", `${txId}.json`),
       JSON.stringify({
@@ -309,6 +332,15 @@ try {
     assert.equal(list[0].id, bot.routine.automationId);
     assert.notEqual(list[0].id, live.id);
     assert.equal(list[0].action.prompt, old.routine.prompt);
+    // Angelegt vom alten Code, also ohne Kennung der Liste, und trotzdem übernommen.
+    assert.match(list[0].state.agentSidebarCreateId, /^aut-create-/);
+    const saved = JSON.parse(await fs.readFile(path.join(pluginData, "agents.json"), "utf8")).agents.find((item) => item.id === bot.id);
+    assert.equal(saved.routine, null);
+    await stop();
+    await start();
+    bot = await view(bot.id);
+    assert.deepEqual(bot.routines.map((item) => [item.automationId, item.status]), [[list[0].id, "active"]]);
+    assert.deepEqual((await automations()).map((item) => item.id), [list[0].id]);
     assert.deepEqual(await fs.readdir(path.join(pluginData, "routine-journals")), []);
   });
 
@@ -553,7 +585,7 @@ try {
     // Auch ein Lauf ändert die Kennung nicht; daran erkennt das Plugin seine Automationen wieder.
     const ran = (await automations()).find((item) => item.id === automation.id);
     assert.ok(ran.lastRunAt, JSON.stringify(ran));
-    assert.match(ran.state.agentSidebarCreateId, /^aut-create-/);
+    assert.match(ran.state.agentSidebarRoutine, /^routine-/);
     assert.deepEqual(ran.state, automation.state);
     await rpc("run", { id: runner.id, prompt: "FEHLER" });
     const { error } = await waitForRun(runner.id, 4, "failed");
