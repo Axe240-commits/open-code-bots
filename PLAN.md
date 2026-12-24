@@ -268,10 +268,10 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 - [x] Verfügbare OpenCode-APIs prüfen: Integrationen/MCP-Verwaltung, Session-Event-Streams, `permission.reply`, Session-Kosten/Tokens, Automation-Event-Trigger, Server-/Remote-Zugriff.
 - [x] Ergebnisse als kurze API-Notiz in `docs/` festhalten: [docs/OPENCODE-API.md](docs/OPENCODE-API.md), mit vier offenen Punkten, die vor der jeweiligen Nutzung zu testen sind.
-- [ ] Versionsfeld auswerten und Migrationen versionieren: `agents.json` und `teams.json` tragen bereits `version: 1`; offen sind Versionsprüfung, Ablehnung/Migration unbekannter Versionen und die Versionierung neuer Dateien wie `runs.json`.
-- [ ] Migration für bestehende Dateien: neue Felder optional mit Defaults, unbekannte Felder erhalten, bestehende `version: 1`-Daten ohne Verlust übernehmen.
-- [ ] Migrations-Fixtures und Tests für Version 1 → 2.
-- [ ] Backup/Restore-Konzept: automatische Sicherung vor Migration, manuelles Wiederherstellen dokumentiert.
+- [x] Versionsfeld auswerten und Migrationen versionieren: neuere oder ungültige Versionen sperren die Bots, ältere werden umgestellt; Regeln, auch für neue Dateien wie `runs.json`, in [docs/DATA-FORMAT.md](docs/DATA-FORMAT.md).
+- [x] Migration für bestehende Dateien: neue Felder optional mit Defaults, unbekannte Felder erhalten, bestehende `version: 1`-Daten ohne Verlust übernehmen.
+- [x] Migrations-Fixtures und Tests für Version 0 → 1 (echter Start) und 1 → 2 (mit einer Beispiel-Migration; Version 2 gibt es erst, wenn ein Goal sie braucht).
+- [x] Backup/Restore-Konzept: automatische Sicherung vor Migration, manuelles Wiederherstellen dokumentiert.
 - [ ] Reparaturpfad für beschädigte Dateien: klare Fehlermeldung, Export der Rohdatei, kein Überschreiben.
 
 **Fertig, wenn:** Bestandsdaten werden nachweislich korrekt migriert; ein Fehlerfall führt zu einer verständlichen Meldung und blockiert Schreibvorgänge.

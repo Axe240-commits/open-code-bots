@@ -5,6 +5,7 @@ import path from "node:path";
 import { Plugin } from "@opencode/plugin";
 import { buildAgentPermissions, DEFAULT_CUSTOM_PERMISSIONS, isSafeSkillID, presetGuardsSecrets, redactSecretGrepResult, secretFilePathEffect, secretGrepSelectionEffect } from "./permissions.js";
 import { Agents, RPC_FAILURE } from "./rpc.js";
+import { currentVersion, type DataFileName, dataVersion, isDataFile, migrateData, unknownFields } from "./data-format.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
@@ -1192,6 +1193,9 @@ export default Plugin.define({
     };
     const teamLeadJournals = new Map<string, TeamLeadJournal>();
     const storedTeamRaw = new Map<string, unknown>();
+    /** Fields this version does not know, by record ID; the key "" holds those of the file itself. */
+    const unknownAgentFields = new Map<string, Record<string, unknown>>();
+    const unknownTeamFields = new Map<string, Record<string, unknown>>();
     const teamLeadJournalsFile = (): string => safePath(dataDir(), "team-lead-journals.json");
 
     async function loadTeamLeadJournals(): Promise<void> {
@@ -4674,7 +4678,11 @@ export default Plugin.define({
       await assertNoSymlinkEscape(dataDir(), dataFile());
       await assertNoUnknownDeletionBase("agent");
       // W39: memory lives only in memory/<id>.md, never inside agents.json.
-      const payload = { version: 1, agents: records.map((record) => withoutMemory(record)) };
+      const payload = {
+        ...unknownAgentFields.get(""),
+        version: currentVersion("agents.json"),
+        agents: records.map((record) => ({ ...unknownAgentFields.get(record.id), ...withoutMemory(record) })),
+      };
       await writeOwnedFile(dataFile(), JSON.stringify(payload, null, 2));
       persistedAgentSessions.clear();
       for (const record of records) {
@@ -4694,9 +4702,9 @@ export default Plugin.define({
         team.id !== options.allowLeadJournalTeamId &&
         storedTeamRaw.has(team.id)
           ? JSON.parse(JSON.stringify(storedTeamRaw.get(team.id)))
-          : team,
+          : { ...unknownTeamFields.get(team.id), ...team },
       );
-      const payload = { version: 1, teams: persistedTeams };
+      const payload = { ...unknownTeamFields.get(""), version: currentVersion("teams.json"), teams: persistedTeams };
       await writeOwnedFile(teamsFile(), JSON.stringify(payload, null, 2));
       // K94: the raw cache must reflect the atomically written file, otherwise later saves
       // could resurrect an older state of the same team.
@@ -5392,10 +5400,66 @@ export default Plugin.define({
       }
       // K159: the records and the content they are compared with come from the same read.
       if (track) knownContents.set(file, text);
+      let parsed: unknown;
       try {
-        return JSON.parse(text) as unknown;
+        parsed = JSON.parse(text);
       } catch (error) {
         throw new Error(say("{{label}} does not contain valid JSON: {{error}}", { label, error: errorMessage(error) }));
+      }
+      if (isDataFile(label)) dataVersion(label, parsed);
+      return parsed;
+    }
+
+    /**
+     * Checks the versions and migrates older files before anything else reads or writes them.
+     * Unreadable or damaged files stay untouched; loading them reports the reason.
+     */
+    async function migrateDataFiles(): Promise<void> {
+      await ensureDirs();
+      const outdated: Array<{ label: DataFileName; file: string; original: Buffer; from: number; migrated: unknown }> = [];
+      for (const label of ["agents.json", "teams.json"] as const) {
+        const file = label === "agents.json" ? dataFile() : teamsFile();
+        await assertNoSymlinkEscape(dataDir(), file);
+        let original: Buffer;
+        let raw: unknown;
+        try {
+          original = await fs.readFile(file);
+          raw = JSON.parse(original.toString("utf8"));
+        } catch {
+          continue;
+        }
+        const from = dataVersion(label, raw);
+        if (from === currentVersion(label)) continue;
+        try {
+          const migrated = migrateData(label, raw);
+          if (label === "agents.json") validateAgentPayload(migrated);
+          else validateTeamPayload(migrated);
+          outdated.push({ label, file, original, from, migrated });
+        } catch {
+          continue;
+        }
+      }
+      if (outdated.length === 0) return;
+      // Every backup exists before the first file changes.
+      const backups = path.join(dataDir(), "backups");
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      for (const { label, original, from } of outdated) {
+        try {
+          await assertNoSymlinkEscape(dataDir(), backups);
+          await fs.mkdir(backups, { recursive: true });
+          const target = path.join(backups, `${path.basename(label, ".json")}-v${from}-${stamp}-${randomSuffix()}.json`);
+          await fs.writeFile(target, original, { flag: "wx" });
+          if (!(await fs.readFile(target)).equals(original)) throw new Error(say("the backup differs from the original"));
+        } catch (error) {
+          throw new Error(say("{{label}} could not be backed up before the update of its format. Nothing was changed: {{error}}", { label, error: errorMessage(error) }));
+        }
+      }
+      for (const { label, file, migrated } of outdated) {
+        try {
+          await writeFileAtomic(file, JSON.stringify(migrated, null, 2));
+        } catch (error) {
+          throw new Error(say("{{label}} could not be updated to the new format; the original is still in place: {{error}}", { label, error: errorMessage(error) }));
+        }
       }
     }
 
@@ -5405,6 +5469,7 @@ export default Plugin.define({
       const raw = await readJsonFile(teamsFile(), "teams.json", true);
       if (raw === undefined) {
         teams = [];
+        unknownTeamFields.clear();
         return;
       }
       let validated: TeamRecord[];
@@ -5438,6 +5503,8 @@ export default Plugin.define({
       } catch {
         preserveUnknownMemberships = true;
       }
+      unknownTeamFields.clear();
+      unknownTeamFields.set("", unknownFields(raw, { version: 1, teams: [] }));
       const loaded: TeamRecord[] = [];
       for (let index = 0; index < validated.length; index++) {
         const input = validated[index];
@@ -5473,6 +5540,7 @@ export default Plugin.define({
           sessionID: typeof input.sessionID === "string" ? input.sessionID : null,
           sessionDirectory: typeof input.sessionDirectory === "string" ? input.sessionDirectory : null,
         });
+        unknownTeamFields.set(input.id, unknownFields(input, loaded[loaded.length - 1]));
       }
       teams = loaded;
       persistedTeamSessions.clear();
@@ -5907,6 +5975,7 @@ export default Plugin.define({
       memoryOperations.clear();
       activeMemorySaves.clear();
       incompleteRecords.clear();
+      unknownAgentFields.clear();
       const raw = await readJsonFile(dataFile(), "agents.json", true);
       const loaded: AgentRecord[] = [];
       if (raw !== undefined) {
@@ -5919,6 +5988,7 @@ export default Plugin.define({
           throw new Error(say("agents.json has an invalid format (the agent list is missing)."));
         }
 
+        unknownAgentFields.set("", unknownFields(raw, { version: 1, agents: [] }));
         const seen = new Set<string>();
         for (let index = 0; index < list.length; index++) {
           const item = list[index];
@@ -5932,6 +6002,7 @@ export default Plugin.define({
           if (seen.has(input.id)) throw new Error(say("agents.json: duplicate agent ID “{{id}}”.", { id: input.id }));
           seen.add(input.id);
           const record = hydrateStoredRecord(item);
+          unknownAgentFields.set(record.id, unknownFields(item, record, ["memory"]));
           await readMemory(record.id, true);
           loaded.push(record);
         }
@@ -9887,6 +9958,7 @@ Regeln:
       if (foreign) {
         throw new Error(say("Another OpenCode process is already managing the bots. Please continue there, or quit it and try again."));
       }
+      await migrateDataFiles();
       await loadSessionOwners();
       await loadSessionRepairs();
       await loadPendingSessionCreations();

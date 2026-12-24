@@ -854,4 +854,14 @@ export const MESSAGES_DE: Record<string, string> = {
     "{{value}} wurde außerhalb dieser OpenCode-Instanz geändert; nichts wurde überschrieben. Bitte OpenCode vollständig neu starten.",
   "“{{normalized_name}}” has an open routine repair case ({{pending_txId}}, agent {{pending_agentId}}). Please restart OpenCode so that it can be resolved – creating it again could otherwise produce duplicate agents or automations.":
     "Für „{{normalized_name}}“ gibt es einen offenen Routine-Reparaturfall ({{pending_txId}}, Agent {{pending_agentId}}). Bitte starte OpenCode neu, damit er abgeglichen wird – ein erneutes Anlegen könnte sonst doppelte Agenten oder Automationen erzeugen.",
+  "{{label}} has an invalid version number. Nothing was changed.":
+    "{{label}} hat eine ungültige Versionsnummer. Es wurde nichts verändert.",
+  "{{label}} was written by a newer version of this plugin (data version {{found}}, supported up to {{supported}}). Nothing was changed. Please update the plugin.":
+    "{{label}} stammt aus einer neueren Version dieses Plugins (Datenversion {{found}}, unterstützt bis {{supported}}). Es wurde nichts verändert. Bitte das Plugin aktualisieren.",
+  "{{label}} could not be backed up before the update of its format. Nothing was changed: {{error}}":
+    "{{label}} konnte vor der Umstellung auf das neue Format nicht gesichert werden. Es wurde nichts verändert: {{error}}",
+  "{{label}} could not be updated to the new format; the original is still in place: {{error}}":
+    "{{label}} konnte nicht auf das neue Format umgestellt werden; das Original ist unverändert vorhanden: {{error}}",
+  "the backup differs from the original":
+    "die Sicherung weicht vom Original ab",
 };

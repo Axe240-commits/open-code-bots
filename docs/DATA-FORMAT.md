@@ -1,0 +1,35 @@
+# Datenformat, Migration und Wiederherstellung
+
+Gilt für `agents.json` und `teams.json` in `~/.config/opencode/agent-sidebar/`. Umsetzung: `src/data-format.ts`, `migrateDataFiles` in `src/index.ts`, Tests: `tests/data-format.test.ts`.
+
+## Versionen
+
+| Version | Inhalt |
+| --- | --- |
+| 0 | Altbestand ohne `version`: reine Liste oder Objekt mit `agents` bzw. `teams` |
+| 1 | aktuell: `{ "version": 1, "agents": [...] }` bzw. `"teams"` |
+
+Beim Start prüft das Plugin beide Dateien, bevor es Bestandsdaten verändert:
+
+- **Aktuelle Version:** nichts passiert.
+- **Ältere Version:** Zuerst werden alle betroffenen Dateien bytegenau nach `backups/` gesichert (`agents-v0-<Zeitpunkt>-<Zufall>.json`), dann umgestellt. Misslingt eine Sicherung, wird nichts verändert, und die Bots bleiben gesperrt.
+- **Neuere oder ungültige Version:** Die Bots bleiben mit einer Meldung gesperrt; keine der beiden Dateien wird geändert.
+- **Beschädigte Datei:** Sie wird weder umgestellt noch überschrieben; die Meldung nennt Datei und Grund.
+
+Sicherungen werden nicht automatisch gelöscht.
+
+## Regeln für Änderungen
+
+- Ein neues, optionales Feld an der Datei, an einem Bot oder an einem Team braucht keine neue Version. Ältere Plugin-Stände ab dieser Änderung erhalten ihnen unbekannte Felder dort beim Speichern.
+- **Nicht** erhalten bleiben unbekannte Felder innerhalb verschachtelter Werte (etwa `routine` oder `customSkills`) und an einem Bot, der aus einem Löschjournal wiederhergestellt wird. Solche Änderungen brauchen eine neue Version.
+- Eine neue Version ist ein weiterer Eintrag in `MIGRATIONS`, dazu Fixture und Test. Veröffentlichte Einträge werden nicht mehr geändert.
+- Neue Dateien wie `runs.json` tragen von Anfang an `version` und werden in `MIGRATIONS` aufgenommen.
+
+## Sicherung wiederherstellen
+
+1. OpenCode beenden und den Hintergrunddienst anhalten: `opencode service stop`.
+2. Den ganzen Ordner `agent-sidebar` an einen anderen Ort kopieren.
+3. Die gewünschte Datei aus `backups/` über `agents.json` bzw. `teams.json` kopieren.
+4. OpenCode starten. Eine ältere Version wird dabei erneut gesichert und umgestellt.
+
+Eine Sicherung enthält den Stand vor der Umstellung. Später angelegte Bots oder Chat-Zuordnungen fehlen darin.
