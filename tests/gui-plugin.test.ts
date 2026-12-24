@@ -1633,6 +1633,22 @@ describe("control center", () => {
     expect(texts(host)).toContain("Arbeitet …");
   });
 
+  it("updates on its own when the server reports a change (W238)", async () => {
+    let interrupted = false;
+    let loads = 0;
+    const host = await open({ rpc: { listRuns: () => (loads++, { runs: [run("a")], error: null, interrupted, unreachable: [] }) } });
+    const waits: Array<() => void> = [];
+    (globalThis as any).task.wait = () => new Promise<void>((resolve) => waits.push(resolve));
+    const before = loads;
+    interrupted = true;
+    // Two open folders report it; other changes are none of the history.
+    for (const source of ["limits", "runs", "runs"]) host.emitEvent("rpc.agent-sidebar.changed", { type: "rpc.agent-sidebar.changed", serverId: "local", data: { source } });
+    for (const go of waits.splice(0)) go();
+    await flushPromises();
+    expect(loads).toBe(before + 1);
+    expect(texts(host).join("|")).toContain("Die Verbindung zu den Ereignissen von OpenCode ist unterbrochen.");
+  });
+
   it("marks only the running run whose chat cannot be reached", async () => {
     const host = await open({ rpc: { listRuns: () => ({ runs: [running("a"), running("b"), run("c")], error: null, unreachable: ["session-a", "session-c"] }) } });
     expect(texts(host).filter((text) => text === "Chat nicht erreichbar")).toHaveLength(1);

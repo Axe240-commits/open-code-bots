@@ -88,6 +88,7 @@ Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem l
 - **Mehrere Prompts** in der Warteschlange können zu einem einzigen Lauf werden.
 - **Routine:** Ihr Auftrag steht als Nachricht vom Typ `synthetic` mit `metadata.source: "automation"` in der Session.
 - **Auslösender Auftrag:** Er ist die erste Nachricht vom Typ `user` oder `synthetic` ab `time.busy` und erscheint wenige Millisekunden nach dem Beginn. Aufträge, die einem laufenden Lauf beitreten, stehen dahinter; nach dem Lauf folgt eine Nachricht vom Typ `idle`. `created` des Start-Events ist gleich `time.busy`, das des Ende-Events gleich `time.idle`; der nächste Lauf begann frühestens 2 ms danach.
+- **Eigene RPC-Events** erscheinen im Event-Stream als `rpc.<plugin>.<name>`, hier `rpc.agent-sidebar.changed`, einmal je offenem Ordner. Die Oberfläche hört darauf und lädt die Historie neu.
 - **Löschen im Lauf:** Es folgen `interrupted` (`reason: "user"`) und `session.deleted`; die Session ist dann schon nicht mehr lesbar.
 
 **Freigaben** (gleicher Aufbau, im Host-Smoke-Test geprüft):

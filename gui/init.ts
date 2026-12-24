@@ -1451,6 +1451,19 @@ export default plugin.defineWindow((ctx) => {
     })();
   });
 
+  // The server tells when it knows more about the runs, for example that its events are interrupted.
+  let reloading = false;
+  Server.OnEvent("rpc.agent-sidebar.changed", { server: "local" }).Connect((event) => {
+    if ((event.data as any)?.source !== "runs" || reloading) return;
+    // Every open folder reports the same change.
+    reloading = true;
+    void (async () => {
+      await task.wait(0.2);
+      reloading = false;
+      await loadRuns();
+    })();
+  });
+
   for (const prefix of ["permission.", "form."]) {
     Server.OnEvent(prefix, { server: "local" }).Connect((event) => {
       const data = event.data as any;

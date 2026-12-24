@@ -213,6 +213,7 @@ const TEAM_MEMBER_PERMISSIONS: Rule[] = [
 const MAX_DELEGATIONS_PER_CHAT = 8;
 /** How long the control center waits for the chat of a running run, in milliseconds. */
 const SESSION_ANSWER = 2_000;
+const LOOKUP_LIFETIME = 15_000;
 
 function customSkillGlobalId(agentID: string, skillID: string): string {
   return `${CUSTOM_SKILL_PREFIX}${agentID}-${slugify(skillID) || "skill"}`;
@@ -7378,19 +7379,31 @@ export default Plugin.define({
       }
     }
 
-    const stream = createStreamState({ changed: () => void pushChanged({ source: "runs" }) });
-    /** Chats of running runs that the host does not know or give an answer for. */
+    const stream = createStreamState({ changed: () => void (closed.aborted || pushChanged({ source: "runs" })) });
+    /** Questions about chats that are still open, so that a host that hangs is not asked over and over. */
+    const lookups = new Map<string, Promise<boolean>>();
+    function isReachable(sessionID: string): Promise<boolean> {
+      const wait = <T>(ms: number, value: T) =>
+        new Promise<T>((resolve) => {
+          setTimeout(() => resolve(value), ms).unref?.();
+        });
+      let lookup = lookups.get(sessionID);
+      if (!lookup) {
+        const answer = readSessionInfoForOwnership(sessionID).then((checked) => checked.exists, () => false);
+        // After a while it is worth asking again: this answer may never come although the host works again.
+        const started = Promise.race([answer, wait(LOOKUP_LIFETIME, false)]).finally(() => {
+          if (lookups.get(sessionID) === started) lookups.delete(sessionID);
+        });
+        lookup = started;
+        lookups.set(sessionID, started);
+      }
+      return Promise.race([lookup, wait(SESSION_ANSWER, false)]);
+    }
+    /** Chats of running runs that the host does not know or give an answer for, or whose missed events are not caught up on. */
     async function unreachableChats(runs: Array<{ sessionID: string; outcome: string }>): Promise<string[]> {
       const running = [...new Set(runs.filter((run) => run.outcome === "running").map((run) => run.sessionID))];
-      const answers = await Promise.all(
-        running.map((sessionID) => {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), SESSION_ANSWER)));
-          const answer = readSessionInfoForOwnership(sessionID).then((checked) => checked.exists, () => false);
-          return Promise.race([answer, late]).finally(() => clearTimeout(timer));
-        }),
-      );
-      return running.filter((_sessionID, index) => !answers[index]);
+      const reachable = await Promise.all(running.map(isReachable));
+      return running.filter((sessionID, index) => !reachable[index] || runHistory.isUnread(sessionID));
     }
 
     let recordingRuns = false;
