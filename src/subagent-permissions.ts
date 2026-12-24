@@ -34,6 +34,7 @@ const MAX_KNOWN = 5_000;
 const PATIENCE = 5_000;
 /** The host sets the time of an event and the one of the session a moment apart. */
 const EVENT_DELAY = 1;
+const TIMER_DELAY = 2;
 const STRICTNESS: Record<Effect, number> = { allow: 0, ask: 1, deny: 2 };
 
 /** It cannot be said for whom a subagent works. Never shown; the decision becomes stricter instead. */
@@ -70,12 +71,16 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
 
   /** The bots that have led to this session, the nearest first. */
   function starters(sessionID: string): Promise<Starter[]> {
+    const since = Date.now();
     return inTime(
-      read(sessionID).then((session) => {
-        const before = known.get(sessionID);
-        if (before && isOver(before.since, session)) known.delete(sessionID);
-        return search(sessionID, Date.now());
-      }),
+      read(sessionID).then(
+        (session) => {
+          const before = known.get(sessionID);
+          if (before && isOver(before.since, session)) known.delete(sessionID);
+          return search(sessionID, since);
+        },
+        (error: unknown) => search(sessionID, since, Promise.reject(error)),
+      ),
     );
   }
 
@@ -83,10 +88,13 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
    * Whoever asks meanwhile gets the same answer: a second look could already see another agent in the chat. The search
    * therefore also goes on when somebody has stopped waiting for it.
    */
-  function search(sessionID: string, since: number): Promise<Starter[]> {
+  function search(sessionID: string, since: number, bots?: Promise<Starter[]>): Promise<Starter[]> {
     const before = known.get(sessionID);
-    if (before) return before.bots;
-    const entry: Search = { since, bots: find(sessionID, since) };
+    if (before) {
+      bots?.catch(() => undefined);
+      return before.bots;
+    }
+    const entry: Search = { since, bots: bots ?? find(sessionID, since) };
     if (known.size >= MAX_KNOWN) {
       for (const id of known.keys()) {
         if (active.has(id)) continue;
@@ -95,13 +103,12 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
       }
     }
     known.set(sessionID, entry);
-    const drop = () => {
-      if (known.get(sessionID) === entry) known.delete(sessionID);
-    };
     entry.bots.then(
-      (bots) => bots.length === 0 && drop(),
-      // Later on it may look different: until the end of a run whose start was seen, nobody can say who has started it.
-      () => !active.has(sessionID) && drop(),
+      (found) => {
+        if (found.length === 0 && known.get(sessionID) === entry) known.delete(sessionID);
+      },
+      // Stays: a later look may show another agent. Until its next run nobody can say for whom this session works.
+      () => undefined,
     );
     return entry.bots;
   }
@@ -117,8 +124,8 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
     const { parentID } = await read(sessionID);
     if (typeof parentID !== "string" || !parentID) return [];
     const parent = await read(parentID);
-    // Too late: the chat may have switched the agent in the meantime.
-    if (Date.now() - since > patience) throw new UnknownStarter();
+    // Too late: the chat may have switched the agent in the meantime. Timers may end a moment early.
+    if (Date.now() - since >= patience - TIMER_DELAY) throw new UnknownStarter();
     const direct = typeof parent.agent === "string" && options.isBot(parent.agent) ? [{ sessionID: parentID, agent: parent.agent }] : [];
     const above = known.get(parentID);
     if (above && isOver(above.since, parent)) known.delete(parentID);

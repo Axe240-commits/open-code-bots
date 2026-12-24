@@ -232,6 +232,25 @@ describe("subagents of a bot", () => {
     expect((await decide("k")).effect).toBe("allow");
   });
 
+  it.each(["late", "fails"])("counts the time from the first look, also without a start event (K179), %s", async (how) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve, reject) => (release = how === "late" ? resolve : () => reject(new Error("offline"))));
+    held.catch(() => undefined);
+    const late: { session?: Promise<void> } = { session: held };
+    const { decide, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" }, late);
+    sessions.k!.time = { busy: Date.now() };
+    expect((await decide("k")).effect).toBe("ask");
+    sessions.s!.agent = "bot2";
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    late.session = undefined;
+    expect((await decide("k")).effect).toBe("ask");
+    expect((await decide("k")).effect).toBe("ask");
+    // Its next run is certain again.
+    sessions.k!.time = { busy: Date.now() + 5 };
+    expect((await decide("k")).effect).toBe("allow");
+  });
+
   it("protects only sessions that are still at work after an interrupted stream (H147)", async () => {
     const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" });
     sessions.e!.parentID = "s";
