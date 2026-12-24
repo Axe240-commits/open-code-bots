@@ -92,6 +92,8 @@ Presets:
 | 🚀 Autonom | Arbeitet im Arbeitsordner ohne Rückfragen. Weiterhin nachgefragt wird bei bekannten riskanten Befehlen (z. B. `rm`, `sudo`, `dd`, `git push`, `git reset --hard`, `npm publish`, Pipe zu Shell), Dateizugriff außerhalb des Ordners und dem Lesen/Durchsuchen geschützter Dateien. Kein vollständiger Schutz: Andere Shell-Befehle (z. B. `cat .env`) laufen ohne Nachfrage. |
 | 🧰 Benutzerdefiniert | Rechte pro Bereich (Lesen, Bearbeiten, Shell, Web, Subagents, Skills) selbst setzen |
 
+**Subagenten** arbeiten mit eigenen Rechten: Hast du einem Agenten erlaubt, einen zu starten, kann dieser Befehle ohne Nachfrage ausführen, auch wenn der Agent selbst nachfragen müsste.
+
 ### Routinen
 
 - Pro Agent optional: Zeitplan (Cron-Ausdruck oder Intervall) + Auftrag
@@ -116,7 +118,9 @@ Presets:
 
 ### Zentrale
 
-Der Tab **Zentrale** zeigt, was gerade läuft, und die letzten Läufe von Agenten, Teams und Teilaufgaben: Auslöser, Beginn, Dauer, Ergebnis und Verbrauch. Ein Klick auf einen Lauf klappt die Details auf, dort öffnet ein Knopf den Chat; die temporären Chats beendeter Teilaufgaben sind gelöscht. Aufgehoben werden die neuesten 100 Läufe je Agent, 100 je Team und 500 insgesamt, dazu alle noch laufenden. Läufe aus der Zeit vor der Laufhistorie werden nicht nachgetragen. Viele Modelle melden keinen Preis. Dann steht dort „Kein Preis gemeldet“, was nicht „kostenlos“ heißt. War die Verbindung zum Event-Strom unterbrochen, können Läufe fehlen.
+**Braucht dich** listet offene Freigaben und Fragen von Agenten, Teams, Teammitgliedern und deren Subagenten. Du siehst den ganzen Befehl oder die Dateiänderungen und kannst einmal erlauben, immer erlauben oder ablehnen, ohne den Chat zu öffnen; Fragen beantwortest du im Chat. „Immer“ speichert OpenCode für das ganze Projekt. Es gilt dort also auch für andere Agenten, und die Regel ist oft breiter als der einzelne Befehl (z. B. `touch *`). Ablehnen beendet meist den Lauf.
+
+Der Tab **Zentrale** zeigt außerdem, was gerade läuft, und die letzten Läufe von Agenten, Teams und Teilaufgaben: Auslöser, Beginn, Dauer, Ergebnis und Verbrauch. Ein Klick auf einen Lauf klappt die Details auf, dort öffnet ein Knopf den Chat; die temporären Chats beendeter Teilaufgaben sind gelöscht. Aufgehoben werden die neuesten 100 Läufe je Agent, 100 je Team und 500 insgesamt, dazu alle noch laufenden. Läufe aus der Zeit vor der Laufhistorie werden nicht nachgetragen. Viele Modelle melden keinen Preis. Dann steht dort „Kein Preis gemeldet“, was nicht „kostenlos“ heißt. War die Verbindung zum Event-Strom unterbrochen, können Läufe fehlen.
 
 ## Daten & Datenschutz
 

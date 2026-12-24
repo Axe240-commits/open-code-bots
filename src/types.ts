@@ -189,6 +189,30 @@ export type RunInfo = RunOwner & {
   usage: RunUsage | null;
 };
 
+export type PermissionDecision = "once" | "always" | "reject";
+
+/** Something in a chat of a bot, team or subtask that waits for the user. */
+export type OpenRequest = RunOwner & {
+  id: string;
+  /** Where it was asked; the chat of a subagent when `subagent` is set. */
+  sessionID: string;
+  subagent: boolean;
+} & (
+    | {
+        type: "permission";
+        action: string;
+        resources: string[];
+        /** What "always" would allow from then on; empty when the host offers no rule. */
+        save: string[];
+        message?: string;
+        /** The whole shell command; `resources` only holds its parts. Missing when it could not be read. */
+        command?: string;
+        /** Changes the approval is about. */
+        files?: Array<{ file: string; patch: string; shortened: boolean }>;
+      }
+    | { type: "form"; title: string }
+  );
+
 export type TeamBoard = {
   board: string;
   messages: string;

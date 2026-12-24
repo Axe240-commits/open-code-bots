@@ -82,6 +82,27 @@ function createFacade(hub: Hub, first: Instance): Context {
     const failure = results.find((result) => result.status === "rejected");
     if (failure && results.every((result) => result.status === "rejected")) throw failure.reason;
   };
+  // The host lists what is open in a chat only at the location the chat runs in, and says nothing elsewhere.
+  const listEverywhere = async (list: (ctx: any) => Promise<any>): Promise<{ data: any[] }> => {
+    const answers = await Promise.all(live().map((instance) => list(instance.ctx)));
+    const items = new Map<unknown, unknown>();
+    for (const answer of answers) {
+      const data = answer?.data ?? answer;
+      if (!Array.isArray(data)) throw new Error(say("The response of the host is unusable."));
+      for (const item of data) items.set(item?.id, item);
+    }
+    return { data: [...items.values()] };
+  };
+  const permissionCalls: Record<string, (input: any) => Promise<unknown>> = {
+    list: (input) => listEverywhere((ctx) => ctx.permission.list(input)),
+    reply: async (input) => {
+      for (const instance of live()) {
+        const { data } = await listEverywhere(() => (instance.ctx as any).permission.list({ sessionID: input.sessionID }));
+        if (data.some((item) => item?.id === input.requestID)) return (instance.ctx as any).permission.reply(input);
+      }
+      throw new Error(say("This approval is no longer open."));
+    },
+  };
   // Domains whose registrations and reloads belong to every open location.
   const shared = (domain: "agent" | "skill" | "tool" | "permission") =>
     new Proxy({} as any, {
@@ -112,6 +133,7 @@ function createFacade(hub: Hub, first: Instance): Context {
             await Promise.all(live().map((instance) => (instance.ctx as any)[domain].reload()));
           };
         }
+        if (domain === "permission" && typeof property === "string" && Object.hasOwn(permissionCalls, property)) return permissionCalls[property];
         const target = current()[domain];
         const value = target[property];
         return typeof value === "function" ? value.bind(target) : value;
@@ -122,6 +144,13 @@ function createFacade(hub: Hub, first: Instance): Context {
     skill: shared("skill"),
     tool: shared("tool"),
     permission: shared("permission"),
+    session: new Proxy({} as any, {
+      get(_target, property) {
+        const session = current().session;
+        if (property !== "form") return session[property];
+        return { ...session.form, list: (input: unknown) => listEverywhere((ctx) => ctx.session.form.list(input)) };
+      },
+    }),
     event: {
       // Every location receives the events of all of them, so one stream is enough. It ends with the location
       // that carries it; the caller then subscribes again through another one.

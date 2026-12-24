@@ -866,4 +866,14 @@ export const MESSAGES_DE: Record<string, string> = {
     "ein Eintrag ist kein gültiger Lauf",
   "not a regular file or larger than 20 MB":
     "keine normale Datei oder größer als 20 MB",
+  "Invalid answer to the approval.":
+    "Ungültige Antwort auf die Freigabe.",
+  "The approval could not be checked; nothing was answered. Please try again.":
+    "Die Freigabe konnte nicht geprüft werden; es wurde nichts beantwortet. Bitte versuche es noch einmal.",
+  "This approval is no longer open.":
+    "Diese Freigabe ist nicht mehr offen.",
+  "This approval cannot be granted permanently.":
+    "Diese Freigabe lässt sich nicht dauerhaft erteilen.",
+  "The response of the host is unusable.":
+    "Die Antwort des Hosts ist unbrauchbar.",
 };

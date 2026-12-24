@@ -70,7 +70,7 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 
 ## Offen, vor der Nutzung zu testen
 
-1. ~~Meldet `ctx.event.subscribe` Läufe aus allen geöffneten Ordnern?~~ Ja, siehe „Gemessen“. Für Freigaben (`permission.asked`) noch zu testen.
+1. ~~Meldet `ctx.event.subscribe` Läufe aus allen geöffneten Ordnern?~~ Ja, siehe „Gemessen“. Ob das auch für `permission.asked` gilt, ist offen; die Zentrale verlässt sich nicht darauf, sondern fragt zusätzlich alle 30 Sekunden ab.
 2. Für welche Ordner und Dateien kommt `filesystem.changed`?
 3. Lässt sich ein MCP-Event-Auslöser aus dem Server-Teil anlegen?
 4. ~~Zählt der Verbrauch einer Session ihre Unter-Sessions mit?~~ Nein, siehe „Gemessen“.
@@ -89,3 +89,11 @@ Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem l
 - **Routine:** Ihr Auftrag steht als Nachricht vom Typ `synthetic` mit `metadata.source: "automation"` in der Session.
 - **Auslösender Auftrag:** Er ist die erste Nachricht vom Typ `user` oder `synthetic` ab `time.busy` und erscheint wenige Millisekunden nach dem Beginn. Aufträge, die einem laufenden Lauf beitreten, stehen dahinter; nach dem Lauf folgt eine Nachricht vom Typ `idle`. `created` des Start-Events ist gleich `time.busy`, das des Ende-Events gleich `time.idle`; der nächste Lauf begann frühestens 2 ms danach.
 - **Löschen im Lauf:** Es folgen `interrupted` (`reason: "user"`) und `session.deleted`; die Session ist dann schon nicht mehr lesbar.
+
+**Freigaben** (gleicher Aufbau, im Host-Smoke-Test geprüft):
+
+- **`ctx.permission.list` sieht nur den Ordner, zu dem der Plugin-Kontext gehört.** Für Sessions anderer Ordner kommt ohne Fehler eine leere Liste. `src/shared-instance.ts` fragt deshalb alle offenen Ordner ab und antwortet dort, wo die Freigabe liegt. Über HTTP liefert `GET /api/session/{id}/permission` sie unabhängig vom angegebenen Ordner.
+- **Shell:** `resources` enthält die einzelnen Teile (`touch a.txt`, `echo fertig`), nicht den ganzen Befehl. Er steht im Werkzeugaufruf, auf den `source` zeigt. Bei Dateiänderungen steht der Patch in `metadata.files`.
+- **`always`** speichert für jeden Eintrag in `save` eine Regel für das ganze Projekt, etwa `touch *`. Sie gilt danach auch für andere Bots in diesem Projekt.
+- **`reject`** ohne Nachricht beendet den Lauf (`interrupted`, `reason: "user"`).
+- **Subagenten** fragen in ihrer eigenen Session (`parentID` zeigt auf den Bot). Sie haben eigene Rechte: Der eingebaute Agent `general` führte Shell-Befehle ohne Nachfrage aus, obwohl der startende Bot das Preset „Vorsichtig“ hatte.

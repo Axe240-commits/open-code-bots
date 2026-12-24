@@ -61,7 +61,7 @@ Messages from the server part of the plugin follow the same setting; their Germa
 | 🚀 Autonomous | Works in its folder without asking. Known risky commands (e.g. `rm`, `sudo`, `git push`, `npm publish`) and file access outside the folder still ask first; other shell commands do not. |
 | 🧰 Custom | Set each area yourself. |
 
-In every preset except Custom, reading `.env` files, keys and credentials asks first, and matches from such files are hidden in searches across folders. **Limits:** this does not cover shell commands such as `cat .env` in Cautious, Balanced and Autonomous, or file names in glob results.
+In every preset except Custom, reading `.env` files, keys and credentials asks first, and matches from such files are hidden in searches across folders. **Limits:** this does not cover shell commands such as `cat .env` in Cautious, Balanced and Autonomous, or file names in glob results. A subagent works with its own permissions: once you allow an agent to start one, it can run commands without asking even if the agent itself would have to ask.
 
 ### Routines
 
@@ -76,7 +76,9 @@ Give an agent a schedule (cron or interval) and a task. Routines use OpenCode's 
 
 ### Control center
 
-The **Control center** tab shows what is running and the latest runs of agents, teams and team subtasks: trigger, start, duration, result and usage. Select a run to see its details, with a button that opens its chat; the temporary chats of finished subtasks are deleted. The newest 100 runs per agent, 100 per team and 500 in total are kept, plus any that are still running. Runs from before the run history was introduced are not added. Many models report no price, which is shown as "No price reported" and does not mean the run was free. Runs can be missing if the connection to the event stream was interrupted.
+**Needs you** lists open approvals and questions from agents, teams, team members and their subagents. You see the whole command or the file changes and can allow once, always allow or reject without opening the chat; questions are answered in the chat. "Always" is stored by OpenCode for the whole project, so it also applies to other agents there, and the rule is often broader than the single command (e.g. `touch *`). Rejecting usually ends the run.
+
+The **Control center** tab also shows what is running and the latest runs of agents, teams and team subtasks: trigger, start, duration, result and usage. Select a run to see its details, with a button that opens its chat; the temporary chats of finished subtasks are deleted. The newest 100 runs per agent, 100 per team and 500 in total are kept, plus any that are still running. Runs from before the run history was introduced are not added. Many models report no price, which is shown as "No price reported" and does not mean the run was free. Runs can be missing if the connection to the event stream was interrupted.
 
 ## Data & privacy
 
