@@ -253,10 +253,10 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 - [x] `npm run check` und Gitleaks-Scan lokal grün.
 - [x] Sechsunddreißigstreview bestätigt; Erledigt-Markierungen der offenen Findings aktualisiert.
-- [ ] Initial-Commit auf `main` (dokumentierte Bootstrap-Ausnahme).
-- [ ] Push nach `Axe240-commits/open-code-bots`.
-- [ ] GitHub-CI (`quality`) grün; Fehler beheben.
-- [ ] Ruleset für `main`: PR-Pflicht, Status-Check `quality`, Force-Push- und Löschschutz.
+- [x] Initial-Commit auf `main` (dokumentierte Bootstrap-Ausnahme).
+- [x] Push nach `Axe240-commits/open-code-bots`.
+- [x] GitHub-CI (`quality`) grün; Fehler beheben.
+- [x] Ruleset für `main`: PR-Pflicht, Status-Check `quality`, Force-Push- und Löschschutz.
 
 **Fertig, wenn:** Review ohne kritische Findings, alle Tests grün, Secret-Scan sauber, CI grün, `main` geschützt.
 
