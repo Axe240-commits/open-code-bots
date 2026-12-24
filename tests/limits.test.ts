@@ -428,6 +428,32 @@ describe("the watchdog", () => {
     await limits.close();
   });
 
+  it.each([
+    [310, true],
+    [290, false],
+  ])("shares the count if the subagent was still at work when the next run began (W233), until %i", async (ended, shared) => {
+    const child = { id: "k", parentID: "s", time: { busy: 110 } as any };
+    const sessions: Record<string, any> = { s: { ...total(0), time: {} }, k: { ...total(0), ...child } };
+    const { limits, interrupted, state, send, use, wait } = make(sessions, { children: async (id: string) => (id === "s" ? [child] : []) });
+    state.now = 1_000;
+    await limits.load();
+    await limits.set(A, { runTokens: 100 });
+    sessions.s = { ...total(0), time: { busy: 100 } };
+    await send("execution.started", 100);
+    await limits.handle({ type: "session.execution.started", created: 110, data: { sessionID: "k" } });
+    await use(60, 190);
+    sessions.s = { ...total(60), time: { busy: 100, idle: 200 } };
+    await send("execution.succeeded", 200);
+    // While the connection was gone, run B has begun and the subagent has finished.
+    sessions.s = { ...total(70), time: { busy: 300, idle: 200 } };
+    sessions.k = { ...total(30), ...child, time: { busy: 110, idle: ended } };
+    await limits.sync();
+    await wait();
+    expect(interrupted.length > 0).toBe(shared);
+    expect((await limits.get(A)).used).toMatchObject({ tokens: 100, runs: 2 });
+    await limits.close();
+  });
+
   it("does not share the count with a subagent that has finished or was started by the next run", async () => {
     const children = [{ id: "k", parentID: "s", time: { busy: 110 } as any }];
     const sessions: Record<string, any> = { s: { ...total(0), time: {} }, k: { ...total(0), ...children[0] } };

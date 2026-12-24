@@ -406,8 +406,15 @@ export function createLimits(options: Options) {
       level = [...new Set(found.flat().filter((item) => (number(item.time?.busy) ?? Infinity) >= options.processStarted).map((item) => item.id))].filter((id) => !answers.has(id));
     }
     const places = new Map(await Promise.all([...answers].map(async ([sessionID, session]) => [sessionID, session ? await placeOf(sessionID, session) : null] as const)));
-    // Subagents that have finished meanwhile come first: only those still at work share the count of the next run.
-    const rank = (sessionID: string) => (places.get(sessionID) === null || places.get(sessionID) === "unknown" ? 0 : (places.get(sessionID) as Place).root === sessionID ? 1 : sessions.has(sessionID) ? 0 : 2);
+    // Subagents that had finished before the next run began come first; all others share its count.
+    const rank = (sessionID: string) => {
+      const place = places.get(sessionID);
+      if (!place || place === "unknown") return 0;
+      if (place.root === sessionID) return 1;
+      const ended = number(answers.get(sessionID)?.time?.idle);
+      const next = number(answers.get(place.root)?.time?.busy);
+      return sessions.has(sessionID) && (ended === null || next === null || ended < next || isRunning(answers.get(sessionID)!)) ? 0 : 2;
+    };
     for (const [sessionID, session] of [...answers].sort(([a], [b]) => rank(a) - rank(b))) {
       if (session === null) continue;
       if (session === undefined) {
