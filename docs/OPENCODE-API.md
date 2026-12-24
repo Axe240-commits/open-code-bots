@@ -101,4 +101,5 @@ Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem l
 **Limits** (im Host-Smoke-Test geprüft):
 
 - **Subagenten laufen im Hintergrund:** Der Lauf des Bots kann zu Ende sein, während sein Subagent noch arbeitet. Endet dieser, meldet OpenCode das dem Bot und löst damit einen weiteren Lauf aus. `src/limits.ts` zählt deshalb weiter, solange noch ein Subagent aktiv ist.
+- **Verbrauch je Schritt:** Er kommt erst, wenn auch die Werkzeuge des Schritts fertig sind. Ein Lead, der auf ein Mitglied wartet, steht so lange noch beim alten Stand.
 - **`ctx.session.interrupt`** stoppt auch einen Subagenten, dessen Bot nicht mehr läuft.

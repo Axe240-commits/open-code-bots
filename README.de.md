@@ -127,11 +127,12 @@ Der Tab **Zentrale** zeigt außerdem, was gerade läuft, und die letzten Läufe 
 Im Editor eines Agenten oder Teams kannst du unter **Limits** festlegen, wie viele Tokens und wie viel Geld ein Lauf und ein Tag höchstens verbrauchen dürfen und wie viele Läufe es am Tag gibt. Ohne Eingabe gilt kein Limit.
 
 - Ist ein Limit erreicht, wird der Lauf gestoppt, samt Teilaufgaben und Subagenten. Du bekommst einen Hinweis, und in der Zentrale steht der Grund.
-- Der Verbrauch wird nach jedem Schritt des Modells gemeldet. Ein Lauf kann deshalb um einen Schritt über dem Limit liegen.
+- OpenCode meldet den Verbrauch nach jedem Schritt des Modells samt seinen Werkzeugen, und vor dem Stoppen prüft das Plugin, ob es den richtigen Lauf trifft. Ein Lauf kann deshalb etwas über dem Limit liegen, meist um einen Schritt; antwortet OpenCode langsam, auch um mehr.
+- Arbeitet nur noch ein Subagent im Hintergrund weiter, wird er ebenfalls gestoppt. Die Zentrale zeigt das bisher nicht an.
 - Ist das Tageslimit erreicht, startet „Jetzt ausführen“ keinen Lauf mehr. Routinen und Nachrichten im Chat startet OpenCode selbst; solche Läufe werden gleich nach dem Beginn gestoppt.
 - Beim Team zählen Lead und Mitglieder zusammen. Das Limit eines Agenten gilt nur für seine eigenen Chats und Routinen, nicht für seine Arbeit im Team.
 - Erneut aus dem Cache gelesene Tokens zählen nicht. Viele Modelle melden keinen Preis; dort wirken nur die Limits für Tokens und Läufe.
-- Gezählt wird ab dem ersten Limit; der Tag beginnt um Mitternacht. Solange OpenCode oder das Plugin nicht läuft, wird nichts überwacht.
+- Gezählt wird ab dem ersten Limit; der Tag beginnt um Mitternacht. Solange OpenCode oder das Plugin nicht läuft, wird nichts überwacht. Reißt die Verbindung zu den Ereignissen von OpenCode kurz ab, fehlen Läufe, die ganz in dieser Lücke liegen.
 
 ## Daten & Datenschutz
 

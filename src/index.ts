@@ -1882,6 +1882,7 @@ export default Plugin.define({
         }
         // The last chance to read what the subtask has used.
         runHistory.observe(entry.sessionID, delegationOwner(entry), info);
+        limits.observe(entry.sessionID, delegationOwner(entry), info);
         try {
           await ctx.session.remove({ sessionID: entry.sessionID } as any);
         } catch (error) {
@@ -7276,14 +7277,8 @@ export default Plugin.define({
       },
       ...runSources,
       teamSession: (teamId) => teams.find((item) => item.id === teamId)?.sessionID ?? null,
+      children: async (sessionID) => (await childSessions(sessionID)).items,
       interrupt: async (sessionID) => {
-        const { exists, info } = await readSessionInfoForOwnership(sessionID);
-        if (!exists) return;
-        const owner = runSources.owner(sessionID);
-        // A subagent has no owner of its own; its parents were checked when it began.
-        if (owner ? !runSources.owns(owner, sessionID, info) : typeof info.parentID !== "string") {
-          throw new Error(say("Chat {{sessionID}} could not be confirmed as this agent's own chat; it was not interrupted.", { sessionID }));
-        }
         await ctx.session.interrupt({ sessionID, resume: false }).catch((error: unknown) => {
           if (!isSessionNotFoundError(error)) throw error;
         });
@@ -7306,6 +7301,24 @@ export default Plugin.define({
       if (!Array.isArray(items)) throw new Error(say("The response of the host is unusable."));
       return { items, complete: raw?.incomplete !== true };
     };
+    /** Sessions of the subagents that a session has started. */
+    async function childSessions(sessionID: string): Promise<Listing<any>> {
+      const found = new Map<string, any>();
+      const cursors = new Set<string>();
+      let cursor: string | undefined;
+      for (let page = 0; page < 20; page++) {
+        const raw = (await ctx.session.list((cursor ? { cursor } : { parentID: sessionID, limit: 100 }) as any)) as any;
+        const { items } = listing(raw);
+        // Checked again: a host that ignores the filter must not make other chats look like subagents.
+        for (const item of items) if (item?.parentID === sessionID && typeof item.id === "string") found.set(item.id, item);
+        cursor = raw?.cursor?.next;
+        // The host names a next page even after the last one, which is then empty.
+        if (!cursor || items.length === 0) return { items: [...found.values()], complete: true };
+        if (cursors.has(cursor)) break;
+        cursors.add(cursor);
+      }
+      return { items: [...found.values()], complete: false };
+    }
     const openRequests = createOpenRequests({
       sessions: runSources.sessions,
       owner: runSources.owner,
@@ -7321,21 +7334,8 @@ export default Plugin.define({
         };
       },
       children: async (sessionID) => {
-        const ids = new Set<string>();
-        const cursors = new Set<string>();
-        let cursor: string | undefined;
-        for (let page = 0; page < 20; page++) {
-          const raw = (await ctx.session.list((cursor ? { cursor } : { parentID: sessionID, limit: 100 }) as any)) as any;
-          const { items } = listing(raw);
-          // Checked again: a host that ignores the filter must not make other chats look like subagents.
-          for (const item of items) if (item?.parentID === sessionID && typeof item.id === "string") ids.add(item.id);
-          cursor = raw?.cursor?.next;
-          // The host names a next page even after the last one, which is then empty.
-          if (!cursor || items.length === 0) return { items: [...ids], complete: true };
-          if (cursors.has(cursor)) break;
-          cursors.add(cursor);
-        }
-        return { items: [...ids], complete: false };
+        const { items, complete } = await childSessions(sessionID);
+        return { items: items.map((item) => item.id), complete };
       },
       permissions: async (sessionID) => listing(await ctx.permission.list({ sessionID } as any)),
       forms: async (sessionID) => listing(await ctx.session.form.list({ sessionID } as any)),
@@ -13416,8 +13416,7 @@ Regeln für dich:
     return async () => {
       // Events that have already arrived still get into the queue.
       await new Promise((resolve) => setImmediate(resolve));
-      await limits.close();
-      await runHistory.close(3_000);
+      await Promise.all([limits.close(3_000), runHistory.close(3_000)]);
       runsReleased = true;
     };
   }),

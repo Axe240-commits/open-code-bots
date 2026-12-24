@@ -40,7 +40,7 @@ const host = (id: string, change: Record<string, unknown>) => Object.assign(harn
 const time = (id: string) => (harness!.sessions.get(id)!.time ?? {}) as Record<string, number>;
 let clock = Date.now();
 const begin = (id: string) => {
-  const at = ++clock;
+  const at = (clock += 5);
   host(id, { time: { ...time(id), busy: at } });
   harness!.emitHostEvent("session.execution.started", { sessionID: id }, at);
 };
@@ -49,7 +49,7 @@ const use = (id: string, input: number, cost = 0, read = 0) => {
   harness!.emitHostEvent("session.usage.updated", { sessionID: id, ...total(input, cost, read) });
 };
 const end = (id: string, outcome = "succeeded", data = {}) => {
-  const at = ++clock;
+  const at = (clock += 5);
   host(id, { outcome, time: { ...time(id), idle: at } });
   harness!.emitHostEvent(`session.execution.${outcome}`, { sessionID: id, ...data }, at);
 };
@@ -224,16 +224,19 @@ describe("limits", () => {
 });
 
 describe("the watchdog", () => {
+  const A = "agent:a";
   const make = (sessions: Record<string, any>, extra: object = {}) => {
     const interrupted: string[] = [];
-    const state = { now: new Date(2026, 0, 1, 23, 59).getTime() };
+    const written: any[] = [];
+    const state = { now: new Date(2026, 0, 1, 23, 59).getTime(), owner: "a" };
     const limits = createLimits({
       read: async () => null,
-      write: async () => undefined,
+      write: async (content) => void written.push(JSON.parse(content)),
       session: async (id) => sessions[id],
-      owner: (id) => (id === "s" ? { kind: "agent", agentId: "a", teamId: null, name: "A" } : null),
+      owner: (id) => (id === "s" ? { kind: "agent", agentId: state.owner, teamId: null, name: "A" } : null),
       owns: () => true,
       sessions: () => ["s"],
+      children: async () => [],
       teamSession: () => null,
       interrupt: async (id) => void interrupted.push(id),
       exists: () => true,
@@ -244,25 +247,45 @@ describe("the watchdog", () => {
       retry: 10,
       ...extra,
     });
-    return { limits, interrupted, state };
+    const send = (type: string, created?: number, data: object = {}) => limits.handle({ type: `session.${type}`, ...(created === undefined ? {} : { created }), data: { sessionID: "s", ...data } });
+    const use = (input: number, created?: number) => send("usage.updated", created, total(input));
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 40));
+    return { limits, interrupted, written, state, send, use, wait };
   };
 
   it("begins a new count at midnight, but not a new run", async () => {
-    const { limits, interrupted, state } = make({ s: { ...total(0), time: { busy: 5 } } });
-    await limits.set("agent:a", { runTokens: 100, dayTokens: 80 });
-    await limits.handle({ type: "session.usage.updated", data: { sessionID: "s", ...total(70) } });
+    const { limits, interrupted, state, use, wait } = make({ s: { ...total(0), time: { busy: 5 } } });
+    await limits.load();
+    await limits.set(A, { runTokens: 100, dayTokens: 80 });
+    await use(70);
+    const before = state.now;
     state.now += 120_000;
-    await limits.handle({ type: "session.usage.updated", data: { sessionID: "s", ...total(99) } });
-    expect((await limits.get("agent:a")).used).toEqual({ tokens: 29, cost: 0, runs: 0 });
+    await use(90);
+    // Still from the day before, so it does not belong to today (H141).
+    await use(95, before);
+    await use(99);
+    expect((await limits.get(A)).used).toEqual({ tokens: 24, cost: 0, runs: 0 });
+    await wait();
     expect(interrupted).toEqual([]);
-    await limits.handle({ type: "session.usage.updated", data: { sessionID: "s", ...total(100) } });
-    expect(interrupted).toEqual(["s"]);
+    await use(100);
+    await vi.waitFor(() => expect(interrupted.length).toBeGreaterThan(0));
+    await limits.close();
+  });
+
+  it("keeps the count of the day when the clock is set back", async () => {
+    const { limits, state, use } = make({ s: { ...total(0), time: { busy: 5 } } });
+    await limits.load();
+    await limits.set(A, { dayTokens: 100 });
+    state.now -= 86_400_000;
+    await use(100);
+    expect((await limits.get(A)).used).toMatchObject({ tokens: 100 });
+    await expect(limits.allow(A, "anderer")).rejects.toThrow("Token-Limit");
     await limits.close();
   });
 
   it("tries again until the run has ended", async () => {
     let tries = 0;
-    const { limits } = make(
+    const { limits, send, use, wait } = make(
       { s: { ...total(0), time: { busy: 5 } } },
       {
         interrupt: async () => {
@@ -271,27 +294,172 @@ describe("the watchdog", () => {
         },
       },
     );
-    await limits.set("agent:a", { runTokens: 10 });
-    await limits.handle({ type: "session.usage.updated", data: { sessionID: "s", ...total(10) } });
+    await limits.load();
+    await limits.set(A, { runTokens: 10 });
+    await use(10);
     await vi.waitFor(() => expect(tries).toBeGreaterThan(2));
-    expect((await limits.get("agent:a")).error).toContain("besetzt");
-    await limits.handle({ type: "session.execution.interrupted", data: { sessionID: "s" } });
+    expect((await limits.get(A)).error).toContain("besetzt");
+    await send("execution.interrupted");
     const after = tries;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await wait();
     expect(tries).toBe(after);
     await limits.close();
   });
 
-  it("does not blame a run for earlier usage when the host does not answer at its start", async () => {
-    const { limits, interrupted } = make({}, { session: () => new Promise(() => undefined) });
-    await limits.set("agent:a", { runTokens: 100 });
-    await limits.handle({ type: "session.execution.started", created: 5, data: { sessionID: "s" } });
-    await limits.handle({ type: "session.usage.updated", data: { sessionID: "s", ...total(5000) } });
-    await limits.handle({ type: "session.usage.updated", data: { sessionID: "s", ...total(5099) } });
+  it("does not blame a run for earlier usage when the host does not answer at its start, and stops nothing unconfirmed", async () => {
+    let answers = false;
+    const { limits, interrupted, send, use, wait } = make({}, { session: () => (answers ? Promise.resolve({ ...total(5100), time: { busy: 5 } }) : new Promise(() => undefined)) });
+    await limits.load();
+    await limits.set(A, { runTokens: 100 });
+    await send("execution.started", 5);
+    await use(5000);
+    await use(5099);
+    expect((await limits.get(A)).used).toMatchObject({ tokens: 99 });
+    await use(5100);
+    await wait();
     expect(interrupted).toEqual([]);
-    await limits.handle({ type: "session.usage.updated", data: { sessionID: "s", ...total(5100) } });
-    expect(interrupted).toEqual(["s"]);
+    answers = true;
+    await vi.waitFor(() => expect(interrupted.length).toBeGreaterThan(0));
     await limits.close();
+  });
+
+  it("does not stop a chat that belongs to someone else by now (K177)", async () => {
+    const { limits, interrupted, state, use, wait } = make({ s: { ...total(0), time: { busy: 5 } } });
+    await limits.load();
+    await limits.set(A, { runTokens: 10 });
+    state.owner = "b";
+    await use(10);
+    await wait();
+    expect(interrupted).toEqual([]);
+    await limits.close();
+  });
+
+  it("does not replace limits that are not loaded yet (K178)", async () => {
+    let load: (raw: unknown) => void = () => undefined;
+    const { limits, written } = make({}, { read: () => new Promise((resolve) => (load = resolve)) });
+    const saved = limits.set(A, { runTokens: 10 });
+    const loading = limits.load();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(written).toEqual([]);
+    load({ version: 1, limits: { "agent:b": { dayRuns: 3 } }, day: "2026-01-01", used: {}, sessions: {}, runs: {} });
+    await Promise.all([loading, saved]);
+    expect(written.at(-1).limits).toEqual({ "agent:b": { dayRuns: 3 }, [A]: { runTokens: 10 } });
+    await limits.close();
+  });
+
+  it("counts every run once although sync already sees the next one (W228)", async () => {
+    const session = { s: { ...total(0), time: { busy: 100, idle: 50 } as any } };
+    const { limits, state, send } = make(session);
+    state.now = 1_000;
+    await limits.load();
+    session.s = { ...total(0), time: { busy: 50, idle: 60 } };
+    await limits.set(A, { dayRuns: 9, runTokens: 1_000 });
+    session.s = { ...total(10), time: { busy: 100, idle: 60 } };
+    await send("execution.started", 100);
+    session.s = { ...total(30), time: { busy: 300, idle: 200 } };
+    await limits.sync();
+    // The events of what sync has already seen arrive only now.
+    await send("execution.succeeded", 200);
+    await send("execution.started", 300);
+    expect((await limits.get(A)).used).toMatchObject({ runs: 2, tokens: 30 });
+    // A run that nobody else has seen still counts, although a later one is known.
+    await send("execution.started", 250);
+    await send("execution.started", 250);
+    expect((await limits.get(A)).used).toMatchObject({ runs: 3 });
+    await limits.close();
+  });
+
+  it("does not stop the run after the one that has reached the limit (W231)", async () => {
+    let reads = 0;
+    const session: any = { ...total(0), time: { busy: 100 } };
+    let release = () => {};
+    let hold = false;
+    const { limits, interrupted, use, wait } = make({}, {
+      patience: 1_000,
+      session: async () => {
+        reads++;
+        if (hold) await new Promise<void>((resolve) => (release = resolve));
+        return structuredClone(session);
+      },
+    });
+    await limits.load();
+    await limits.set(A, { runTokens: 10 });
+    hold = true;
+    const before = reads;
+    await use(10);
+    expect(reads).toBe(before + 1);
+    session.time = { idle: 200, busy: 300 };
+    hold = false;
+    release();
+    await wait();
+    expect(interrupted).toEqual([]);
+    await limits.close();
+  });
+
+  it("gives the reason only to the run that was stopped (W231)", async () => {
+    const { limits, interrupted, use } = make({ s: { ...total(0), time: { busy: 100 } } }, { retry: 60_000 });
+    await limits.load();
+    await limits.set(A, { runTokens: 10 });
+    await use(10);
+    await vi.waitFor(() => expect(interrupted).toEqual(["s"]));
+    const event = (type: string, created: number) => limits.explain({ type: `session.execution.${type}`, created, data: { sessionID: "s", reason: "user" } }).data.reason;
+    expect(event("interrupted", 90)).toBe("user");
+    expect(event("started", 300)).toBe("user");
+    expect(event("interrupted", 400)).toBe("user");
+    await limits.close();
+  });
+});
+
+describe("limits and what the host confirms", () => {
+  it("drops stored chats that belong to nobody or someone else (K177)", async () => {
+    const zero = { cost: 0, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+    const busy = Date.now();
+    const entry = (key: string) => ({ key, root: "ses-eins", active: true, began: busy, total: zero });
+    const now = new Date();
+    const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+    const content = JSON.stringify({ version: 1, limits: { "agent:bot-eins": { dayTokens: 1 } }, day, used: { "agent:bot-eins": { tokens: 5, cost: 0, runs: 1 } }, sessions: { "ses-fremd": entry("agent:bot-eins"), "ses-team": entry("agent:bot-eins") }, runs: {} });
+    const running = { ...total(900), time: { created: 1, busy } };
+    await start({ files: withFile(content), sessions: [chat("ses-eins", BOT), chat("ses-alt", BOT), { ...chat("ses-team", BOT, { agentSidebarTeamId: TEAM }), ...running }, { ...chat("ses-fremd", "build"), ...running }] as any });
+    await settled();
+    expect(stopped()).toEqual([]);
+    expect((await get(agent)).used).toMatchObject({ tokens: 5 });
+    expect(Object.keys(JSON.parse(await fs.readFile(file(), "utf8")).sessions)).not.toContain("ses-fremd");
+  });
+
+  it("finds a subagent that still works although its bot has finished (W229)", async () => {
+    await start();
+    child("ses-kind", "ses-eins");
+    const at = Date.now();
+    host("ses-eins", { ...total(500), time: { busy: at, idle: at + 1 } });
+    host("ses-kind", { ...total(0), time: { busy: at } });
+    await set(agent, { runTokens: 50 });
+    use("ses-kind", 50);
+    await vi.waitFor(() => expect(stopped()).toEqual(["ses-kind"]));
+  });
+
+  it("counts a subtask once, even if its events are late or missing (W230)", async () => {
+    await start();
+    await set(team, { dayTokens: 1000 });
+    let member = "";
+    harness!.setWaitHandler(async (session: any) => {
+      member = session.id;
+      host(member, { ...total(60), time: { busy: Date.now(), idle: Date.now() + 1 } });
+    });
+    await harness!.tool("team_delegate", { member: "Zwei", task: "Teil" }, { sessionID: "ses-team", agent: BOT });
+    await used(team, { tokens: 60 });
+    expect(harness!.sessions.has(member)).toBe(false);
+    harness!.emitHostEvent("session.execution.started", { sessionID: member }, Date.now());
+    harness!.emitHostEvent("session.usage.updated", { sessionID: member, ...total(60) });
+    // With events: neither the end nor the deletion counts it again.
+    harness!.setWaitHandler(async (session: any) => {
+      begin(session.id);
+      use(session.id, 40);
+      end(session.id);
+      await used(team, { tokens: 100 });
+    });
+    await harness!.tool("team_delegate", { member: "Zwei", task: "Teil" }, { sessionID: "ses-team", agent: BOT });
+    await settled();
+    expect((await get(team)).used).toMatchObject({ tokens: 100 });
   });
 });
 

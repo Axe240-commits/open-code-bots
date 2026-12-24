@@ -531,6 +531,27 @@ try {
     await rpc("run", { id: limited.id });
     await waitForRun(limited.id, count + 2, "succeeded");
     await rpc("remove", { id: limited.id });
+
+    // Beim Team zählt das Mitglied mit, und beide werden gestoppt. Der Lead steht noch bei 0, solange er wartet.
+    const lead = await rpc("save", { input: agentInput("Leitung", { directory: other, preset: "autonomous" }) });
+    const member = await rpc("save", { input: agentInput("Mitglied", { directory: other }) });
+    const group = await rpc("saveTeam", { input: { name: "Begrenzt", emoji: "👥", color: "#7aa2ff", description: "", goal: "Ziel", memberIDs: [lead.id, member.id], leadID: lead.id, directory: other } });
+    await rpc("setLimits", { teamId: group.id, limits: { runTokens: 100 } });
+    await rpc("runTeam", { id: group.id, prompt: tool("agent_sidebar_team_delegate", { member: member.id, task: slow }) });
+    const end = Date.now() + 10_000;
+    let teamRuns = [];
+    while (!(teamRuns.length === 2 && teamRuns.every((run) => run.outcome === "interrupted"))) {
+      if (Date.now() > end) throw new Error(`Der Team-Lauf wurde nicht gestoppt: ${JSON.stringify(teamRuns)}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      teamRuns = (await rpc("listRuns", { teamId: group.id })).runs;
+    }
+    assert.deepEqual(teamRuns.map((run) => [run.kind, run.reason]).sort(), [["member", "limit-runTokens"], ["team", "limit-runTokens"]]);
+    const { tokens, runs } = (await rpc("getLimits", { teamId: group.id })).used;
+    console.log(`  Team heute: ${tokens} Tokens, ${runs} Lauf`);
+    assert.ok(tokens >= 120 && runs === 1);
+    await rpc("removeTeam", { id: group.id });
+    await rpc("remove", { id: member.id });
+    await rpc("remove", { id: lead.id });
   });
 
   await step("Lauf in einem zweiten Ordner wird genau einmal erfasst", async () => {
