@@ -580,6 +580,9 @@ describe("secret protection on the real host contract (W107)", () => {
       expect(JSON.stringify(await found("sub"))).not.toContain("geheim");
       h.sessions.set("fremd", { ...h.sessions.get(chat)!, id: "fremd", agent: "build" } as any);
       expect(JSON.stringify(await found("fremd"))).toContain("geheim");
+      // K180: a chat that cannot be found is no proof that it belongs to no bot.
+      expect(JSON.stringify(await found("fehlt"))).not.toContain("geheim");
+      expect(await h.permission({ action: "shell", resources: ["touch a"], agent: "general", sessionID: "fehlt", effect: "allow" })).toBe("ask");
     } finally {
       await h.cleanup();
     }

@@ -49,6 +49,8 @@ const llm = http.createServer((req, res) => {
     const call = wanted?.role === "user" && /WERKZEUG(\{.*\})/s.exec(typeof wanted.content === "string" ? wanted.content : (wanted.content ?? []).map((part) => part.text ?? "").join(""));
     if (call) {
       const { name, input } = JSON.parse(call[1]);
+      // „SPÄTER“ gibt dem Test Zeit, bevor das Werkzeug benutzt wird; nur der Subagent selbst wartet.
+      if (name === "shell" && call[1].includes("SPÄTER")) await new Promise((resolve) => setTimeout(resolve, 2_000));
       res.writeHead(200, { "content-type": "text/event-stream" });
       const base = { id: "x", object: "chat.completion.chunk", created: 1, model: "m" };
       const chunk = (data) => res.write(`data: ${JSON.stringify({ ...base, ...data })}\n\n`);
@@ -470,6 +472,20 @@ try {
     const denied = await rpc("run", { id: strict.id, prompt: viaGeneral(shell("touch verboten.txt")) });
     assert.match(await finished(denied.sessionID, 1), /Permission denied|not allowed|darf das nicht/);
     assert.equal(await made("verboten.txt"), false);
+    // Der Bot zählt vom Start des Subagenten an, auch wenn der Chat danach den Agenten wechselt.
+    await rpc("run", { id: strict.id, prompt: viaGeneral(tool("shell", { command: "touch gewechselt.txt", description: "SPÄTER" })) });
+    const limit = Date.now() + 10_000;
+    while ((await children(denied.sessionID)).length < 2) {
+      if (Date.now() > limit) throw new Error("Zweiter Subagent fehlt");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const switched = await request("POST", `/api/session/${denied.sessionID}/agent`, { agent: "build" }, free);
+    assert.ok(switched.status < 300, `Agentenwechsel: HTTP ${switched.status} ${JSON.stringify(switched.data)}`);
+    assert.equal((await request("GET", `/api/session/${denied.sessionID}`, undefined, free)).data.data.agent, "build");
+    await finished(denied.sessionID, 2);
+    assert.equal(await made("gewechselt.txt"), false);
+    await request("POST", `/api/session/${denied.sessionID}/agent`, { agent: strict.id }, free);
     await rpc("remove", { id: strict.id });
 
     const careful = await rpc("save", { input: agentInput("Nachfrager", rights("ask")) });
@@ -493,11 +509,15 @@ try {
     await rpc("run", { id: seeker.id, prompt: viaGeneral(tool("grep", { pattern: "GEHEIM", include: ".env" })) });
     const [secret] = await waitForRequests(1);
     assert.deepEqual([secret.action, secret.subagent], ["grep", true]);
-    await answer(secret, "once");
+    await answer(secret, "always");
     assert.ok((await finished(seek.sessionID, 2)).includes("GEHEIM=1"), "bestätigte Suche");
+    // Geschützte Dateien sind die Ausnahme: Danach wird trotz „Immer“ jedes Mal gefragt.
+    await rpc("run", { id: seeker.id, prompt: viaGeneral(tool("grep", { pattern: "GEHEIM", include: ".env" })) });
+    await answer((await waitForRequests(1))[0], "once");
+    await finished(seek.sessionID, 3);
     // Was der Bot ohne Nachfrage darf, darf auch sein Subagent.
     await rpc("run", { id: seeker.id, prompt: viaGeneral(shell("mkdir frei")) });
-    await finished(seek.sessionID, 3);
+    await finished(seek.sessionID, 4);
     assert.equal(await made("frei"), true);
     await rpc("remove", { id: seeker.id });
 

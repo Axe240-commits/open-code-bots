@@ -63,7 +63,7 @@ Messages from the server part of the plugin follow the same setting; their Germa
 
 In every preset except Custom, reading `.env` files, keys and credentials asks first, and matches from such files are hidden in searches across folders. **Limits:** this does not cover shell commands such as `cat .env` in Cautious, Balanced and Autonomous, or file names in glob results.
 
-**Subagents** may never do more than the agent that has started them: what the agent has to ask for, its subagent has to ask for as well, and what is denied stays denied. An approval given with "always" counts for both. Stricter rules of the subagent itself still apply.
+**Subagents** may never do more than the agent that has started them: what the agent has to ask for, its subagent has to ask for as well, and what is denied stays denied. An approval given with "always" counts for both; only protected files such as `.env` are asked about every time. Stricter rules of the subagent itself still apply.
 
 ### Routines
 

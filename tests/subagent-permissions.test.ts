@@ -5,7 +5,7 @@ import type { Effect } from "../src/types.js";
 type Sessions = Record<string, { parentID?: string; agent?: string }>;
 
 /** Behaves like the host as measured: a denying rule ends the call before the hook, everything else passes it. */
-function make(sessions: Sessions, rules: Record<string, Effect>) {
+function make(sessions: Sessions, rules: Record<string, Effect>, late: { session?: Promise<void>; assert?: Promise<void> } = {}) {
   const asked: string[] = [];
   const questions: any[] = [];
   const evaluate = async (event: Evaluation) => {
@@ -15,12 +15,15 @@ function make(sessions: Sessions, rules: Record<string, Effect>) {
   const guard = createSubagentGuard({
     isBot: (agent) => agent.startsWith("bot") && agent in rules,
     name: (agent) => agent.toUpperCase(),
+    patience: 30,
     session: async (id) => {
+      await late.session;
       if (id === "kaputt") throw new Error("offline");
       return sessions[id];
     },
     assert: async (input: any) => {
       questions.push(input);
+      await late.assert;
       const effect = rules[input.agent]!;
       if (effect === "deny") throw new Error("Permission denied");
       const event = { ...input, effect };
@@ -90,9 +93,44 @@ describe("subagents of a bot", () => {
     expect((await decide("k")).effect).toBe("ask");
   });
 
+  it("keeps the bot from the start, even if the chat switches the agent before the first check (K179)", async () => {
+    const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" });
+    guard.began("k");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    sessions.s!.agent = "bot2";
+    expect((await decide("k")).effect).toBe("deny");
+    // One started by this subagent works for the same bot, one started now for the new one.
+    expect((await decide("e")).effect).toBe("deny");
+    sessions.neu = { parentID: "s" };
+    expect((await decide("neu")).effect).toBe("allow");
+  });
+
+  it("does not forget subagents in use when many others are added (K179)", async () => {
+    const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" });
+    await decide("k");
+    sessions.s!.agent = "bot2";
+    for (let i = 0; i < 6_000; i++) {
+      sessions[`x${i}`] = { parentID: "s" };
+      await guard.starters(`x${i}`);
+      if (i % 1_000 === 0) await decide("k");
+    }
+    expect((await decide("k")).effect).toBe("deny");
+  });
+
+  it.each(["session", "assert"] as const)("asks instead of hanging when the host does not answer (W234), %s", async (which) => {
+    let release = () => {};
+    const { asked, decide } = make(CHAIN, { bot: "ask" }, { [which]: new Promise<void>((resolve) => (release = resolve)) });
+    const event = await decide("k");
+    expect(event.effect).toBe("ask");
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // The late question does not reach the user either.
+    expect(asked).toEqual([]);
+  });
+
   it("asks when it is unknown for whom the subagent works", async () => {
     const { decide } = make({ k: { parentID: "kaputt" }, w: { parentID: "weg" }, a: { parentID: "b" }, b: { parentID: "a" } }, { bot: "allow" });
-    for (const id of ["k", "w", "a", "kaputt"]) expect((await decide(id)).effect, id).toBe("ask");
+    for (const id of ["k", "w", "a", "kaputt", "fehlt"]) expect((await decide(id)).effect, id).toBe("ask");
     expect((await decide("k", "deny")).effect).toBe("deny");
   });
 

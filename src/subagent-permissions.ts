@@ -24,10 +24,14 @@ export type SubagentGuardOptions = {
   session(sessionID: string): Promise<Session | undefined>;
   /** `ctx.permission.assert`: decides like for a tool call, asks the user if needed and rejects when it is denied. */
   assert(input: Record<string, unknown>): Promise<void>;
+  /** How long the host may take for an answer, in milliseconds. */
+  patience?: number;
 };
 
 const PROBE = "agentSidebarProbe";
 const MAX_DEPTH = 20;
+const MAX_KNOWN = 5_000;
+const PATIENCE = 5_000;
 const STRICTNESS: Record<Effect, number> = { allow: 0, ask: 1, deny: 2 };
 
 /** It cannot be said for whom a subagent works. Never shown; the decision becomes stricter instead. */
@@ -40,36 +44,57 @@ class UnknownStarter extends Error {}
  * asked.
  */
 export function createSubagentGuard(options: SubagentGuardOptions) {
+  /** Marks our own questions. One that is reached late is still recognized, so that it never gets to the user. */
+  const secret = randomUUID();
+  let counter = 0;
   const probes = new Map<string, (effect: Effect) => void>();
-  /** Bots above a session. Its parents never change, and a bot stays responsible if its chat switches the agent. */
+  /** Bots above a session, as they were when it began. A bot stays responsible if its chat switches the agent. */
   const known = new Map<string, Starter[]>();
 
+  /** Rejects when the host takes too long: a tool call must never hang because of this check. */
+  function inTime<T>(work: Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new UnknownStarter()), options.patience ?? PATIENCE);
+      timer.unref?.();
+      work.then(resolve, reject).finally(() => clearTimeout(timer));
+    });
+  }
+
   /** The bots that have led to this session, the nearest first. */
-  async function starters(sessionID: string): Promise<Starter[]> {
+  async function find(sessionID: string, depth = 0): Promise<Starter[]> {
     const before = known.get(sessionID);
-    if (before) return before;
-    const found: Starter[] = [];
-    let id: unknown = (await options.session(sessionID))?.parentID;
-    for (let depth = 0; typeof id === "string" && id; depth++) {
-      if (depth >= MAX_DEPTH) throw new UnknownStarter();
-      const parent = await options.session(id);
-      // Deleting a chat deletes its subagents too, so this one is about to disappear.
-      if (!parent) throw new UnknownStarter();
-      if (typeof parent.agent === "string" && options.isBot(parent.agent)) found.push({ sessionID: id, agent: parent.agent });
-      id = parent.parentID;
+    if (before) {
+      // Used again: the oldest unused ones are forgotten first.
+      known.delete(sessionID);
+      known.set(sessionID, before);
+      return before;
     }
+    if (depth >= MAX_DEPTH) throw new UnknownStarter();
+    const session = await options.session(sessionID);
+    // Deleting a chat deletes its subagents too, so this one is about to disappear.
+    if (!session) throw new UnknownStarter();
+    if (typeof session.parentID !== "string" || !session.parentID) return [];
+    const parentID = session.parentID;
+    const parent = await options.session(parentID);
+    if (!parent) throw new UnknownStarter();
+    const direct = typeof parent.agent === "string" && options.isBot(parent.agent) ? [{ sessionID: parentID, agent: parent.agent }] : [];
+    const found = [...direct, ...(await find(parentID, depth + 1))];
+    // Someone else may have been faster, and saw the earlier state.
+    const first = known.get(sessionID);
+    if (first) return first;
     if (found.length > 0) {
-      if (known.size > 2_000) known.clear();
+      if (known.size >= MAX_KNOWN) known.delete(known.keys().next().value!);
       known.set(sessionID, found);
     }
     return found;
   }
+  const starters = (sessionID: string) => inTime(find(sessionID));
 
   function effectFor(starter: Starter, event: Evaluation): Promise<Effect> {
     // Deleted meanwhile: nobody can say any more what it was allowed to do.
     if (!options.isBot(starter.agent)) return Promise.resolve("ask");
-    const token = randomUUID();
-    return new Promise<Effect>((resolve) => {
+    const token = `${secret}:${++counter}`;
+    const answer = new Promise<Effect>((resolve) => {
       probes.set(token, resolve);
       options
         .assert({
@@ -85,17 +110,21 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
           () => resolve("ask"),
           () => resolve("deny"),
         );
-    }).finally(() => probes.delete(token));
+    });
+    return inTime(answer).finally(() => probes.delete(token));
   }
 
   return {
     starters,
+    /** A session begins to work: from now on it is known for whom, even if its chat switches the agent. */
+    began(sessionID: string): void {
+      void starters(sessionID).catch(() => undefined);
+    },
     /** Takes the answer when the event is a question of `restrict`, and ends it there. */
     answer(event: Evaluation): boolean {
       const token = event.metadata?.[PROBE];
-      const resolve = typeof token === "string" ? probes.get(token) : undefined;
-      if (!resolve) return false;
-      resolve(event.effect);
+      if (typeof token !== "string" || !token.startsWith(`${secret}:`)) return false;
+      probes.get(token)?.(event.effect);
       event.effect = "deny";
       return true;
     },
@@ -106,13 +135,11 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
         if (STRICTNESS[effect] > STRICTNESS[event.effect]) event.effect = effect;
       };
       try {
-        for (const starter of await starters(event.sessionID)) {
-          tighten(await effectFor(starter, event));
-          // TypeScript does not see that `tighten` changes the effect.
-          if ((event.effect as Effect) !== "deny") continue;
-          event.message = say("“{{name}}” has started this subagent and is not allowed to do this, so the subagent is not either.", { name: options.name(starter.agent) });
-          return;
-        }
+        const bots = await starters(event.sessionID);
+        const effects = await Promise.all(bots.map((bot) => effectFor(bot, event).catch((): Effect => "ask")));
+        for (const effect of effects) tighten(effect);
+        const denied = bots[effects.indexOf("deny")];
+        if (denied) event.message = say("“{{name}}” has started this subagent and is not allowed to do this, so the subagent is not either.", { name: options.name(denied.agent) });
       } catch {
         // It is not known for whom the subagent works.
         tighten("ask");

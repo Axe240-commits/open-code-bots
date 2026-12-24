@@ -92,7 +92,7 @@ Presets:
 | 🚀 Autonom | Arbeitet im Arbeitsordner ohne Rückfragen. Weiterhin nachgefragt wird bei bekannten riskanten Befehlen (z. B. `rm`, `sudo`, `dd`, `git push`, `git reset --hard`, `npm publish`, Pipe zu Shell), Dateizugriff außerhalb des Ordners und dem Lesen/Durchsuchen geschützter Dateien. Kein vollständiger Schutz: Andere Shell-Befehle (z. B. `cat .env`) laufen ohne Nachfrage. |
 | 🧰 Benutzerdefiniert | Rechte pro Bereich (Lesen, Bearbeiten, Shell, Web, Subagents, Skills) selbst setzen |
 
-**Subagenten** dürfen nie mehr als der Agent, der sie gestartet hat: Wo er nachfragen muss, fragt auch der Subagent nach, und was ihm verboten ist, bleibt verboten. Eine mit „Immer“ erteilte Freigabe gilt für beide. Strengere eigene Regeln des Subagenten gelten weiterhin.
+**Subagenten** dürfen nie mehr als der Agent, der sie gestartet hat: Wo er nachfragen muss, fragt auch der Subagent nach, und was ihm verboten ist, bleibt verboten. Eine mit „Immer“ erteilte Freigabe gilt für beide; nur bei geschützten Dateien wie `.env` wird jedes Mal gefragt. Strengere eigene Regeln des Subagenten gelten weiterhin.
 
 ### Routinen
 

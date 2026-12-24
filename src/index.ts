@@ -7261,6 +7261,15 @@ export default Plugin.define({
       changed: () => void pushChanged({ source: "runs" }),
       processStarted: Date.now() - process.uptime() * 1000,
     });
+    const subagents = createSubagentGuard({
+      isBot: (agent) => !!getRecord(agent),
+      name: (agent) => getRecord(agent)?.name ?? agent,
+      session: async (sessionID) => {
+        const { exists, info } = await readSessionInfoForOwnership(sessionID);
+        return exists ? info : undefined;
+      },
+      assert: (input) => ctx.permission.assert(input as any),
+    });
     const limitsFile = (): string => path.join(dataDir(), "limits.json");
     const limits = createLimits({
       read: async () => {
@@ -7377,6 +7386,8 @@ export default Plugin.define({
             return runHistory.sync();
           },
           handle: (received) => {
+            const started = received.type === "session.execution.started" ? received.data?.sessionID : undefined;
+            if (started && records.length > 0) subagents.began(started);
             const event = limits.explain(received);
             void limits.handle(event).catch(() => undefined);
             return runHistory.handle(event);
@@ -10896,16 +10907,6 @@ Regeln für dich:
       const { path: searchPath, include } = (selection ?? {}) as { path?: unknown; include?: unknown };
       return JSON.stringify([call.messageID, call.id, pattern ?? null, searchPath ?? null, include ?? null]);
     };
-
-    const subagents = createSubagentGuard({
-      isBot: (agent) => !!getRecord(agent),
-      name: (agent) => getRecord(agent)?.name ?? agent,
-      session: async (sessionID) => {
-        const { exists, info } = await readSessionInfoForOwnership(sessionID);
-        return exists ? info : undefined;
-      },
-      assert: (input) => ctx.permission.assert(input as any),
-    });
 
     /** What the preset of a bot adds to the rules of the host. */
     function applyPreset(event: Evaluation): void {
