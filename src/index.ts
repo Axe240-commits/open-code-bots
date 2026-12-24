@@ -7338,6 +7338,7 @@ export default Plugin.define({
         };
         const team = owner.teamId === null ? undefined : teams.find((item) => item.id === owner.teamId);
         const before = team && preparedTeams.get(team.id);
+        const isPrepared = !!team && !!before?.done && before.key === teamKey(team);
         // Also if it fails: then the comparison is repeated later, not with every request.
         if (team) preparedTeams.set(team.id, { key: teamKey(team), done: false });
         await assertNoUnknownDeletionBase("agent");
@@ -7345,9 +7346,20 @@ export default Plugin.define({
         if (owner.teamId !== null) {
           if (!team) return null;
           await assertNoOpenDeletionForTeam(team.id);
-          const usable = await isUsable(team.sessionID, (session) => isTeamOwnSession(team.id, team.sessionID!, session));
+          /** Until the chat is known to be right, its routines must not run. Repair cases keep everything as it is. */
+          const unprepared = (error: unknown) => {
+            assertOpen();
+            return hasErrorCode(error, "repair-open") ? error : new UnpreparedError(say("The team chat could not be prepared: {{error}}", { error: errorMessage(error) }));
+          };
+          const usable = await isUsable(team.sessionID, (session) => isTeamOwnSession(team.id, team.sessionID!, session)).catch((error: unknown) => {
+            throw isPrepared ? error : unprepared(error);
+          });
           assertOpen();
-          const sessionID = usable ? team.sessionID! : await prepareTeamSession(team, assertOpen, true);
+          const sessionID = usable
+            ? team.sessionID!
+            : await prepareTeamSession(team, assertOpen, true).catch((error: unknown) => {
+                throw unprepared(error);
+              });
           const key = teamKey(team);
           if (!usable || !before?.done || before.key !== key) {
             // OpenCode starts routines by itself, so lead, model and instructions must be right beforehand.
@@ -7368,8 +7380,7 @@ export default Plugin.define({
                 await answered(async () => step());
               }
             } catch (error) {
-              assertOpen();
-              throw new UnpreparedError(say("The team chat could not be prepared: {{error}}", { error: errorMessage(error) }));
+              throw unprepared(error);
             }
           }
           preparedTeams.set(team.id, { key, done: true });
@@ -8601,7 +8612,10 @@ Regeln:
     async function lastRoutineOrder(teamId: string, sessionID: string): Promise<number> {
       if (!routines.list(teamOwner(teamId)).some((item) => item.known.length > 0)) return 0;
       let last = 0;
-      for (const message of messagesFromContext(await answered(async () => ctx.session.context({ sessionID })))) {
+      const context: unknown = await answered(async () => ctx.session.context({ sessionID }));
+      // An answer that cannot be read is not an empty chat.
+      if (!Array.isArray(context) && !Array.isArray((context as { data?: unknown } | null)?.data)) throw new Error(say("The response of the host is unusable."));
+      for (const message of messagesFromContext(context)) {
         const at = Number(message?.time?.created);
         if (message?.type === "synthetic" && message.metadata?.source === "automation" && at > last) last = at;
       }

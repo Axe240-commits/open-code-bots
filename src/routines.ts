@@ -342,9 +342,13 @@ export function createRoutines(options: RoutineOptions) {
 
   /** Takes the automation of a routine away until its chat is ready again. One that is paused does not run and stays. */
   async function suspend(id: string): Promise<void> {
-    const { own } = await survey(id);
-    if (own.length > 0 && own.every((item) => item.status === "paused")) return;
-    if (data.routines.find((item) => item.id === id)!.known.length === 0) return;
+    const { own, hidden } = await survey(id);
+    if (own.length === 0) {
+      if (hidden.length > 0) throw new Error(say("The folder {{directory}} cannot be checked for an old automation of this routine.", { directory: hidden[0]!.directory }));
+      // Deleted by the user, or something else by now. Either way it must not come back by itself.
+      return;
+    }
+    if (own.every((item) => item.status === "paused")) return;
     // Noted first, or it would count as deleted by the user.
     await change(id, { pending: true });
     await vacate(id);

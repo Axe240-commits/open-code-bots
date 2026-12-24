@@ -796,6 +796,20 @@ describe("findings of review 100", () => {
     expect(w.items).toHaveLength(2);
   });
 
+  it.each(["deleted", "foreign"])("does not bring back by itself what the user has %s in OpenCode (K196)", async (what) => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    if (what === "deleted") w.items = [];
+    else w.items[0]!.action.to.session = "ses-fremd";
+    w.unprepared = true;
+    await r.reconcile();
+    w.unprepared = false;
+    await r.reconcile();
+    expect(r.list()[0]!.status).toBe(what === "deleted" ? "missing" : "error");
+    expect([w.log, w.items.length]).toEqual([["create auto-1"], what === "deleted" ? 0 : 1]);
+  });
+
   it("leaves a paused automation alone, which does not run anyway", async () => {
     const w = world();
     const r = await w.start();

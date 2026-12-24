@@ -428,7 +428,40 @@ describe("routines of teams", () => {
     await h!.rpc("save", { id: BOT, memoryBase: lead.memory, input: { ...lead, description: "Neu", routine: undefined } });
     expect(asked).toBe(1);
     expect((await teamNow(id)).routines[0]!.status).toBe("error");
+    // Whether its settings are right is not known, so it must not run (K195).
+    expect(live()).toEqual([]);
   }, 20_000);
+
+  it("keeps the routine when only a look at a chat that is ready fails", async () => {
+    const { id, team } = await setUp();
+    h!.failNextSessionGet(team.sessionID!, new Error("Kurz weg"));
+    await h!.rpc("saveRoutine", { teamId: id, routine: routine("Zweite", { enabled: true }) });
+    expect(live()).toEqual([["Wochenbericht", team.sessionID]]);
+  });
+
+  it("confirms nothing while a change of the lead is under way (H168)", async () => {
+    const { id, team, routineId } = await setUp();
+    const { session } = h!.ctx;
+    const original = session.switchAgent;
+    let release = () => {};
+    let begin = () => {};
+    const hasBegun = new Promise<void>((resolve) => (begin = resolve));
+    session.switchAgent = async (input: { sessionID: string; agent: string }) => {
+      begin();
+      await new Promise<void>((resolve) => (release = resolve));
+      session.switchAgent = original;
+      return original(input);
+    };
+    const saving = h!.rpc("saveTeam", { id, input: { ...team, leadID: "bot-zwei" } });
+    await hasBegun;
+    let confirmed = false;
+    const confirming = h!.rpc("confirmRoutine", { teamId: id, routineId, automationId: team.routines[0]!.automationId, status: "active" }).then(() => (confirmed = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(confirmed).toBe(false);
+    release();
+    await saving;
+    await confirming;
+  });
 
   it("changes and confirms nothing while a change of the lead is unsettled (K194)", async () => {
     const { id, team, routineId } = await setUp();
@@ -485,12 +518,15 @@ describe("routines of teams", () => {
     messages.push(order(1000));
     expect(await delegate()).toContain("Antwort");
     messages.push(order(2000));
-    let answer: "fail" | "old" | "new" = "fail";
+    let answer: "fail" | "unusable" | "old" | "new" = "fail";
     h!.ctx.session.context = async (input: { sessionID: string }) => {
       if (input.sessionID !== sessionID || answer === "new") return context(input);
       if (answer === "fail") throw new Error("Keine Antwort");
+      if (answer === "unusable") return {};
       return [order(1000)];
     };
+    expect(await delegate()).toContain("nicht gelesen");
+    answer = "unusable";
     expect(await delegate()).toContain("nicht gelesen");
     answer = "new";
     for (let i = 0; i < 7; i++) expect(await delegate()).toContain("Antwort");
