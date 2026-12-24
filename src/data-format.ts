@@ -1,6 +1,7 @@
 import { say } from "./server-i18n.js";
 
-export type DataFileName = "agents.json" | "teams.json";
+export const DATA_FILES = ["agents.json", "teams.json"] as const;
+export type DataFileName = (typeof DATA_FILES)[number];
 type Data = Record<string, unknown>;
 /** Lifts data from the version of its index to the next one. */
 export type Migration = (raw: unknown) => Data;

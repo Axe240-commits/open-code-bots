@@ -23,6 +23,8 @@ export const Agents = Rpc.define({
     listChats: method,
     run: method,
     stop: method,
+    /** Works only while loading has failed: tells whether the bots are blocked and which data files can be saved, or returns the unchanged bytes of one. */
+    rawFile: method,
     exportAgent: method,
     importAgent: method,
     importFile: method,

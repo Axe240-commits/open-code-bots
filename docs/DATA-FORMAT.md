@@ -26,6 +26,15 @@ Sicherungen werden nicht automatisch gelöscht.
 - Eine neue Version ist ein weiterer Eintrag in `MIGRATIONS`, dazu Fixture und Test. Veröffentlichte Einträge werden nicht mehr geändert.
 - Neue Dateien wie `runs.json` tragen von Anfang an `version` und werden in `MIGRATIONS` aufgenommen.
 
+## Beschädigte Datei reparieren
+
+Lässt sich der Bestand nicht laden, zeigt die Oberfläche den Grund und bietet `agents.json` und `teams.json` zum Speichern an. Die Kopie ist bytegleich mit der Datei; sie enthält Aufgaben, Ordnerpfade und Session-IDs, also vor dem Weitergeben prüfen. Andere Dateien des Datenordners werden nicht angeboten, ebenso wenig Verknüpfungen (Symlinks, Hardlinks) und Dateien über 20 MB; solche Fälle von Hand kopieren.
+
+1. Kopie über „agents.json speichern …“ bzw. „teams.json speichern …“ sichern.
+2. OpenCode beenden und den Hintergrunddienst anhalten: `opencode service stop`.
+3. Die Datei im Datenordner reparieren oder eine Sicherung zurückspielen (nächster Abschnitt). Bei Bots nennt die Meldung die Nummer oder ID des fehlerhaften Eintrags, bei Teams nur die Art des Fehlers.
+4. OpenCode starten.
+
 ## Sicherung wiederherstellen
 
 1. OpenCode beenden und den Hintergrunddienst anhalten: `opencode service stop`.

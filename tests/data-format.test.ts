@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -198,6 +199,88 @@ async function restart(files: Record<string, string>) {
   harness = null;
   harness = await createHarness({ files, sessions, automations });
 }
+
+describe("saving damaged files", () => {
+  const raw = (file?: unknown) => harness!.rpc("rawFile", file === undefined ? {} : { file });
+
+  it("returns the unchanged bytes while loading fails, and changes nothing", async () => {
+    await start({ "agents.json": "{kaputt", "teams.json": '{"version":1,"teams":[]}' });
+    expect((await raw()).files).toEqual(["agents.json", "teams.json"]);
+    expect(await raw("agents.json")).toEqual({ filename: "agents.json", bytes: [...Buffer.from("{kaputt")] });
+    // Bytes that are not valid UTF-8 survive too.
+    const bytes = Buffer.from([0x7b, 0xff, 0xfe, 0x00]);
+    await fs.writeFile(path.join(harness!.dataDir, "agents.json"), bytes);
+    expect(Buffer.from((await raw("agents.json")).bytes).equals(bytes)).toBe(true);
+    await expect(harness!.rpc("save", { input: { name: "X" } })).rejects.toThrow("agents.json");
+    expect((await fs.readFile(path.join(harness!.dataDir, "agents.json"))).equals(bytes)).toBe(true);
+  });
+
+  it("offers only the two data files and no symlinks", async () => {
+    await start({ "agents.json": "{kaputt", "session-owners.json": "{}" });
+    expect((await raw()).files).toEqual(["agents.json"]);
+    for (const file of ["session-owners.json", "../agents.json", "memory/bot-alt.md", "teams.json", "toString", 1, null]) {
+      await expect(raw(file), String(file)).rejects.toThrow("nicht exportiert");
+    }
+    const target = path.join(harness!.root, "fremd.json");
+    await fs.writeFile(target, "geheim");
+    await fs.symlink(target, path.join(harness!.dataDir, "teams.json"));
+    expect((await raw()).files).toEqual(["agents.json"]);
+    await expect(raw("teams.json")).rejects.toThrow("nicht exportiert");
+    await fs.rm(path.join(harness!.dataDir, "teams.json"));
+    await fs.link(target, path.join(harness!.dataDir, "teams.json"));
+    await expect(raw("teams.json")).rejects.toThrow("nicht exportiert");
+    await fs.rm(path.join(harness!.dataDir, "teams.json"));
+    await fs.mkdir(path.join(harness!.dataDir, "teams.json"));
+    expect((await raw()).files).toEqual(["agents.json"]);
+  });
+
+  it("neither takes over the data folder of another process nor reads there", async () => {
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    try {
+      const agents = await fixture("agents-v0.json");
+      await start({ "agents.json": agents, "instance-1.lock": JSON.stringify({ pid: other.pid, started: null, token: "fremd" }) });
+      const before = await fs.readdir(harness!.dataDir);
+      const write = vi.spyOn(fs, "writeFile");
+      expect(await raw()).toEqual({ blocked: true, files: [] });
+      await expect(raw("agents.json")).rejects.toThrow("nicht exportiert");
+      const ended = new Promise((resolve) => other.once("exit", resolve));
+      other.kill("SIGKILL");
+      await ended;
+      expect(await raw()).toEqual({ blocked: true, files: [] });
+      expect(write).not.toHaveBeenCalled();
+      expect(await fs.readdir(harness!.dataDir)).toEqual(before);
+      expect(await stored("agents.json")).toBe(agents);
+      // A regular call still takes over.
+      expect((await harness!.rpc("list")).agents).toHaveLength(1);
+      expect(await raw()).toEqual({ blocked: false, files: [] });
+    } finally {
+      other.kill("SIGKILL");
+    }
+  });
+
+  it("stays closed when the owner of the data folder could not be checked", async () => {
+    vi.spyOn(fs, "link").mockRejectedValue(Object.assign(new Error("EIO"), { code: "EIO" }));
+    await start({ "agents.json": "{kaputt" });
+    expect(await raw()).toEqual({ blocked: true, files: [] });
+    await expect(raw("agents.json")).rejects.toThrow("nicht exportiert");
+  });
+
+  it("offers files up to 20 MB", async () => {
+    await start({ "agents.json": "{kaputt" });
+    const file = path.join(harness!.dataDir, "agents.json");
+    await fs.truncate(file, 20 * 1024 * 1024);
+    expect((await raw()).files).toEqual(["agents.json"]);
+    await fs.truncate(file, 20 * 1024 * 1024 + 1);
+    expect((await raw()).files).toEqual([]);
+    await expect(raw("agents.json")).rejects.toThrow("nicht exportiert");
+  });
+
+  it("is closed while the data is loaded", async () => {
+    await start({ "agents.json": await fixture("agents-v1.json") });
+    expect((await raw()).files).toEqual([]);
+    await expect(raw("agents.json")).rejects.toThrow("nicht exportiert");
+  });
+});
 
 describe("unknown fields and repairs", () => {
   it("restores the unknown fields of a team after a crash while deleting its only bot", async () => {
