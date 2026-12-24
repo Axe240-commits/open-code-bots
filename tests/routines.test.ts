@@ -698,6 +698,24 @@ describe("findings of review 93", () => {
   });
 });
 
+describe("findings of review 94", () => {
+  it("checks the automation it keeps once more after removing its duplicates (K190)", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    w.items.push({ ...structuredClone(w.items[0]!), id: "double" });
+    w.beforeDelete = async () => void (w.items[0]!.action.to.session = "ses-fremd");
+    await r.reconcile();
+    w.beforeDelete = null;
+    expect(w.items.map((item) => item.id)).toEqual(["auto-1"]);
+    expect(r.list()[0]).toMatchObject({ status: "error", automationId: null });
+    expect(w.stored().routines[0].known[0]).toMatchObject({ id: "auto-1", foreign: true });
+    w.unlisted = ["auto-1"];
+    await r.remove(BOT, id);
+    expect([w.items.length, w.stored().removed]).toEqual([1, []]);
+  });
+});
+
 describe("taking over the single routine", () => {
   it("keeps the running automation untouched", async () => {
     const w = world();

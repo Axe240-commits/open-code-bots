@@ -328,6 +328,8 @@ export function createRoutines(options: RoutineOptions) {
     // An answer alone is no proof.
     const after = await survey(id);
     if (after.own.some((item) => item.id !== kept?.id)) throw failed(say("The response of the host is unusable."));
+    // Meanwhile it may have become something else, or be gone.
+    if (kept && !after.own.some((item) => item.id === kept.id)) throw foreignError(kept.id);
   }
 
   async function bringInLine(id: string): Promise<void> {
