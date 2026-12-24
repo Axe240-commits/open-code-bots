@@ -1,3 +1,4 @@
+import { say } from "../src/server-i18n.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -500,7 +501,7 @@ describe("secret protection on the real host contract (W107)", () => {
       output: [match("src/a.ts", "ok-a"), match("src/a.ts", "ok-b", 2), match(".env", "geheim-1"), match("x/SECRETS/y.txt", "geheim-2"), match(".env.example", "beispiel")],
       content: "geheim-1 geheim-2",
       metadata: { matches: 5, truncated: false },
-    });
+    }, say);
     expect(JSON.stringify(result)).not.toContain("geheim-");
     expect(result.content).toContain("Found 3 matches\n\nsrc/a.ts:\n  Line 1: ok-a\n  Line 2: ok-b");
     expect(result.content).toContain("beispiel");
@@ -510,15 +511,15 @@ describe("secret protection on the real host contract (W107)", () => {
 
   it("returns unaffected results unchanged and withholds unknown shapes", () => {
     const clean = { output: [match("a.ts", "x")], content: "Original", metadata: { matches: 1 } };
-    expect(redactSecretGrepResult(clean)).toBe(clean);
+    expect(redactSecretGrepResult(clean, say)).toBe(clean);
     for (const output of [undefined, "geheim", [{ path: ".env", text: "geheim" }], [null]]) {
-      expect(JSON.stringify(redactSecretGrepResult({ output, content: "geheim" }))).not.toContain('"geheim"');
+      expect(JSON.stringify(redactSecretGrepResult({ output, content: "geheim" }, say))).not.toContain('"geheim"');
     }
   });
 
   it("keeps large filtered results bounded", () => {
     const output = [match(".env", "geheim"), ...Array.from({ length: 400 }, (_, i) => match("a.ts", "x".repeat(500), i))];
-    const result = redactSecretGrepResult({ output, content: "", metadata: {} });
+    const result = redactSecretGrepResult({ output, content: "", metadata: {} }, say);
     expect(String(result.content).length).toBeLessThan(51_000);
     expect(result.metadata).toEqual({ matches: 400, truncated: true });
   });

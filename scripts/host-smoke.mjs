@@ -88,8 +88,8 @@ async function request(method, route, body, directory = work) {
   const text = await response.text();
   return { status: response.status, data: text ? JSON.parse(text) : null };
 }
-async function rpc(method, input = {}) {
-  const { status, data } = await request("POST", `/api/rpc/agent-sidebar/${method}`, { input });
+async function rpc(method, input = {}, locale = "de") {
+  const { status, data } = await request("POST", `/api/rpc/agent-sidebar/${method}`, { input: { ...input, locale } });
   if (status !== 200) throw new Error(`${method}: HTTP ${status} ${JSON.stringify(data)}`);
   return data.output;
 }
@@ -176,6 +176,7 @@ try {
   await step("Memory-Konflikt wird erkannt", async () => {
     await rpc("setMemory", { id: bot.id, memory: "Zweiter Stand", base: "Merksatz" });
     await assert.rejects(rpc("setMemory", { id: bot.id, memory: "Dritter", base: "Merksatz" }), /inzwischen geändert/);
+    await assert.rejects(rpc("setMemory", { id: bot.id, memory: "Dritter", base: "Merksatz" }, "en"), /has been changed in the meantime/);
     assert.equal((await rpc("get", { id: bot.id })).memory, "Zweiter Stand");
   });
 

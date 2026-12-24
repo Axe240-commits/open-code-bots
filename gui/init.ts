@@ -190,7 +190,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   async function rpcCall<T = any>(method: string, input: Record<string, unknown> = {}): Promise<T> {
-    const res = await Server.RpcAsync("agent-sidebar", method, input, { server: "local" });
+    const res = await Server.RpcAsync("agent-sidebar", method, { ...input, locale: localeId() }, { server: "local" });
     const body = res.json as any;
     const output = body && typeof body === "object" && "output" in body ? body.output : body;
     if (!res.ok) {

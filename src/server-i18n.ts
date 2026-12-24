@@ -1,0 +1,45 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { MESSAGES_DE } from "./messages.de.js";
+
+/**
+ * Messages of the server part. The English text is the key; `messages.de.ts` holds the German one.
+ * The interface sends its language with every call. Work outside a call (startup, tools, events) uses
+ * the language of the latest call, and before the first one that of the operating system.
+ */
+type LocaleState = { latest: string; call: AsyncLocalStorage<string> };
+
+// The host may evaluate this module more than once, so the state lives on globalThis.
+const state: LocaleState = ((globalThis as any)[Symbol.for("open-code-bots.server-locale")] ??= {
+  latest: Intl.DateTimeFormat().resolvedOptions().locale,
+  call: new AsyncLocalStorage<string>(),
+});
+
+const LOCALE = /^[A-Za-z]{2,3}([-_][A-Za-z0-9]+)*$/;
+
+export function setServerLocale(locale: string): void {
+  state.latest = locale;
+}
+
+/** Runs one interface call in the language it names; without a valid one the latest language stays. */
+export function withCallLocale<T>(locale: unknown, run: () => T): T {
+  if (typeof locale !== "string" || !LOCALE.test(locale)) return run();
+  state.latest = locale;
+  return state.call.run(locale, run);
+}
+
+export function say(key: string, args: Record<string, unknown> = {}): string {
+  const locale = (state.call.getStore() ?? state.latest).toLowerCase();
+  const text = /^de\b/.test(locale) ? (MESSAGES_DE[key] ?? key) : key;
+  return text.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(args[name] ?? ""));
+}
+
+/** Errors the code reacts to carry a code, because their text depends on the language. */
+export type ErrorCode = "backup-kept" | "foreign-chat" | "journal-write" | "lead-switch" | "repair-open";
+
+export function codedError(code: ErrorCode, message: string): Error {
+  return Object.assign(new Error(message), { botsCode: code });
+}
+
+export function hasErrorCode(error: unknown, code: ErrorCode): boolean {
+  return error instanceof Error && (error as { botsCode?: unknown }).botsCode === code;
+}
