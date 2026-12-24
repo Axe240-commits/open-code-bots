@@ -1,6 +1,7 @@
 import { hostI18n } from "./i18n.js";
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { AVATARS } from "../src/avatars.js";
 import type { AgentView, RunInfo, TeamView } from "../src/types.js";
@@ -363,10 +364,18 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     },
   };
 
+  const memos = new Map<string, { version: string; node: any }>();
   const view = {
     dark: false,
     reducedMotion: false,
-    Memo: (_key: string, _version: string, build: () => any) => build(),
+    // Like the host: built again only when the version changes.
+    Memo: (key: string, version: string, build: () => any) => {
+      const known = memos.get(key);
+      if (known?.version === version) return known.node;
+      const node = build();
+      memos.set(key, { version, node });
+      return node;
+    },
     Handler: (fn: any) => fn,
   };
   const props = {
@@ -1658,11 +1667,119 @@ describe("control center", () => {
     expect(texts(host)).toEqual(expect.arrayContaining([message, "Lauf a"]));
   });
 
+  it("removes the error of an older request when the newer one brings back the same runs", async () => {
+    const answers: Array<{ resolve: (value: any) => void; reject: (error: Error) => void }> = [];
+    let direct = true;
+    const same = { runs: [run("a")], error: null };
+    const host = await open({ rpc: { listRuns: () => (direct ? same : new Promise((resolve, reject) => answers.push({ resolve, reject }))) } });
+    direct = false;
+    const refresh = findButton(host, "Aktualisieren");
+    refresh.onPress();
+    refresh.onPress();
+    await flushPromises();
+    answers[0]!.reject(new Error("offline"));
+    await flushPromises();
+    expect(texts(host).join("|")).toContain("offline");
+    answers[1]!.resolve(same);
+    await flushPromises();
+    expect(texts(host).join("|")).not.toContain("offline");
+  });
+
+  it("does not present an outdated history as the current state", async () => {
+    let answer: () => any = () => ({ runs: [], error: null });
+    const host = await open({ rpc: { listRuns: () => answer() } });
+    const badge = () => tabs(host).items.find((item: any) => item.id === "control").badge;
+    const update = async (next: () => any) => {
+      answer = next;
+      findButton(host, "Aktualisieren").onPress();
+      await flushPromises();
+      return texts(host);
+    };
+    const offline = () => {
+      throw new Error("offline");
+    };
+    expect(texts(host)).toContain("Gerade läuft nichts.");
+    let shown = await update(offline);
+    expect(shown).toContain("Beim letzten Stand aktiv");
+    expect(shown).toContain("Keine laufenden Aufträge in der verfügbaren Historie.");
+    expect(shown).not.toContain("Läuft gerade");
+    expect(shown).not.toContain("Gerade läuft nichts.");
+    shown = await update(() => ({ runs: [running("a")], error: null }));
+    expect(shown).toEqual(expect.arrayContaining(["Läuft gerade", "Arbeitet …"]));
+    expect(badge()).toBe("1");
+    shown = await update(offline);
+    expect(shown).toEqual(expect.arrayContaining(["Lauf a", "Nicht aktuell"]));
+    expect(shown).not.toContain("Arbeitet …");
+    expect(badge()).toBeUndefined();
+    shown = await update(() => ({ runs: [], error: "damaged" }));
+    expect(shown).not.toContain("Gerade läuft nichts.");
+    expect(shown).toContain("Keine beendeten Läufe in der verfügbaren Historie.");
+  });
+
+  it("opens no chat when the check fails", async () => {
+    let status = 0;
+    const host = await open({
+      rpc: { listRuns: () => ({ runs: [running("a", { kind: "member", trigger: "delegation" })], error: null }) },
+      request: () => ({ ok: false, status, json: null, text: "" }),
+    });
+    findButton(host, "Details zu Lauf a anzeigen").onPress();
+    expect(texts(host)).toContain("Nach dem Ende wird der Verbrauch angezeigt, sofern er ermittelt werden konnte.");
+    for (status of [0, 403, 404, 500]) {
+      findButton(host, "Chat öffnen").onPress();
+      await flushPromises();
+      expect(texts(host)).toContain(status === 404 ? "Diesen Chat gibt es nicht mehr." : `Der Chat konnte nicht geprüft werden: ${status}`);
+    }
+    expect(host.opened).toEqual([]);
+  });
+
+  it("keeps the history readable when an entry has an impossible time", async () => {
+    const host = await open({ rpc: { listRuns: () => ({ runs: [run("a", { started: 1e300, ended: 1e300 }), run("b")], error: null }) } });
+    expect(texts(host)).toContain("Lauf b");
+    expect(texts(host).some((text) => text.includes("Zeitpunkt unbekannt"))).toBe(true);
+  });
+
   it("shows older runs step by step", async () => {
     const host = await open({ rpc: { listRuns: () => ({ runs: Array.from({ length: 25 }, (_, index) => run(`r${index}`)), error: null }) } });
     expect(texts(host).filter((text) => text.startsWith("Lauf r"))).toHaveLength(20);
     findButton(host, "Mehr anzeigen").onPress();
     expect(texts(host).filter((text) => text.startsWith("Lauf r"))).toHaveLength(25);
     expect(() => findButton(host, "Mehr anzeigen")).toThrow();
+  });
+});
+
+describe("limits of the desktop app", () => {
+  const files = ["gui/init.ts", ...fs.readdirSync(path.join(repoRoot, "src/gui")).filter((name) => name.endsWith(".ts")).map((name) => `src/gui/${name}`)];
+  const parse = (file: string) => ts.createSourceFile(file, fs.readFileSync(path.join(repoRoot, file), "utf8"), ts.ScriptTarget.Latest, true);
+
+  it("uses only icons that OpenCode or the plugin has; others appear as a folder", () => {
+    const contract = fs.readFileSync(path.join(repoRoot, "node_modules/@opencode/plugin/gui-experimental/opencode.d.ts"), "utf8");
+    const builtin = contract.slice(contract.indexOf("type BuiltinIconName")).split(";")[0]!;
+    const known = new Set([...builtin.matchAll(/"([^"]+)"/g)].map((match) => match[1]!));
+    for (const file of fs.readdirSync(path.join(repoRoot, "icons"))) known.add(file.replace(/\.svg$/, ""));
+    const used = new Set<string>();
+    const names = (node: ts.Node): void => {
+      // The parts of a comparison are no icon names.
+      if (ts.isBinaryExpression(node)) return;
+      if (ts.isStringLiteral(node)) used.add(node.text);
+      ts.forEachChild(node, names);
+    };
+    const visit = (node: ts.Node): void => {
+      if (ts.isPropertyAssignment(node) && node.name.getText() === "icon") names(node.initializer);
+      if (ts.isCallExpression(node) && node.expression.getText() === "ui.icon") names(node.arguments[0]!);
+      ts.forEachChild(node, visit);
+    };
+    visit(parse("gui/init.ts"));
+    expect([...used]).toEqual(expect.arrayContaining(["bolt", "brain", "status", "chevron-right"]));
+    expect([...used].filter((name) => !known.has(name))).toEqual([]);
+  });
+
+  it("does not use Intl, which is missing there", () => {
+    for (const file of files) {
+      const visit = (node: ts.Node): void => {
+        if (ts.isIdentifier(node)) expect(/^(Intl|toLocale\w*)$/.test(node.text), `${file}: ${node.text}`).toBe(false);
+        ts.forEachChild(node, visit);
+      };
+      visit(parse(file));
+    }
   });
 });

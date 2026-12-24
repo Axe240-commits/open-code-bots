@@ -1,4 +1,4 @@
-import { formatCost, formatNumber, t } from "./i18n.js";
+import { formatCost, formatDate, formatNumber, t } from "./i18n.js";
 import type { RunInfo } from "../types.js";
 
 /** Texts for the run history. What the history does not know is named as unknown, never guessed. */
@@ -54,6 +54,11 @@ export function formatDuration(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} min ${seconds % 60} s`;
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+/** A damaged entry may hold a number that is no date; the other runs stay readable. */
+export function formatTime(ms: number): string {
+  return Number.isNaN(new Date(ms).getTime()) ? t("Time unknown") : formatDate(ms);
 }
 
 /** Null when the end was not observed. */

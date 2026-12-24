@@ -16,7 +16,7 @@ import {
 } from "../src/gui/helpers.js";
 import { formatNumber, localeId, t, useI18n } from "../src/gui/i18n.js";
 import { handlePermissionAsked, type PermissionNotification } from "../src/gui/notifications.js";
-import { costLabel, outcomeStatus, reasonLabel, runDuration, triggerLabel, usageSummary } from "../src/gui/runs.js";
+import { costLabel, formatTime, outcomeStatus, reasonLabel, runDuration, triggerLabel, usageSummary } from "../src/gui/runs.js";
 import { EMPTY_META, refreshAgents } from "../src/gui/state.js";
 import { PRESETS } from "../src/permissions.js";
 import { templateGroups, type AgentTemplate } from "../src/templates.js";
@@ -281,20 +281,24 @@ export default plugin.defineWindow((ctx) => {
 
   async function loadRuns() {
     const current = ++runLoads;
-    const before = JSON.stringify([state.runs, state.runsLoaded, state.runsLoadError, state.runsFileError]);
+    // Taken after the answer: another request may have changed what is shown in the meantime.
+    const shown = () => JSON.stringify([state.runs, state.runsLoaded, state.runsLoadError, state.runsFileError]);
+    let before: string;
     try {
       const result = await rpcCall<{ runs?: RunInfo[]; error?: string | null }>("listRuns");
       if (current < shownRunLoad) return;
+      before = shown();
       state.runs = Array.isArray(result?.runs) ? result.runs : [];
       state.runsFileError = result?.error ?? null;
       state.runsLoadError = null;
       state.runsLoaded = true;
     } catch (err) {
       if (current < shownRunLoad) return;
+      before = shown();
       state.runsLoadError = errorMessage(err);
     }
     shownRunLoad = current;
-    if (JSON.stringify([state.runs, state.runsLoaded, state.runsLoadError, state.runsFileError]) !== before) notify();
+    if (shown() !== before) notify();
   }
 
   function baseDirectory(): string {
@@ -906,6 +910,7 @@ export default plugin.defineWindow((ctx) => {
     await withBusy(`run:${run.id}`, async () => {
       const res = await Server.RequestAsync("GET", `/api/session/${encodeURIComponent(run.sessionID)}`, undefined, { server: "local" });
       if (res.status === 404) throw new Error(t("This chat no longer exists."));
+      if (!res.ok) throw new Error(t("The chat could not be checked: {{error}}", { error: res.error || String(res.status) }));
       openTab(run.sessionID);
     });
   }
@@ -1164,7 +1169,7 @@ export default plugin.defineWindow((ctx) => {
       items.push({
         id: "toggle-routine",
         title: agent.routine.status === "paused" ? t("Resume routine") : t("Pause routine"),
-        icon: agent.routine.status === "paused" ? "repeat" : "stop",
+        icon: agent.routine.status === "paused" ? "refresh" : "stop",
       });
     }
     items.push(
@@ -1478,7 +1483,7 @@ export default plugin.defineWindow((ctx) => {
     if (back) {
       left.push(ui.iconButton({ icon: "arrow-left", label: t("Back"), variant: "ghost-muted", size: "small", onPress: back }));
     } else {
-      left.push(ui.icon(state.tab === "agents" && state.view.mode === "list" ? "brain" : "sessions-stack", { size: 18 }));
+      left.push(ui.icon(state.tab === "agents" ? "brain" : state.tab === "teams" ? "bullet-list" : "status", { size: 18 }));
     }
     left.push(ui.text(title, { weight: "semibold", size: 15 }));
     if (count !== undefined) left.push(ui.badge({ text: String(count), variant: "subtle" }));
@@ -1749,19 +1754,18 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function renderRunDetails(run: RunInfo): UiNode {
-    const time = (ms: number) => formatDateTime(new Date(ms).toISOString()) ?? "";
     const running = run.outcome === "running";
     const usage = run.usage;
     // The chat of a subtask is deleted when the subtask is over.
     const hasChat = run.kind !== "member" || running;
     return ui.col({ w: "full", gap: 4 }, [
       runDetail(t("Trigger"), triggerLabel(run)),
-      runDetail(t("Start"), time(run.started)),
-      running ? null : runDetail(t("End"), run.ended === null ? t("Not observed") : time(run.ended)),
+      runDetail(t("Start"), formatTime(run.started)),
+      running ? null : runDetail(t("End"), run.ended === null ? t("Not observed") : formatTime(run.ended)),
       run.reason ? runDetail(t("Reason"), reasonLabel(run.reason)) : null,
       run.error ? runDetail(t("Kind of error"), run.error) : null,
       ...(running
-        ? [ui.text(t("Usage is available once the run is over."), { size: 11, color: "text-weaker", wrap: true })]
+        ? [ui.text(t("Usage is shown after the run ends, if it could be determined."), { size: 11, color: "text-weaker", wrap: true })]
         : [
             runDetail(t("Cost"), costLabel(run)),
             ...(usage
@@ -1786,10 +1790,15 @@ export default plugin.defineWindow((ctx) => {
     const team = run.teamId ? state.teams.find((item) => item.id === run.teamId) : undefined;
     const agent = run.agentId ? state.agents.find((item) => item.id === run.agentId) : undefined;
     const running = run.outcome === "running";
-    const status = running && sessionState(run.sessionID).needsYou ? { kind: "needs", label: t("Needs you") } : outcomeStatus(run);
+    const status =
+      running && sessionState(run.sessionID).needsYou
+        ? { kind: "needs", label: t("Needs you") }
+        : running && state.runsLoadError
+          ? { kind: "idle", label: t("Not up to date") }
+          : outcomeStatus(run);
     const open = state.openRunId === run.id;
     const name = run.name || t("Unnamed");
-    const started = formatDateTime(new Date(run.started).toISOString()) ?? "";
+    const started = formatTime(run.started);
     const duration = running ? null : runDuration(run);
     const emoji = run.kind === "team" ? team?.emoji || "👥" : agent?.emoji || "🤖";
     return ui.frame({ key: `run-${run.id}`, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 8 }, [
@@ -1827,18 +1836,20 @@ export default plugin.defineWindow((ctx) => {
     }
     const running = state.runs.filter((run) => run.outcome === "running");
     const finished = state.runs.filter((run) => run.outcome !== "running");
+    const stale = !!state.runsLoadError;
+    const incomplete = stale || !!state.runsFileError;
     const title = (text: string) => ui.text(text, { weight: "semibold", size: 13 });
     const empty = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
     return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [
       errorBanner(),
       failed,
       state.runsFileError ? errorBanner(t("The run history file cannot be used right now: {{error}}", { error: state.runsFileError })) : null,
-      title(t("Running now")),
-      ...(running.length ? running.map(renderRun) : [empty(t("Nothing is running."))]),
-      title(t("Latest runs")),
+      title(stale ? t("Running at the last update") : t("Running now")),
+      ...(running.length ? running.map(renderRun) : [empty(incomplete ? t("No running runs in the available history.") : t("Nothing is running."))]),
+      title(stale ? t("Latest runs at the last update") : t("Latest runs")),
       ...(finished.length
         ? finished.slice(0, state.runsShown).map(renderRun)
-        : [empty(t("No finished runs yet. Runs are recorded from now on; earlier ones are not added."))]),
+        : [empty(incomplete ? t("No finished runs in the available history.") : t("No finished runs yet. Runs are recorded from now on; earlier ones are not added."))]),
       finished.length > state.runsShown
         ? ui.button({
             text: t("Show more"),
@@ -1854,7 +1865,8 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function renderListBody(): UiNode {
-    const running = state.runs.filter((run) => run.outcome === "running").length;
+    // An outdated number would look current on the tab.
+    const running = state.runsLoadError ? 0 : state.runs.filter((run) => run.outcome === "running").length;
     const headActions: UiNode[] = [];
     if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "cloud-upload", label: t("Import agent"), variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));

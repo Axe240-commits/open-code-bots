@@ -17,6 +17,8 @@ export function hostI18n(initial = "de") {
       const text = (plural && (lookup(`${key}.${plural}`) ?? lookup(`${key}.other`))) || lookup(key) || key;
       return text.replace(/\{\{(\w+)\}\}/g, (_match, name) => String(args[name] ?? ""));
     },
+    Date: (ms: number, _style: "monthDayTime") =>
+      new Intl.DateTimeFormat(id === "de" ? "de-DE" : "en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(ms),
     Number: (value: number, format: { style?: "currency"; currency?: string; maxFraction?: number } = {}) =>
       new Intl.NumberFormat(id === "de" ? "de-DE" : "en-US", {
         ...(format.style ? { style: format.style, currency: format.currency ?? "USD" } : {}),

@@ -12,6 +12,6 @@ describe("run texts", () => {
 
   it("does not round small costs down to nothing", () => {
     expect(formatCost(1.234)).toBe("$1.23");
-    for (const cost of [0.009, 0.0004, 0.000012]) expect(Number(formatCost(cost).slice(1))).toBeCloseTo(cost, 8);
+    for (const cost of [0.009, 0.0004, 0.000012, 0.0000000001]) expect(Number(formatCost(cost).slice(1))).toBeCloseTo(cost, 11);
   });
 });
