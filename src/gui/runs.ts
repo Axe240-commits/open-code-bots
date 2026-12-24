@@ -1,5 +1,5 @@
 import { formatCost, formatDate, formatNumber, t } from "./i18n.js";
-import type { RunInfo } from "../types.js";
+import type { LimitKind, Limits, LimitUsage, RunInfo } from "../types.js";
 
 /** Texts for the run history. What the history does not know is named as unknown, never guessed. */
 
@@ -43,6 +43,16 @@ export function reasonLabel(reason: string): string {
       return t("Replaced by another run");
     case "inactivity":
       return t("No activity for too long");
+    case "limit-runTokens":
+      return t("Token limit per run reached");
+    case "limit-runCost":
+      return t("Cost limit per run reached");
+    case "limit-dayTokens":
+      return t("Token limit per day reached");
+    case "limit-dayCost":
+      return t("Cost limit per day reached");
+    case "limit-dayRuns":
+      return t("Number of runs per day reached");
     default:
       return reason;
   }
@@ -77,4 +87,24 @@ export function usageSummary(run: RunInfo): string {
   if (!run.usage) return t("Usage not available");
   const tokens = t("{{input}} tokens in, {{output}} out", { input: formatNumber(run.usage.input), output: formatNumber(run.usage.output) });
   return run.usage.cost > 0 ? `${tokens} · ${formatCost(run.usage.cost)}` : tokens;
+}
+
+/** Null for an empty field. Separators are only accepted where they cannot be mistaken for decimals. */
+export function readLimit(kind: LimitKind, text: string): number | null {
+  const value = text.trim();
+  if (!value) return null;
+  const cost = kind.endsWith("Cost");
+  const valid = cost ? /^\d{1,9}([.,]\d{1,2})?$/.test(value) : /^\d{1,15}$|^\d{1,3}([., '’\u00a0\u202f])\d{3}(\1\d{3}){0,3}$/.test(value);
+  const number = Number(cost ? value.replace(",", ".") : value.replace(/\D/g, ""));
+  if (!valid || !(number > 0)) throw new Error(t("Please enter positive numbers, for example 200000 tokens or 2.50 dollars. Leave a field empty for no limit."));
+  return number;
+}
+
+export function limitText(limits: Limits, kind: LimitKind): string {
+  return limits[kind] === undefined ? "" : String(limits[kind]);
+}
+
+export function usedToday(used: LimitUsage): string {
+  const text = t("Used today: {{tokens}} tokens, {{runs}} runs", { tokens: formatNumber(used.tokens), runs: formatNumber(used.runs) });
+  return used.cost > 0 ? `${text}, ${formatCost(used.cost)}` : text;
 }

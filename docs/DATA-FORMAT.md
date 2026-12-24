@@ -39,6 +39,17 @@ Sicherungen werden nicht automatisch gelöscht.
 - `ended: null` bei einem beendeten Lauf heißt, dass das Ende nicht beobachtet wurde, etwa nach einem Absturz.
 - Ist die Datei beschädigt, zu neu oder von außen geändert, arbeiten die Bots weiter. Dasselbe gilt für Dateien über 20 MB. Die Datei bleibt, wie sie ist; neue Läufe stehen bis zum nächsten Start nur im Arbeitsspeicher. Zum Neuanfang OpenCode beenden und die Datei verschieben; wird sie im Betrieb gelöscht, legt der nächste Lauf sie mit dem bekannten Stand neu an.
 
+## Limits `limits.json`
+
+`{ "version": 1, "limits": {…}, "day": "2026-01-31", "used": {…}, "sessions": {…}, "runs": {…} }`; Schlüssel sind `agent:<id>` und `team:<id>`. Die Datei entsteht erst mit dem ersten Limit. Umsetzung: `src/limits.ts`.
+
+- `limits` enthält je Bot oder Team `runTokens`, `runCost`, `dayTokens`, `dayCost` und `dayRuns`; fehlende Werte heißen „kein Limit“.
+- `used` ist der Verbrauch von `day` (Ortszeit). `sessions` und `runs` halten den Zählerstand der Chats und laufenden Läufe, damit ein Neustart nichts verliert oder doppelt zählt.
+- Eigener Zähler statt `runs.json`: Die Historie ist gekürzt und enthält Subagenten nicht.
+- Tokens sind `input + output + reasoning + cache.write`.
+- Läufe, die während einer Unterbrechung des Event-Stroms beginnen und enden, werden nicht gezählt.
+- Ist die Datei nicht lesbar, startet das Plugin keine Läufe mehr und ändert sie nicht. Läufe, die OpenCode selbst startet, sind dann nicht begrenzt. Zum Neuanfang OpenCode beenden und die Datei verschieben.
+
 ## Beschädigte Datei reparieren
 
 Lässt sich der Bestand nicht laden, zeigt die Oberfläche den Grund und bietet `agents.json` und `teams.json` zum Speichern an. Die Kopie ist bytegleich mit der Datei; sie enthält Aufgaben, Ordnerpfade und Session-IDs, also vor dem Weitergeben prüfen. Andere Dateien des Datenordners werden nicht angeboten, ebenso wenig Verknüpfungen (Symlinks, Hardlinks) und Dateien über 20 MB; solche Fälle von Hand kopieren.

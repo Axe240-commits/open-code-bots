@@ -1,5 +1,6 @@
 import { requestTitle } from "./requests.js";
 import { t } from "./i18n.js";
+import { reasonLabel } from "./runs.js";
 import type { OpenRequest, RunInfo, RunOwner } from "../types.js";
 
 export type Notice = { id: string; title: string; body: string; sessionId: string; variant?: "error" };
@@ -11,6 +12,9 @@ const QUIET = 120_000;
 const requestKey = (request: OpenRequest) => `${request.sessionID}:${request.id}`;
 /** A team and its members count as one: they work on the same thing. */
 const groupKey = (owner: RunOwner) => (owner.teamId ? `team:${owner.teamId}` : `agent:${owner.agentId}`);
+/** What a run is announced for: its kind of error or the limit that has stopped it. */
+const causeOf = (run: RunInfo) => (run.outcome === "interrupted" ? (run.reason ?? "") : (run.error ?? ""));
+const isLimited = (run: RunInfo) => run.outcome === "interrupted" && !!run.reason?.startsWith("limit-");
 const finishedAt = (run: RunInfo) => run.ended ?? run.started;
 /** The kind of an error may be added to a run a little later; the notice waits this long for it. */
 const KIND_DELAY = 10_000;
@@ -75,7 +79,7 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
       const listed = new Set(runs.map((run) => run.id));
       for (const id of knownRuns.keys()) if (!listed.has(id)) knownRuns.delete(id);
       for (const id of unseen) if (!listed.has(id)) unseen.delete(id);
-      const finished = runs.filter((run) => run.outcome === "succeeded" || run.outcome === "failed").sort((a, b) => finishedAt(a) - finishedAt(b));
+      const finished = runs.filter((run) => run.outcome === "succeeded" || run.outcome === "failed" || isLimited(run)).sort((a, b) => finishedAt(a) - finishedAt(b));
       /** Per agent or team: its failed runs since the last success before the current run. */
       const series = new Map<string, RunInfo[]>();
       const failures: Array<{ run: RunInfo; together: RunInfo[] }> = [];
@@ -83,11 +87,11 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
         const old = finishedAt(run) < startedAt;
         if (!knownRuns.has(run.id)) {
           knownRuns.set(run.id, { since: now(), settled: null, told: old });
-          if (run.outcome === "failed" && !old) unseen.add(run.id);
+          if (run.outcome !== "succeeded" && !old && !(isLimited(run) && run.kind === "member")) unseen.add(run.id);
         }
         // The lead deals with a failed subtask; if the team fails as well, that is a run of its own.
         if (run.kind === "member") continue;
-        const together = (run.outcome === "failed" && series.get(groupKey(run))) || [];
+        const together = (run.outcome !== "succeeded" && series.get(groupKey(run))) || [];
         series.set(groupKey(run), together);
         if (run.outcome === "succeeded") continue;
         together.push(run);
@@ -95,9 +99,9 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
       }
       for (const { run, together } of failures) {
         const known = knownRuns.get(run.id)!;
-        const error = run.error ?? "";
+        const error = causeOf(run);
         if (known.settled === error || (!error && !known.told && now() - known.since < KIND_DELAY)) continue;
-        const repeated = together.some((other) => (other.error ?? "") === error && knownRuns.get(other.id)!.settled === error);
+        const repeated = together.some((other) => causeOf(other) === error && knownRuns.get(other.id)!.settled === error);
         known.settled = error;
         if (repeated || known.told) continue;
         known.told = true;
@@ -106,7 +110,9 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
           id: `as-fail-${run.id}`,
           title: team ? t("{{emoji}} Team “{{name}}”: error", { emoji, name }) : t("{{emoji}} {{name}}: error", { emoji, name }),
           // Only what belongs to this run for certain; the chat shows the whole message.
-          body: `${team ? t("The team run failed.") : t("The run failed.")}${error ? ` (${error})` : ""}`,
+          body: isLimited(run)
+            ? t("Stopped: {{reason}}", { reason: reasonLabel(error) })
+            : `${team ? t("The team run failed.") : t("The run failed.")}${error ? ` (${error})` : ""}`,
           sessionId: run.sessionID,
           variant: "error",
         });

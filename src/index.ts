@@ -7,6 +7,7 @@ import { buildAgentPermissions, DEFAULT_CUSTOM_PERMISSIONS, isSafeSkillID, prese
 import { Agents, RPC_FAILURE } from "./rpc.js";
 import { currentVersion, DATA_FILES, type DataFileName, dataVersion, isDataFile, isVersionedFile, migrateData, unknownFields } from "./data-format.js";
 import { claimDataDirectory } from "./data-owner.js";
+import { createLimits, limitKey } from "./limits.js";
 import { createRunHistory, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
 import { createOpenRequests, type Listing } from "./open-requests.js";
 import { sharedSetup } from "./shared-instance.js";
@@ -7257,6 +7258,49 @@ export default Plugin.define({
       changed: () => void pushChanged({ source: "runs" }),
       processStarted: Date.now() - process.uptime() * 1000,
     });
+    const limitsFile = (): string => path.join(dataDir(), "limits.json");
+    const limits = createLimits({
+      read: async () => {
+        await assertNoSymlinkEscape(dataDir(), limitsFile());
+        return (await readJsonFile(limitsFile(), "limits.json", true, () => readRegularFile(limitsFile(), MAX_RUNS_FILE))) ?? null;
+      },
+      write: async (content) => {
+        if (runsReleased) throw new Error(say("The bots are not active in this folder. Please restart OpenCode completely."));
+        await ensureDirs();
+        await assertNoSymlinkEscape(dataDir(), limitsFile());
+        await writeOwnedFile(limitsFile(), content);
+      },
+      session: async (sessionID) => {
+        const checked = await readSessionInfoForOwnership(sessionID);
+        return checked.exists ? checked.info : undefined;
+      },
+      ...runSources,
+      teamSession: (teamId) => teams.find((item) => item.id === teamId)?.sessionID ?? null,
+      interrupt: async (sessionID) => {
+        const { exists, info } = await readSessionInfoForOwnership(sessionID);
+        if (!exists) return;
+        const owner = runSources.owner(sessionID);
+        // A subagent has no owner of its own; its parents were checked when it began.
+        if (owner ? !runSources.owns(owner, sessionID, info) : typeof info.parentID !== "string") {
+          throw new Error(say("Chat {{sessionID}} could not be confirmed as this agent's own chat; it was not interrupted.", { sessionID }));
+        }
+        await ctx.session.interrupt({ sessionID, resume: false }).catch((error: unknown) => {
+          if (!isSessionNotFoundError(error)) throw error;
+        });
+      },
+      exists: (key) => records.some((item) => key === `agent:${item.id}`) || teams.some((item) => key === `team:${item.id}`),
+      changed: () => void pushChanged({ source: "limits" }),
+      processStarted: Date.now() - process.uptime() * 1000,
+    });
+    /** The bot or team that a request is about. */
+    function limitTarget(raw: unknown): string {
+      const input = raw as { agentId?: unknown; teamId?: unknown };
+      const agent = typeof input.agentId === "string" ? getRecord(input.agentId) : undefined;
+      const team = typeof input.teamId === "string" ? teams.find((item) => item.id === input.teamId) : undefined;
+      if (team) return limitKey({ agentId: null, teamId: team.id });
+      if (!agent) throw new Error(say("Agent not found."));
+      return limitKey({ agentId: agent.id, teamId: null });
+    }
     const listing = (raw: any): Listing<any> => {
       const items = raw?.data ?? raw;
       if (!Array.isArray(items)) throw new Error(say("The response of the host is unusable."));
@@ -7306,7 +7350,8 @@ export default Plugin.define({
     });
 
     /** Sends the prompt of a run that the user has started with a button. */
-    async function sendExpectedPrompt(sessionID: string, text: string): Promise<void> {
+    async function sendExpectedPrompt(sessionID: string, text: string, key: string): Promise<void> {
+      await limits.allow(key, sessionID);
       runHistory.expect(sessionID);
       try {
         await ctx.session.prompt({ sessionID, text, delivery: "queue" } as any);
@@ -7322,8 +7367,19 @@ export default Plugin.define({
       if (recordingRuns || loadError) return;
       recordingRuns = true;
       await runHistory.load();
+      await limits.load();
       void followRuns(
-        runHistory,
+        {
+          sync: () => {
+            void limits.sync().catch(() => undefined);
+            return runHistory.sync();
+          },
+          handle: (received) => {
+            const event = limits.explain(received);
+            void limits.handle(event).catch(() => undefined);
+            return runHistory.handle(event);
+          },
+        },
         (signal) => ctx.event.subscribe({ types: [...RUN_EVENTS], signal }) as AsyncIterable<RunEvent>,
         closed,
       );
@@ -8179,7 +8235,7 @@ Regeln:
           } as any)
           .catch(() => undefined);
       }
-      await sendExpectedPrompt(sessionID, text);
+      await sendExpectedPrompt(sessionID, text, limitKey({ agentId: null, teamId: team.id }));
       return { sessionID, directory: team.sessionDirectory || team.directory || lead?.directory || ctx.location.directory };
     }
 
@@ -12556,7 +12612,7 @@ Regeln für dich:
             record.runPrompt ||
             record.routine?.prompt ||
             "Führe deine Aufgabe aus und berichte das Ergebnis.";
-          await sendExpectedPrompt(sessionID, text);
+          await sendExpectedPrompt(sessionID, text, limitKey({ agentId: record.id, teamId: null }));
           await persist();
           return { sessionID, directory: record.sessionDirectory || record.directory || ctx.location.directory };
         }),
@@ -12601,6 +12657,14 @@ Regeln für dich:
           ...(typeof input.teamId === "string" ? { teamId: input.teamId } : {}),
           ...(typeof input.limit === "number" && input.limit >= 0 ? { limit: Math.floor(input.limit) } : {}),
         });
+      },
+
+      getLimits: async (raw): Promise<Record<string, unknown>> => limits.get(limitTarget(raw)),
+
+      setLimits: async (raw): Promise<Record<string, unknown>> => {
+        const key = limitTarget(raw);
+        await limits.set(key, (raw as { limits?: unknown }).limits);
+        return limits.get(key);
       },
 
       listRequests: async (): Promise<Record<string, unknown>> => openRequests.list(),
@@ -13352,6 +13416,7 @@ Regeln für dich:
     return async () => {
       // Events that have already arrived still get into the queue.
       await new Promise((resolve) => setImmediate(resolve));
+      await limits.close();
       await runHistory.close(3_000);
       runsReleased = true;
     };

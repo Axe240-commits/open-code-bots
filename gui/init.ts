@@ -16,7 +16,7 @@ import {
 } from "../src/gui/helpers.js";
 import { formatNumber, localeId, t, useI18n } from "../src/gui/i18n.js";
 import { createNotices } from "../src/gui/notifications.js";
-import { costLabel, formatTime, outcomeStatus, reasonLabel, runDuration, triggerLabel, usageSummary } from "../src/gui/runs.js";
+import { costLabel, formatTime, limitText, outcomeStatus, readLimit, reasonLabel, runDuration, triggerLabel, usageSummary, usedToday } from "../src/gui/runs.js";
 import { requestDetails, requestTitle } from "../src/gui/requests.js";
 import { EMPTY_META, refreshAgents } from "../src/gui/state.js";
 import { PRESETS } from "../src/permissions.js";
@@ -27,6 +27,9 @@ import type {
   CustomPermissions,
   CustomSkill,
   Effect,
+  LimitKind,
+  Limits,
+  LimitsView,
   MetaView,
   ModelOption,
   OpenRequest,
@@ -147,6 +150,15 @@ export default plugin.defineWindow((ctx) => {
   const skillIdEd = ctx.CreateEditor("");
   const skillDescEd = ctx.CreateEditor("");
   const skillContentEd = ctx.CreateEditor("");
+  const limitEds: Record<LimitKind, ReturnType<typeof ctx.CreateEditor>> = {
+    runTokens: ctx.CreateEditor(""),
+    dayTokens: ctx.CreateEditor(""),
+    runCost: ctx.CreateEditor(""),
+    dayCost: ctx.CreateEditor(""),
+    dayRuns: ctx.CreateEditor(""),
+  };
+  /** Limits of the bot or team in the editor; they are saved on their own. */
+  let limitsShown: { target: { agentId: string } | { teamId: string }; view: LimitsView | null; error: string | null; saving: boolean } | null = null;
 
   const state = {
     agents: [] as AgentView[],
@@ -300,7 +312,8 @@ export default plugin.defineWindow((ctx) => {
   /** Failed runs count as seen once the control center is on screen and the window is in front. */
   function markFailuresSeen(used = false) {
     if (used) focused = true;
-    if (!focused || state.tab !== "control" || state.view.mode !== "list") return;
+    // An unreadable history does not show the errors.
+    if (state.runsLoadError || state.runsFileError || !focused || state.tab !== "control" || state.view.mode !== "list") return;
     const session = Sessions.Routed();
     if (session && Layout.PanelState("agents", session.id) === "visible" && notices.seen()) notify();
   }
@@ -562,6 +575,7 @@ export default plugin.defineWindow((ctx) => {
     fillAgentEditors(input);
     state.view = { mode: "edit", isNew: false };
     notify();
+    void loadLimits({ agentId: agent.id });
   }
 
   function updateDraft(patch: Partial<AgentInput>) {
@@ -751,6 +765,7 @@ export default plugin.defineWindow((ctx) => {
     fillTeamEditors(input);
     state.view = { mode: "team-edit", isNew: false };
     notify();
+    void loadLimits({ teamId: team.id });
     await loadTeamBoardFor(team.id, generation);
   }
 
@@ -900,6 +915,44 @@ export default plugin.defineWindow((ctx) => {
         notify();
       }
     })();
+  }
+
+  async function loadLimits(target: { agentId: string } | { teamId: string }) {
+    const shown: NonNullable<typeof limitsShown> = { target, view: null, error: null, saving: false };
+    limitsShown = shown;
+    for (const editor of Object.values(limitEds)) editor.SetText("");
+    try {
+      const view = await rpcCall<LimitsView>("getLimits", target);
+      if (limitsShown !== shown) return;
+      for (const kind of Object.keys(limitEds) as LimitKind[]) limitEds[kind].SetText(limitText(view.limits, kind));
+      shown.view = view;
+      shown.error = view.error;
+    } catch (err) {
+      shown.error = errorMessage(err);
+    }
+    if (limitsShown === shown) notify();
+  }
+
+  async function saveLimits() {
+    const shown = limitsShown;
+    if (!shown?.view || shown.saving) return;
+    shown.saving = true;
+    shown.error = null;
+    notify();
+    try {
+      const limits: Limits = {};
+      for (const kind of Object.keys(limitEds) as LimitKind[]) {
+        const value = readLimit(kind, limitEds[kind].Text());
+        if (value !== null) limits[kind] = value;
+      }
+      shown.view = await rpcCall<LimitsView>("setLimits", { ...shown.target, limits });
+      shown.error = shown.view.error;
+      if (!shown.error) toast(t("Limits saved"), undefined, "success");
+    } catch (err) {
+      shown.error = errorMessage(err);
+    }
+    shown.saving = false;
+    if (limitsShown === shown) notify();
   }
 
   function saveTeamBoard() {
@@ -2100,6 +2153,31 @@ export default plugin.defineWindow((ctx) => {
 
   // ---------- agent editor ----------
 
+  function limitsSection(isNew: boolean): UiNode {
+    const title = t("Limits");
+    if (isNew) return section(title, [], t("You can set limits for tokens, costs and runs after saving."));
+    const shown = limitsShown;
+    const field = (kind: LimitKind, label: string) => labeled(label, ui.field({ editor: limitEds[kind], placeholder: t("No limit"), size: "small", w: "full", disabled: !shown?.view }));
+    return section(
+      title,
+      [
+        errorBanner(shown?.error ?? null),
+        field("runTokens", t("Tokens per run")),
+        field("dayTokens", t("Tokens per day")),
+        field("dayRuns", t("Runs per day")),
+        field("runCost", t("Costs per run in US dollars")),
+        field("dayCost", t("Costs per day in US dollars")),
+        shown?.view?.used ? ui.text(usedToday(shown.view.used), { size: 11, color: "text-weak", wrap: true }) : null,
+        ui.row({ w: "full" }, [
+          shown && !shown.view && shown.error
+            ? ui.button({ text: t("Reload"), size: "small", variant: "neutral", icon: "refresh", onPress: () => void loadLimits(shown.target) })
+            : ui.button({ text: t("Save limits"), size: "small", variant: "neutral", icon: "check", loading: !!shown?.saving, disabled: !shown?.view || shown.saving, onPress: () => void saveLimits() }),
+        ]),
+      ],
+      t("At a limit the run is stopped, with its subtasks and subagents. Usage is reported after each step of the model, so a run may go a little beyond it. Tokens read again from the cache do not count. Many models report no price; use the token limits for them."),
+    );
+  }
+
   function renderAgentEditor(): UiNode {
     const draft = state.draft;
     if (!draft) return renderListBody();
@@ -2327,6 +2405,7 @@ export default plugin.defineWindow((ctx) => {
           ui.field({ editor: agentMemoryEd, multiline: true, mono: true, w: "full" }),
         ], t("This agent's permanent memory (memory/<agent-id>.md). It is loaded automatically on every run. The agent can read and extend it with the agent_sidebar_memory tool.")),
         section("Routine", [routineNode]),
+        limitsSection(!state.editingId),
       ]),
       ui.divider(),
       ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
@@ -2430,6 +2509,7 @@ export default plugin.defineWindow((ctx) => {
             t("👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log."),
           ),
         ]),
+        limitsSection(!state.editingTeamId),
         state.editingTeamId
           ? section(t("Team board"), [
               ui.text(t("Shared progress. The lead and the members read and extend it with their team tools."), { size: 11, color: "text-weaker", wrap: true }),

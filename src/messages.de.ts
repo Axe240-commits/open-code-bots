@@ -876,6 +876,19 @@ export const MESSAGES_DE: Record<string, string> = {
     "Der Host hat die Antwort nicht bestätigt. Bitte prüfe im Chat, ob sie angekommen ist.",
   "This approval is open in several folders. Please decide in the chat.":
     "Diese Freigabe ist in mehreren Ordnern offen. Bitte entscheide im Chat.",
+  "Limits must be positive numbers; tokens and runs without decimals.":
+    "Limits müssen positive Zahlen sein; Tokens und Läufe ohne Nachkommastellen.",
+  "an entry is not a valid limit": "ein Eintrag ist kein gültiges Limit",
+  "A run could not be stopped at its limit: {{error}}": "Ein Lauf konnte an seinem Limit nicht gestoppt werden: {{error}}",
+  "The limits cannot be read, so no run was started: {{error}}":
+    "Die Limits sind nicht lesbar, deshalb wurde kein Lauf gestartet: {{error}}",
+  "The limits cannot be read: {{error}}": "Die Limits sind nicht lesbar: {{error}}",
+  "Today's token limit is reached; no run was started. You can change the limit in the settings of the bot or team.":
+    "Das Token-Limit für heute ist erreicht; es wurde kein Lauf gestartet. Du kannst das Limit in den Einstellungen des Bots oder Teams ändern.",
+  "Today's cost limit is reached; no run was started. You can change the limit in the settings of the bot or team.":
+    "Das Kostenlimit für heute ist erreicht; es wurde kein Lauf gestartet. Du kannst das Limit in den Einstellungen des Bots oder Teams ändern.",
+  "Today's number of runs is reached; no run was started. You can change the limit in the settings of the bot or team.":
+    "Die Zahl der Läufe für heute ist erreicht; es wurde kein Lauf gestartet. Du kannst das Limit in den Einstellungen des Bots oder Teams ändern.",
   "The host does not answer.":
     "Der Host antwortet nicht.",
   "This approval has changed. Please check it again; nothing was answered.":
