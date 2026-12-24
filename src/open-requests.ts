@@ -42,6 +42,7 @@ type Permission = Extract<OpenRequest, { type: "permission" }>;
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
 /** Control characters, reading direction marks and characters without width: the text shown would not be the real one. */
+// oxlint-disable-next-line no-control-regex
 const DECEPTIVE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const fields = (value: Record<string, unknown>) =>
