@@ -1,7 +1,6 @@
 {
   "(ID is assigned automatically)": "(ID wird automatisch vergeben)",
   "A subagent has its own permissions. It may do things without asking that this agent would have to ask for.": "Ein Subagent hat eigene Rechte. Er kann ohne Nachfrage Dinge tun, für die dieser Agent nachfragen müsste.",
-  "Action": "Aktion",
   "Add custom skill": "Eigenen Skill hinzufügen",
   "Add routine": "Routine hinzufügen",
   "Affected teams: {{names}}.": "Betroffene Teams: {{names}}.",
@@ -311,6 +310,8 @@
   "routine prepared": "Routine vorbereitet",
   "{{count}} custom skills.one": "{{count}} eigener Skill",
   "{{count}} custom skills.other": "{{count}} eigene Skills",
+  "{{count}} errors.one": "{{count}} Fehler",
+  "{{count}} errors.other": "{{count}} Fehler",
   "{{count}} members.one": "{{count}} Mitglied",
   "{{count}} members.other": "{{count}} Mitglieder",
   "{{count}} open": "{{count}} offen",

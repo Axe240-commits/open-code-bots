@@ -286,7 +286,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [x] **Braucht dich:** offene Freigaben und Formulare über Agenten, Teams und Mitglieder hinweg; Erlauben (einmal/immer) / Ablehnen; Klick springt zur Session. Formulare werden im Chat beantwortet.
 - [x] **Läuft gerade:** aktive Agenten- und Team-Läufe mit Startzeit und Auslöser.
 - [x] **Letzte Läufe:** Historie mit Agent/Team, Auslöser (manuell/Chat/Routine/Teilaufgabe; Events folgen mit Goal 3), Start/Ende, Ergebnis, Fehler, Kosten, Tokens; Details einsehbar.
-- [ ] Badge/Benachrichtigung bei neuen Freigaben und Fehlern.
+- [x] Badge/Benachrichtigung bei neuen Freigaben und Fehlern, sparsam: ein Hinweis je Agent oder Team, derselbe Fehler nicht wiederholt.
 - [x] Run-Erfassung über Session-Events (`started` / `succeeded` / `failed` / `interrupted`) in `runs.json`; Begrenzung 100 pro Agent und Team, 500 gesamt (laufende bleiben immer). Abrufbar über den RPC `listRuns`, angezeigt in der Zentrale.
 - [x] Kosten/Tokens nach Abschluss aus der Session lesen und speichern; bei Delegationen vor dem Löschen der temporären Session.
 - [ ] Limits pro Agent und Team: max. Kosten/Lauf, max. Kosten/Tag, max. Läufe/Tag, dazu max. Tokens/Lauf und Tokens/Tag, weil OpenCode bei vielen Modellen den Preis 0 meldet.

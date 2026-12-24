@@ -15,7 +15,7 @@ import {
   triggerPresetId,
 } from "../src/gui/helpers.js";
 import { formatNumber, localeId, t, useI18n } from "../src/gui/i18n.js";
-import { handlePermissionAsked, type PermissionNotification } from "../src/gui/notifications.js";
+import { createNotices } from "../src/gui/notifications.js";
 import { costLabel, formatTime, outcomeStatus, reasonLabel, runDuration, triggerLabel, usageSummary } from "../src/gui/runs.js";
 import { requestDetails, requestTitle } from "../src/gui/requests.js";
 import { EMPTY_META, refreshAgents } from "../src/gui/state.js";
@@ -284,13 +284,41 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
+  const notices = createNotices({
+    notify: (notice) => Notifications.Notify({ ...notice, server: "local" }),
+    label: (owner) => {
+      const team = owner.teamId ? state.teams.find((item) => item.id === owner.teamId) : undefined;
+      if (owner.teamId) return { emoji: team?.emoji || "👥", name: team?.name || owner.name || t("Unnamed"), team: true };
+      const agent = state.agents.find((item) => item.id === owner.agentId);
+      return { emoji: agent?.emoji || "🤖", name: owner.name || t("Unnamed"), team: false };
+    },
+  });
+
+  /** Unknown until the window reports it; using the panel proves it as well. */
+  let focused = false;
+
+  /** Failed runs count as seen once the control center is on screen and the window is in front. */
+  function markFailuresSeen(used = false) {
+    if (used) focused = true;
+    if (!focused || state.tab !== "control" || state.view.mode !== "list") return;
+    const session = Sessions.Routed();
+    if (session && Layout.PanelState("agents", session.id) === "visible" && notices.seen()) notify();
+  }
+
+  /** What the open panel and the title bar point to: approvals first, then errors. */
+  function attention(): string {
+    if (state.requests.length > 0 && !state.requestsError) return t("{{count}} open", { count: `${state.requests.length}${state.requestsIncomplete ? "+" : ""}` });
+    const failures = notices.unseen();
+    return failures > 0 ? t("{{count}} errors", { count: failures }) : "";
+  }
+
   let runLoads = 0;
   let shownRunLoad = 0;
 
   async function loadRuns() {
     const current = ++runLoads;
     // Taken after the answer: another request may have changed what is shown in the meantime.
-    const shown = () => JSON.stringify([state.runs, state.runsLoaded, state.runsLoadError, state.runsFileError]);
+    const shown = () => JSON.stringify([state.runs, state.runsLoaded, state.runsLoadError, state.runsFileError, notices.unseen()]);
     let before: string;
     try {
       const result = await rpcCall<{ runs?: RunInfo[]; error?: string | null }>("listRuns");
@@ -300,6 +328,7 @@ export default plugin.defineWindow((ctx) => {
       state.runsFileError = result?.error ?? null;
       state.runsLoadError = null;
       state.runsLoaded = true;
+      notices.runs(state.runs);
     } catch (err) {
       if (current < shownRunLoad) return;
       before = shown();
@@ -307,6 +336,7 @@ export default plugin.defineWindow((ctx) => {
     }
     shownRunLoad = current;
     if (shown() !== before) notify();
+    markFailuresSeen();
   }
 
   let requestLoads = 0;
@@ -324,6 +354,7 @@ export default plugin.defineWindow((ctx) => {
       state.requestsIncomplete = result?.incomplete === true;
       state.requestsError = null;
       state.requestsLoaded = true;
+      notices.requests(state.requests, !state.requestsIncomplete);
     } catch (err) {
       if (current < shownRequestLoad) return;
       before = shown();
@@ -502,6 +533,7 @@ export default plugin.defineWindow((ctx) => {
     state.error = null;
     state.view = { mode: "list" };
     notify();
+    markFailuresSeen(true);
   }
 
   function startFromTemplate(template: AgentTemplate) {
@@ -1333,17 +1365,10 @@ export default plugin.defineWindow((ctx) => {
     const data = event.data as any;
     const sessionID = String(data?.sessionID ?? "");
     if (!sessionID) return;
+    // The notice follows when the run appears in the history.
     const team = teamForSession(sessionID);
     if (team) {
       markAgent(`team:${team.id}`, "error");
-      Notifications.Notify({
-        title: t("{{emoji}} Team “{{name}}”: error", { emoji: team.emoji, name: team.name }),
-        body: String(data?.error?.message ?? t("The team run failed.")),
-        sessionId: sessionID,
-        server: event.serverId,
-        variant: "error",
-        id: `as-team-fail-${eventKey(event)}`,
-      });
       notify();
       void refresh(false);
       return;
@@ -1354,14 +1379,6 @@ export default plugin.defineWindow((ctx) => {
       return;
     }
     markAgent(agent.id, "error");
-    Notifications.Notify({
-      title: t("{{emoji}} {{name}}: error", { emoji: agent.emoji, name: agent.name }),
-      body: String(data?.error?.message ?? t("The run failed.")),
-      sessionId: sessionID,
-      server: event.serverId,
-      variant: "error",
-      id: `as-fail-${eventKey(event)}`,
-    });
     notify();
     void refresh(false);
   });
@@ -1376,45 +1393,29 @@ export default plugin.defineWindow((ctx) => {
   });
 
   for (const prefix of ["permission.", "form."]) {
-    Server.OnEvent(prefix, { server: "local" }).Connect(() => void loadRequests());
-  }
-
-  Server.OnEvent("permission.asked", { server: "local" }).Connect((event) => {
-    void handlePermissionAsked({
-      event: event as any,
-      serverID: event.serverId,
-      teams: () => state.teams,
-      agents: () => state.agents,
-      refresh: () => refresh(false),
-      getSessionTeamId: async (sessionID) => {
-        try {
-          const res = await Server.RequestAsync("GET", `/api/session/${encodeURIComponent(sessionID)}`, undefined, {
-            server: event.serverId,
-          });
-          if (!res.ok) return undefined;
-          const body = res.json as any;
-          const metadata = body?.metadata ?? body?.data?.metadata ?? body?.session?.metadata;
-          return typeof metadata?.agentSidebarTeamId === "string" ? metadata.agentSidebarTeamId : undefined;
-        } catch {
-          return undefined;
-        }
-      },
-      notify: (notification: PermissionNotification) => {
-        Notifications.Notify({
-          title: notification.title,
-          body: notification.message,
-          sessionId: notification.session.id,
-          server: notification.session.server,
-          id: notification.id,
-        });
-      },
+    Server.OnEvent(prefix, { server: "local" }).Connect((event) => {
+      const data = event.data as any;
+      const request = event.type === "permission.asked" ? data : event.type === "form.created" ? data?.form : null;
+      if (request?.id && request.sessionID) notices.asked(String(request.sessionID), String(request.id));
+      void loadRequests();
+      void (async () => {
+        await task.wait(2);
+        await loadRequests();
+      })();
     });
-  });
+  }
 
   agentEmojiEd.Changed.Connect(() => notify());
   teamEmojiEd.Changed.Connect(() => notify());
   Sessions.Changed.Connect(() => notify());
-  Sessions.RoutedChanged.Connect(() => notify());
+  Sessions.RoutedChanged.Connect(() => {
+    notify();
+    markFailuresSeen();
+  });
+  ctx.FocusChanged.Connect((inFront) => {
+    focused = inFront;
+    markFailuresSeen();
+  });
   Server.Connected.Connect((connected) => {
     if (connected) {
       void refresh(false);
@@ -2000,8 +2001,7 @@ export default plugin.defineWindow((ctx) => {
   function renderListBody(): UiNode {
     // An outdated number would look current on the tab.
     const running = state.runsLoadError ? 0 : state.runs.filter((run) => run.outcome === "running").length;
-    const waiting = state.requestsError ? 0 : state.requests.length;
-    const badge = waiting > 0 ? t("{{count}} open", { count: `${waiting}${state.requestsIncomplete ? "+" : ""}` }) : running > 0 ? String(running) : "";
+    const badge = attention() || (running > 0 ? String(running) : "");
     const headActions: UiNode[] = [];
     if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "cloud-upload", label: t("Import agent"), variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));
@@ -2538,6 +2538,7 @@ export default plugin.defineWindow((ctx) => {
       if (session) {
         Layout.TogglePanel("agents", { sessionId: session.id });
         notify();
+        markFailuresSeen(true);
       }
     },
   });
@@ -2563,6 +2564,7 @@ export default plugin.defineWindow((ctx) => {
       if (sessionID) {
         Layout.OpenPanel("agents", { sessionId: sessionID });
         notify();
+        markFailuresSeen(true);
       }
     },
   });
@@ -2572,7 +2574,7 @@ export default plugin.defineWindow((ctx) => {
     show: () => {
       const session = Sessions.Routed();
       return {
-        label: "Agents",
+        label: ["Agents", attention()].filter(Boolean).join(" · "),
         title: t("Open agents panel"),
         icon: "brain",
         pressed: !!session && Layout.PanelState("agents", session.id) === "visible",
@@ -2586,6 +2588,7 @@ export default plugin.defineWindow((ctx) => {
       }
       Layout.TogglePanel("agents", { sessionId: session.id });
       notify();
+      markFailuresSeen(true);
     },
   });
 

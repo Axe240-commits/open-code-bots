@@ -164,6 +164,9 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     meta: { skills: options.skills ?? [], models: options.models ?? [], defaultDirectory: "/tmp/work" },
     repairs: options.repairs ?? [],
   };
+  const focusCallbacks: Array<(inFront: boolean) => void> = [];
+  /** The session whose panel is on screen. */
+  let visible: string | null = null;
   const opened: string[] = [];
   const openSpecs: any[] = [];
   const calls: string[] = [];
@@ -228,6 +231,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
       Once: makeSignal().Once,
       Wait: makeSignal().Wait,
     }),
+    FocusChanged: { Connect: (callback: (inFront: boolean) => void) => focusCallbacks.push(callback) },
     CreateEditor: (initial = "") => makeEditor(initial, editors),
     BindHotState: () => undefined,
     GetService: (name: string) => {
@@ -262,7 +266,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
             sessionLookups.push({ sessionID, server });
             return options.sessionGet ? options.sessionGet(sessionID, server) : null;
           },
-          Routed: () => null,
+          Routed: () => (visible ? { id: visible, directory: "/tmp/work" } : null),
           Changed: makeSignal(),
           RoutedChanged: makeSignal(),
         };
@@ -278,7 +282,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
       }
       if (name === "Layout") {
         return {
-          PanelState: () => "closed",
+          PanelState: () => (visible ? "visible" : "closed"),
           TogglePanel: (panelId: string, opts: any) => dialogCalls.push({ method: "TogglePanel", args: [panelId, opts] }),
           OpenPanel: (panelId: string, opts: any) => dialogCalls.push({ method: "OpenPanel", args: [panelId, opts] }),
         };
@@ -409,6 +413,12 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     sessionLookups,
     eventSubscriptions,
     requestCalls,
+    focus(inFront: boolean) {
+      for (const callback of focusCallbacks) callback(inFront);
+    },
+    show(sessionID: string) {
+      visible = sessionID;
+    },
     emitEvent(prefix: string, event: any) {
       // Like the host: a subscription gets every event whose type starts with its prefix.
       for (const [subscribed, callbacks] of eventCallbacks) if (prefix.startsWith(subscribed)) for (const callback of callbacks) callback(event);
@@ -683,11 +693,13 @@ describe("Psychoscript GUI actions (H23/W53/W54/W56)", () => {
     expect(saved[1].input.routine.trigger).toEqual({ type: "cron", cron: "15 6 * * *", tz: "UTC" });
   });
 
-  it("subscribes to events only on the local server and uses the payload request id for notifications (W56)", async () => {
+  it("subscribes to events only on the local server and announces approvals and errors sparingly (W56)", async () => {
     const gui = await loadGui();
+    const lists: { requests: any[]; runs: any[] } = { requests: [], runs: [] };
     const host = setupFakeHost({
       agents: [{ ...agent("agent-alpha", "Alpha"), sessionID: "session-shared" }],
       teams: [],
+      rpc: { listRequests: () => ({ requests: lists.requests, incomplete: false }), listRuns: () => ({ runs: lists.runs, error: null }) },
     });
     installTaskStub();
     gui.setup(host.ctx);
@@ -697,20 +709,35 @@ describe("Psychoscript GUI actions (H23/W53/W54/W56)", () => {
       expect(subscription.options).toMatchObject({ server: "local" });
       expect(subscription.options.allServers).toBeUndefined();
     }
-    host.emitEvent("permission.asked", {
-      type: "permission.asked",
-      serverId: "local",
-      data: { id: "per-1", sessionID: "session-shared", action: "shell", resources: ["rm"] },
-    });
-    host.emitEvent("permission.asked", {
-      type: "permission.asked",
-      serverId: "local",
-      data: { id: "per-2", sessionID: "session-shared", action: "shell", resources: ["rm"] },
-    });
+    const owner = { kind: "agent", agentId: "agent-alpha", teamId: null, name: "Alpha" };
+    const request = (id: string) => ({ ...owner, type: "permission", id, sessionID: "session-kind", subagent: true, directory: "/tmp", action: "shell", resources: ["rm"], save: [], reviewable: true, token: id });
+    for (const id of ["per-1", "per-2"]) {
+      lists.requests = [...lists.requests, request(id)];
+      host.emitEvent("permission.asked", { type: "permission.asked", serverId: "local", data: { id, sessionID: "session-kind", action: "shell", resources: ["rm"] } });
+      await flushPromises();
+    }
+    expect(host.notifications).toMatchObject([{ id: "as-request-per-1", server: "local", sessionId: "session-kind" }]);
+    expect(host.titlebar[0].show().label).toBe("Agents · 2 offen");
+    lists.requests = [];
+    lists.runs = [{ ...owner, id: "run-1", sessionID: "session-shared", trigger: "chat", started: Date.now(), ended: Date.now(), outcome: "failed", error: "x", usage: null }];
+    host.emitEvent("session.execution.failed", { type: "session.execution.failed", serverId: "local", data: { sessionID: "session-shared", error: { message: "Guthaben leer" } } });
     await flushPromises();
-    expect(host.notifications.map((item: any) => item.id)).toEqual(["as-perm-per-1", "as-perm-per-2"]);
-    expect(host.notifications[0].server).toBe("local");
-    expect(host.notifications[0].sessionId).toBe("session-shared");
+    expect(host.notifications.slice(1)).toMatchObject([{ id: "as-fail-run-1", body: "Der Lauf ist fehlgeschlagen. (x)", variant: "error", server: "local" }]);
+    const badge = () => collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].items[2].badge;
+    expect(badge()).toBe("1 Fehler");
+    expect(host.titlebar[0].show().label).toBe("Agents · 1 Fehler");
+    // Selecting the tab is not enough while the panel is hidden.
+    collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "control" });
+    expect(badge()).toBe("1 Fehler");
+    // Nor is an open control center behind another window (W226).
+    host.focus(false);
+    host.show("session-shared");
+    host.emitEvent("session.execution.succeeded", { type: "session.execution.succeeded", serverId: "local", data: { sessionID: "session-other" } });
+    await flushPromises();
+    expect(badge()).toBe("1 Fehler");
+    host.focus(true);
+    expect(badge()).toBeUndefined();
+    expect(host.titlebar[0].show().label).toBe("Agents");
     // session lookup is bound to the local server as well
     const tree = host.panels[0].render(host.view, host.props);
     expect(tree).toBeTruthy();

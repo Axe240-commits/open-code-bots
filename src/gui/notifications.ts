@@ -1,80 +1,123 @@
+import { requestTitle } from "./requests.js";
 import { t } from "./i18n.js";
-import type { AgentView, TeamView } from "../types.js";
+import type { OpenRequest, RunInfo, RunOwner } from "../types.js";
 
-export type PermissionTarget = { kind: "team"; team: TeamView } | { kind: "agent"; agent: AgentView } | null;
+export type Notice = { id: string; title: string; body: string; sessionId: string; variant?: "error" };
+type Label = { emoji: string; name: string; team: boolean };
 
-export type PermissionNotification = {
-  title: string;
-  message: string;
-  session: { server: string; id: string };
-  id: string;
-};
+/** After a notice about an agent or team, further approvals wait this long before the next one. */
+const QUIET = 120_000;
 
-export type PermissionNotificationInput = {
-  event: { id?: string; data?: { id?: string; sessionID?: string; action?: string; resources?: unknown } };
-  serverID: string;
-  teams: () => TeamView[];
-  agents: () => AgentView[];
-  refresh: () => Promise<unknown>;
-  getSessionTeamId?: (sessionID: string) => Promise<string | undefined> | string | undefined;
-  notify: (notification: PermissionNotification) => void;
-};
+const requestKey = (request: OpenRequest) => `${request.sessionID}:${request.id}`;
+/** A team and its members count as one: they work on the same thing. */
+const groupKey = (owner: RunOwner) => (owner.teamId ? `team:${owner.teamId}` : `agent:${owner.agentId}`);
+const finishedAt = (run: RunInfo) => run.ended ?? run.started;
+/** The kind of an error may be added to a run a little later; the notice waits this long for it. */
+const KIND_DELAY = 10_000;
 
 /**
- * Resolves a permission request to a team or agent and emits exactly one notification. A delegation
- * session may be registered after the last poll, so a stale list triggers one refresh and re-check,
- * followed by the session-metadata fallback (H14).
+ * Decides what is worth a notice. It works on the lists of the control center, so it covers subagents and earlier
+ * chats and makes up for missed events. What was already there at the start is not announced.
  */
-export async function handlePermissionAsked(input: PermissionNotificationInput): Promise<PermissionNotification | null> {
-  const sessionID = String(input.event?.data?.sessionID ?? "");
-  if (!sessionID) return null;
-  // W56: the real permission.asked payload carries the request ID in event.data.id.
-  const requestID = String(input.event?.data?.id ?? input.event?.id ?? sessionID);
-  const action = String(input.event?.data?.action ?? t("Action"));
-  const resources = Array.isArray(input.event?.data?.resources)
-    ? input.event.data.resources.slice(0, 3).join(", ")
-    : "";
+export function createNotices(options: { notify: (notice: Notice) => void; label: (owner: RunOwner) => Label; now?: () => number }) {
+  const now = options.now ?? Date.now;
+  const startedAt = now();
+  const toldRequests = new Set<string>();
+  /** Waiting since before the start, as far as known. Ends with the first complete list. */
+  const earlier = new Set<string>();
+  const asked = new Set<string>();
+  let started = false;
+  const toldAt = new Map<string, number>();
+  /** `settled` is the kind of error the run was decided with; null while that is open. */
+  const knownRuns = new Map<string, { since: number; settled: string | null; told: boolean }>();
+  const unseen = new Set<string>();
 
-  const teamForSession = () =>
-    input.teams().find(
-      (team) =>
-        team.sessionID === sessionID ||
-        (team.delegationSessions ?? []).some((item) => item.sessionID === sessionID),
-    );
-  const agentForSession = () => input.agents().find((agent) => agent.sessionID === sessionID);
-
-  let team = teamForSession();
-  let agent = agentForSession();
-  if (!team && !agent) {
-    await input.refresh().catch(() => undefined);
-    team = teamForSession();
-    agent = agentForSession();
-  }
-  if (!team && input.getSessionTeamId) {
-    try {
-      const teamId = await input.getSessionTeamId(sessionID);
-      if (teamId) team = input.teams().find((item) => item.id === teamId);
-    } catch {
-      // metadata unavailable
-    }
-  }
-
-  let notification: PermissionNotification | null = null;
-  if (team) {
-    notification = {
-      title: t("{{emoji}} Team “{{name}}” needs you", { emoji: team.emoji, name: team.name }),
-      message: `${action}${resources ? `: ${resources}` : ""}`,
-      session: { server: input.serverID, id: sessionID },
-      id: `as-team-perm-${requestID}`,
-    };
-  } else if (agent) {
-    notification = {
-      title: t("{{emoji}} {{name}} needs you", { emoji: agent.emoji, name: agent.name }),
-      message: `${action}${resources ? `: ${resources}` : ""}`,
-      session: { server: input.serverID, id: sessionID },
-      id: `as-perm-${requestID}`,
-    };
-  }
-  if (notification) input.notify(notification);
-  return notification;
+  return {
+    /** A request that came up just now, so it is new even if the first list already has it. */
+    asked(sessionID: string, id: string): void {
+      asked.add(`${sessionID}:${id}`);
+      earlier.delete(`${sessionID}:${id}`);
+    },
+    /** One notice per agent or team, not per approval; nothing more while that one is still open. */
+    requests(open: OpenRequest[], complete: boolean): void {
+      const current = new Set(open.map(requestKey));
+      if (!started) for (const key of current) if (!asked.has(key)) earlier.add(key);
+      if (complete) {
+        started = true;
+        for (const keys of [toldRequests, earlier, asked]) for (const key of keys) if (!current.has(key)) keys.delete(key);
+      }
+      const told = toldRequests;
+      const owners = new Map<string, OpenRequest[]>();
+      for (const request of open) owners.set(groupKey(request), [...(owners.get(groupKey(request)) ?? []), request]);
+      for (const [key, requests] of owners) {
+        const first = requests.find((request) => !told.has(requestKey(request)) && !earlier.has(requestKey(request)));
+        if (!first) continue;
+        const reminded = requests.some((request) => told.has(requestKey(request)));
+        // Kept as new, so that the notice follows if it is still open later.
+        if (!reminded && now() - (toldAt.get(key) ?? -Infinity) < QUIET) continue;
+        for (const request of requests) told.add(requestKey(request));
+        if (reminded) continue;
+        toldAt.set(key, now());
+        const { emoji, name, team } = options.label(first);
+        const targets = first.type === "permission" ? first.resources.slice(0, 3).join(", ") : "";
+        options.notify({
+          id: `as-request-${first.id}`,
+          title: team ? t("{{emoji}} Team “{{name}}” needs you", { emoji, name }) : t("{{emoji}} {{name}} needs you", { emoji, name }),
+          body: `${requestTitle(first)}${targets ? `: ${targets}` : ""}`,
+          sessionId: first.sessionID,
+        });
+      }
+    },
+    /** The same error of an agent or team is announced once, until a run succeeds. */
+    runs(runs: RunInfo[]): void {
+      // An unreadable history is empty as well; its runs come back later and are not new then.
+      if (runs.length === 0) return;
+      const listed = new Set(runs.map((run) => run.id));
+      for (const id of knownRuns.keys()) if (!listed.has(id)) knownRuns.delete(id);
+      for (const id of unseen) if (!listed.has(id)) unseen.delete(id);
+      const finished = runs.filter((run) => run.outcome === "succeeded" || run.outcome === "failed").sort((a, b) => finishedAt(a) - finishedAt(b));
+      /** Per agent or team: its failed runs since the last success before the current run. */
+      const series = new Map<string, RunInfo[]>();
+      const failures: Array<{ run: RunInfo; together: RunInfo[] }> = [];
+      for (const run of finished) {
+        const old = finishedAt(run) < startedAt;
+        if (!knownRuns.has(run.id)) {
+          knownRuns.set(run.id, { since: now(), settled: null, told: old });
+          if (run.outcome === "failed" && !old) unseen.add(run.id);
+        }
+        // The lead deals with a failed subtask; if the team fails as well, that is a run of its own.
+        if (run.kind === "member") continue;
+        const together = (run.outcome === "failed" && series.get(groupKey(run))) || [];
+        series.set(groupKey(run), together);
+        if (run.outcome === "succeeded") continue;
+        together.push(run);
+        failures.push({ run, together });
+      }
+      for (const { run, together } of failures) {
+        const known = knownRuns.get(run.id)!;
+        const error = run.error ?? "";
+        if (known.settled === error || (!error && !known.told && now() - known.since < KIND_DELAY)) continue;
+        const repeated = together.some((other) => (other.error ?? "") === error && knownRuns.get(other.id)!.settled === error);
+        known.settled = error;
+        if (repeated || known.told) continue;
+        known.told = true;
+        const { emoji, name, team } = options.label(run);
+        options.notify({
+          id: `as-fail-${run.id}`,
+          title: team ? t("{{emoji}} Team “{{name}}”: error", { emoji, name }) : t("{{emoji}} {{name}}: error", { emoji, name }),
+          // Only what belongs to this run for certain; the chat shows the whole message.
+          body: `${team ? t("The team run failed.") : t("The run failed.")}${error ? ` (${error})` : ""}`,
+          sessionId: run.sessionID,
+          variant: "error",
+        });
+      }
+    },
+    /** Failed runs since the control center was last looked at. */
+    unseen: () => unseen.size,
+    seen(): boolean {
+      const changed = unseen.size > 0;
+      unseen.clear();
+      return changed;
+    },
+  };
 }
