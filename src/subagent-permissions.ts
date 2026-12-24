@@ -72,15 +72,15 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
   /** The bots that have led to this session, the nearest first. */
   function starters(sessionID: string): Promise<Starter[]> {
     const since = Date.now();
+    // Noted at once, so that a second check cannot come to another answer while this one is still waiting.
+    if (!known.has(sessionID)) return inTime(search(sessionID, since));
+    // What is known only counts if the host confirms that the same run is still going on.
     return inTime(
-      read(sessionID).then(
-        (session) => {
-          const before = known.get(sessionID);
-          if (before && isOver(before.since, session)) known.delete(sessionID);
-          return search(sessionID, since);
-        },
-        (error: unknown) => search(sessionID, since, Promise.reject(error)),
-      ),
+      read(sessionID).then((session) => {
+        const before = known.get(sessionID);
+        if (before && isOver(before.since, session)) known.delete(sessionID);
+        return search(sessionID, since);
+      }),
     );
   }
 
@@ -88,13 +88,10 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
    * Whoever asks meanwhile gets the same answer: a second look could already see another agent in the chat. The search
    * therefore also goes on when somebody has stopped waiting for it.
    */
-  function search(sessionID: string, since: number, bots?: Promise<Starter[]>): Promise<Starter[]> {
+  function search(sessionID: string, since: number): Promise<Starter[]> {
     const before = known.get(sessionID);
-    if (before) {
-      bots?.catch(() => undefined);
-      return before.bots;
-    }
-    const entry: Search = { since, bots: bots ?? find(sessionID, since) };
+    if (before) return before.bots;
+    const entry: Search = { since, bots: find(sessionID, since) };
     if (known.size >= MAX_KNOWN) {
       for (const id of known.keys()) {
         if (active.has(id)) continue;

@@ -251,6 +251,36 @@ describe("subagents of a bot", () => {
     expect((await decide("k")).effect).toBe("allow");
   });
 
+  it.each([5, 40])("does not let a second check decide while the first one still hangs (K179), after %i ms", async (wait) => {
+    const late: { session?: Promise<void> } = { session: new Promise<void>(() => {}) };
+    const { decide, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" }, late);
+    sessions.k!.time = { busy: Date.now() };
+    const first = decide("k");
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    late.session = undefined;
+    sessions.s!.agent = "bot2";
+    expect((await decide("k")).effect).toBe("ask");
+    expect((await first).effect).toBe("ask");
+    expect((await decide("k")).effect).toBe("ask");
+    sessions.k!.time = { busy: Date.now() + 5 };
+    expect((await decide("k")).effect).toBe("allow");
+  });
+
+  it.each(["hangs", "fails"])("does not rely on what is known if the current run cannot be confirmed (K179), %s", async (how) => {
+    const late: { session?: Promise<void> } = {};
+    const { decide, sessions } = make(structuredClone(CHAIN), { bot: "allow", bot2: "deny" }, late);
+    sessions.k!.time = { busy: Date.now() };
+    expect((await decide("k")).effect).toBe("allow");
+    // The other bot has begun a new run; its start was missed and the host does not tell.
+    sessions.s!.agent = "bot2";
+    sessions.k!.time = { busy: Date.now() + 5 };
+    late.session = how === "hangs" ? new Promise<void>(() => {}) : Promise.reject(new Error("offline"));
+    late.session.catch(() => undefined);
+    expect((await decide("k")).effect).toBe("ask");
+    late.session = undefined;
+    expect((await decide("k")).effect).toBe("deny");
+  });
+
   it("protects only sessions that are still at work after an interrupted stream (H147)", async () => {
     const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" });
     sessions.e!.parentID = "s";
