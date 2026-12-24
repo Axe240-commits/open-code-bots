@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "futureSetting": "bleibt",
+  "agents": [
+    { "id": "bot-alt", "name": "Alt", "task": "Prüfen", "created": 1000, "updated": 2000, "sessionID": null, "futureField": { "a": 1 } }
+  ]
+}

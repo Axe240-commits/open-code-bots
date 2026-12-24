@@ -34,7 +34,7 @@ export function say(key: string, args: Record<string, unknown> = {}): string {
 }
 
 /** Errors the code reacts to carry a code, because their text depends on the language. */
-export type ErrorCode = "backup-kept" | "foreign-chat" | "journal-write" | "lead-switch" | "repair-open";
+export type ErrorCode = "backup-kept" | "changed-outside" | "foreign-chat" | "journal-write" | "lead-switch" | "repair-open";
 
 export function codedError(code: ErrorCode, message: string): Error {
   return Object.assign(new Error(message), { botsCode: code });

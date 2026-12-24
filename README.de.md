@@ -10,6 +10,7 @@ Dieses Repository enthält das Plugin (`agent-sidebar`) sowie Projektplan, Statu
 - **Aktueller Stand:** [STATUS.md](STATUS.md)
 - **Regeln für Mitwirkende/Agenten:** [AGENTS.md](AGENTS.md)
 - **Deployment & Merge-Weg:** [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+- **OpenCode-APIs für die nächsten Ausbaustufen:** [docs/OPENCODE-API.md](docs/OPENCODE-API.md)
 - **Review-Berichte:** [docs/reviews/](docs/reviews/)
 - **GitHub:** <https://github.com/Axe240-commits/open-code-bots>
 
@@ -131,6 +132,7 @@ Plugin-Datenhaltung bleibt lokal im Plugin-Datenordner:
 ├── delegation-cleanups.json      vorgemerkte temporäre Delegationssessions zur späteren Bereinigung
 ├── restored-host-titles.json     Markierungen für aus Löschjournalen wiederhergestellte Individualtitel
 ├── team-lead-journals.json       dauerhafte Vormerkungen unklarer Team-Lead-Wechsel
+├── backups/                      Sicherungen vor einer Umstellung des Datenformats (siehe docs/DATA-FORMAT.md)
 ├── session-owners.json           dauerhafte Eigentumsnachweise für vom Plugin erzeugte Agenten-Sessions
 ├── session-creations.json        dauerhafte Erstellungsmarker vor der Host-Session-Anlage
 └── session-repairs.json          offene Session-Eigentumsreparaturfälle bei fehlgeschlagener Kompensation

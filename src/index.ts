@@ -5,6 +5,7 @@ import path from "node:path";
 import { Plugin } from "@opencode/plugin";
 import { buildAgentPermissions, DEFAULT_CUSTOM_PERMISSIONS, isSafeSkillID, presetGuardsSecrets, redactSecretGrepResult, secretFilePathEffect, secretGrepSelectionEffect } from "./permissions.js";
 import { Agents, RPC_FAILURE } from "./rpc.js";
+import { currentVersion, type DataFileName, dataVersion, isDataFile, migrateData, unknownFields } from "./data-format.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
@@ -227,6 +228,13 @@ function randomSuffix(): string {
   return Math.random().toString(36).slice(2, 7);
 }
 
+/** `loaded` also holds the IDs of deleted records, so their leftover fields never reach a new one. */
+function freeID(create: () => string, current: Array<{ id: string }>, loaded: Map<string, unknown>): string {
+  let id = create();
+  while (loaded.has(id) || current.some((item) => item.id === id)) id = create();
+  return id;
+}
+
 function newAgentId(name: string): string {
   const slug = slugify(name) || "agent";
   return `bot-${slug.slice(0, 24)}-${randomSuffix()}`;
@@ -391,6 +399,12 @@ function withoutMemory<T extends object>(record: T): T {
   const copy = { ...record } as Record<string, unknown>;
   delete copy.memory;
   return copy as T;
+}
+
+/** Unknown fields are kept apart from the records, so they must not count in a comparison. */
+function withoutUnknown<T extends object>(raw: T, known: object): T {
+  const unknown = unknownFields(raw, known, ["memory"]);
+  return Object.fromEntries(Object.entries(raw).filter(([key]) => !Object.hasOwn(unknown, key))) as T;
 }
 
 function cloneRoutine(routine: AgentRecord["routine"]): AgentRecord["routine"] {
@@ -564,6 +578,8 @@ export default Plugin.define({
       automationDeletes: DeletionAutomationDelete[];
       replacement: DeletionReplacement | null;
       teamSnapshots: TeamRecord[];
+      /** Unknown fields of the teams in `teamSnapshots`, by team ID. */
+      teamUnknownFields?: Record<string, Record<string, unknown>>;
       agentSnapshot: AgentRecord | null;
       oldAutomationSnapshot: { routine: AgentRecord["routine"]; snapshot: SessionSnapshot } | null;
       baselineAutomationIDs?: string[];
@@ -1192,6 +1208,9 @@ export default Plugin.define({
     };
     const teamLeadJournals = new Map<string, TeamLeadJournal>();
     const storedTeamRaw = new Map<string, unknown>();
+    /** Fields this version does not know, by record ID; the key "" holds those of the file itself. */
+    const unknownAgentFields = new Map<string, Record<string, unknown>>();
+    const unknownTeamFields = new Map<string, Record<string, unknown>>();
     const teamLeadJournalsFile = (): string => safePath(dataDir(), "team-lead-journals.json");
 
     async function loadTeamLeadJournals(): Promise<void> {
@@ -2062,14 +2081,14 @@ export default Plugin.define({
       let list: unknown[];
       if (Array.isArray(raw)) list = raw;
       else if (raw && typeof raw === "object" && Array.isArray((raw as any).agents)) list = (raw as any).agents;
-      else throw new Error(say("the agent list is missing"));
+      else throw new Error(say("agents.json has an invalid format (the agent list is missing)."));
       const parsed: AgentRecord[] = [];
       const seen = new Set<string>();
-      for (const item of list) {
-        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(say("an entry is not a valid agent"));
+      for (const [index, item] of list.entries()) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(say("agents.json: entry {{value}} is not a valid agent.", { value: index + 1 }));
         const input = item as Partial<AgentRecord>;
-        if (!isSafeRecordID(input.id)) throw new Error(say("invalid agent ID"));
-        if (seen.has(input.id)) throw new Error(say("duplicate agent ID"));
+        if (!isSafeRecordID(input.id)) throw new Error(say("agents.json: entry {{value}} has an invalid agent ID.", { value: index + 1 }));
+        if (seen.has(input.id)) throw new Error(say("agents.json: duplicate agent ID “{{id}}”.", { id: input.id }));
         seen.add(input.id);
         parsed.push(hydrateStoredRecord(item));
       }
@@ -2119,6 +2138,17 @@ export default Plugin.define({
       } catch (error) {
         return { state: "unknown", reason: errorMessage(error) };
       }
+    }
+
+    /** Journal entry with the unknown fields of these teams, left out when there are none. */
+    function unknownFieldsOfTeams(
+      snapshots: TeamRecord[],
+      find: (teamId: string) => unknown,
+    ): Pick<DeletionIntent, "teamUnknownFields"> {
+      const found = snapshots
+        .map((team) => [team.id, unknownFields(find(team.id), team)] as const)
+        .filter(([, fields]) => Object.keys(fields).length > 0);
+      return found.length ? { teamUnknownFields: Object.fromEntries(found) } : {};
     }
 
     function parseDeletionIntent(parsed: any, fileName: string): DeletionIntent {
@@ -2685,6 +2715,10 @@ export default Plugin.define({
         automationDeletes,
         replacement,
         teamSnapshots,
+        ...unknownFieldsOfTeams(teamSnapshots, (teamId) => {
+          const stored = parsed.teamUnknownFields;
+          return stored && typeof stored === "object" && Object.hasOwn(stored, teamId) ? stored[teamId] : undefined;
+        }),
         agentSnapshot,
         oldAutomationSnapshot,
         ...(baselineAutomationIDs ? { baselineAutomationIDs } : {}),
@@ -4012,10 +4046,13 @@ export default Plugin.define({
 
     function buildRestoredTeams(intent: DeletionIntent): {
       nextTeams: TeamRecord[];
+      /** Unknown fields of the restored teams; applied together with `nextTeams`. */
+      nextFields: Map<string, Record<string, unknown>>;
       changed: boolean;
       conflict: boolean;
     } {
-      if (intent.teamSnapshots.length === 0) return { nextTeams: teams, changed: false, conflict: false };
+      const nextFields = new Map<string, Record<string, unknown>>();
+      if (intent.teamSnapshots.length === 0) return { nextTeams: teams, nextFields, changed: false, conflict: false };
       const nextTeams = teams.map((team) => JSON.parse(JSON.stringify(team)) as TeamRecord);
       let changed = false;
       for (const snapshot of intent.teamSnapshots) {
@@ -4033,7 +4070,7 @@ export default Plugin.define({
         if (index >= 0) {
           const current = nextTeams[index];
           if (!teamSnapshotMatchesCurrent(intent, snapshot, current)) {
-            return { nextTeams: teams, changed: false, conflict: true };
+            return { nextTeams: teams, nextFields: new Map(), changed: false, conflict: true };
           }
           if (JSON.stringify(current) !== JSON.stringify(restored)) {
             nextTeams[index] = restored;
@@ -4041,10 +4078,28 @@ export default Plugin.define({
           }
         } else {
           nextTeams.push(restored);
+          nextFields.set(restored.id, intent.teamUnknownFields?.[restored.id] ?? {});
           changed = true;
         }
       }
-      return { nextTeams, changed, conflict: false };
+      return { nextTeams, nextFields, changed, conflict: false };
+    }
+
+    /** Saves the restored teams; on failure neither teams nor their unknown fields change. */
+    async function persistRestoredTeams(proposal: ReturnType<typeof buildRestoredTeams>): Promise<boolean> {
+      const previousTeams = teams;
+      const previousFields = new Map(unknownTeamFields);
+      teams = proposal.nextTeams;
+      for (const [id, fields] of proposal.nextFields) unknownTeamFields.set(id, fields);
+      try {
+        await persistTeams();
+        return true;
+      } catch {
+        teams = previousTeams;
+        unknownTeamFields.clear();
+        for (const [id, fields] of previousFields) unknownTeamFields.set(id, fields);
+        return false;
+      }
     }
 
     async function recoverDeletionIntents(): Promise<void> {
@@ -4443,16 +4498,7 @@ export default Plugin.define({
               say("The memory of {{intent_id}} could not be read after the restore; repair case {{intent_txId}} stays open: {{error}}", { intent_id: intent.id, intent_txId: intent.txId, error: errorMessage(error) }),
             );
           }
-          if (teamProposal.changed) {
-            const previousTeams = teams;
-            teams = teamProposal.nextTeams;
-            try {
-              await persistTeams();
-            } catch {
-              teams = previousTeams;
-              continue;
-            }
-          }
+          if (teamProposal.changed && !(await persistRestoredTeams(teamProposal))) continue;
           if (await deletionLeavesActiveRoutineOnDeletedSession(intent, record)) continue;
           const beforeRoutine = cloneRoutine(record.routine);
           const beforeSession = sessionSnapshot(record);
@@ -4628,11 +4674,13 @@ export default Plugin.define({
       return next;
     }
 
-    async function writeFileAtomic(target: string, content: string) {
+    /** `beforeReplace` runs right before the target is replaced and can still stop that by throwing. */
+    async function writeFileAtomic(target: string, content: string, beforeReplace?: () => Promise<void>) {
       await fs.mkdir(path.dirname(target), { recursive: true });
       const temp = `${target}.tmp-${process.pid}-${randomSuffix()}`;
       try {
         await fs.writeFile(temp, content, "utf8");
+        await beforeReplace?.();
         await fs.rename(temp, target);
       } finally {
         await fs.rm(temp, { force: true }).catch(() => undefined);
@@ -4658,14 +4706,18 @@ export default Plugin.define({
         throw error;
       }
     }
+    const changedOutside = (file: string) =>
+      codedError(
+        "changed-outside",
+        say("{{value}} was changed outside this OpenCode instance; nothing was overwritten. Please restart OpenCode completely.", { value: path.basename(file) }),
+      );
     async function writeOwnedFile(file: string, content: string): Promise<void> {
-      const current = await readForConflictCheck(file);
-      if (current !== null && knownContents.has(file) && current !== knownContents.get(file)) {
-        throw new Error(
-          say("{{value}} was changed outside this OpenCode instance; nothing was overwritten. Please restart OpenCode completely.", { value: path.basename(file) }),
-        );
-      }
-      await writeFileAtomic(file, content);
+      const assertUnchanged = async () => {
+        const current = await readForConflictCheck(file);
+        if (current !== null && knownContents.has(file) && current !== knownContents.get(file)) throw changedOutside(file);
+      };
+      await assertUnchanged();
+      await writeFileAtomic(file, content, assertUnchanged);
       knownContents.set(file, content);
     }
 
@@ -4674,7 +4726,11 @@ export default Plugin.define({
       await assertNoSymlinkEscape(dataDir(), dataFile());
       await assertNoUnknownDeletionBase("agent");
       // W39: memory lives only in memory/<id>.md, never inside agents.json.
-      const payload = { version: 1, agents: records.map((record) => withoutMemory(record)) };
+      const payload = {
+        ...unknownAgentFields.get(""),
+        version: currentVersion("agents.json"),
+        agents: records.map((record) => ({ ...unknownAgentFields.get(record.id), ...withoutMemory(record) })),
+      };
       await writeOwnedFile(dataFile(), JSON.stringify(payload, null, 2));
       persistedAgentSessions.clear();
       for (const record of records) {
@@ -4694,9 +4750,9 @@ export default Plugin.define({
         team.id !== options.allowLeadJournalTeamId &&
         storedTeamRaw.has(team.id)
           ? JSON.parse(JSON.stringify(storedTeamRaw.get(team.id)))
-          : team,
+          : { ...unknownTeamFields.get(team.id), ...team },
       );
-      const payload = { version: 1, teams: persistedTeams };
+      const payload = { ...unknownTeamFields.get(""), version: currentVersion("teams.json"), teams: persistedTeams };
       await writeOwnedFile(teamsFile(), JSON.stringify(payload, null, 2));
       // K94: the raw cache must reflect the atomically written file, otherwise later saves
       // could resurrect an older state of the same team.
@@ -5392,10 +5448,84 @@ export default Plugin.define({
       }
       // K159: the records and the content they are compared with come from the same read.
       if (track) knownContents.set(file, text);
+      let parsed: unknown;
       try {
-        return JSON.parse(text) as unknown;
+        parsed = JSON.parse(text);
       } catch (error) {
         throw new Error(say("{{label}} does not contain valid JSON: {{error}}", { label, error: errorMessage(error) }));
+      }
+      if (isDataFile(label) && dataVersion(label, parsed) < currentVersion(label) && track) {
+        // Only possible when the file was replaced after migrateDataFiles.
+        throw changedOutside(file);
+      }
+      return parsed;
+    }
+
+    /**
+     * Checks the versions and migrates older files before anything else reads or writes them.
+     * If one file is unreadable or damaged, neither is changed.
+     */
+    async function migrateDataFiles(): Promise<void> {
+      await ensureDirs();
+      const outdated: Array<{ label: DataFileName; file: string; original: Buffer; from: number; migrated: unknown }> = [];
+      let damaged: { error: Error; outdated: boolean } | null = null;
+      for (const label of ["agents.json", "teams.json"] as const) {
+        const file = label === "agents.json" ? dataFile() : teamsFile();
+        await assertNoSymlinkEscape(dataDir(), file);
+        let original: Buffer;
+        try {
+          original = await fs.readFile(file);
+        } catch (error) {
+          if (errorCode(error) === "ENOENT") continue;
+          throw new Error(say("{{label}} could not be read: {{error}}", { label, error: errorMessage(error) }));
+        }
+        let raw: unknown;
+        try {
+          raw = JSON.parse(original.toString("utf8"));
+        } catch (error) {
+          throw new Error(say("{{label}} does not contain valid JSON: {{error}}", { label, error: errorMessage(error) }));
+        }
+        const from = dataVersion(label, raw);
+        try {
+          const migrated = migrateData(label, raw);
+          if (label === "agents.json") validateAgentPayload(migrated);
+          else validateTeamPayload(migrated);
+          if (from !== currentVersion(label)) outdated.push({ label, file, original, from, migrated });
+        } catch (error) {
+          damaged ??= {
+            // The messages for agents.json are complete already.
+            error: new Error(label === "agents.json" ? errorMessage(error) : say("teams.json has an invalid format: {{error}}", { error: errorMessage(error) })),
+            outdated: from !== currentVersion(label),
+          };
+        }
+      }
+      // Without anything to migrate, loading the file reports the damage.
+      if (damaged && (damaged.outdated || outdated.length > 0)) throw damaged.error;
+      if (outdated.length === 0) return;
+      // Every backup exists before the first file changes.
+      const backups = path.join(dataDir(), "backups");
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      for (const { label, original, from } of outdated) {
+        try {
+          await assertNoSymlinkEscape(dataDir(), backups);
+          await fs.mkdir(backups, { recursive: true });
+          const target = path.join(backups, `${path.basename(label, ".json")}-v${from}-${stamp}-${randomSuffix()}.json`);
+          await fs.writeFile(target, original, { flag: "wx" });
+          if (!(await fs.readFile(target)).equals(original)) throw new Error(say("the backup differs from the original"));
+        } catch (error) {
+          throw new Error(say("{{label}} could not be backed up before the update of its format. Nothing was changed: {{error}}", { label, error: errorMessage(error) }));
+        }
+      }
+      for (const { label, file, original, migrated } of outdated) {
+        try {
+          await writeFileAtomic(file, JSON.stringify(migrated, null, 2), async () => {
+            const current = await fs.readFile(file).catch(() => null);
+            if (!current?.equals(original)) throw changedOutside(file);
+          });
+        } catch (error) {
+          if (hasErrorCode(error, "changed-outside")) throw error;
+          throw new Error(say("{{label}} could not be updated to the new format; the original is still in place: {{error}}", { label, error: errorMessage(error) }));
+        }
       }
     }
 
@@ -5405,6 +5535,7 @@ export default Plugin.define({
       const raw = await readJsonFile(teamsFile(), "teams.json", true);
       if (raw === undefined) {
         teams = [];
+        unknownTeamFields.clear();
         return;
       }
       let validated: TeamRecord[];
@@ -5438,6 +5569,8 @@ export default Plugin.define({
       } catch {
         preserveUnknownMemberships = true;
       }
+      unknownTeamFields.clear();
+      unknownTeamFields.set("", unknownFields(raw, { version: 1, teams: [] }));
       const loaded: TeamRecord[] = [];
       for (let index = 0; index < validated.length; index++) {
         const input = validated[index];
@@ -5473,6 +5606,7 @@ export default Plugin.define({
           sessionID: typeof input.sessionID === "string" ? input.sessionID : null,
           sessionDirectory: typeof input.sessionDirectory === "string" ? input.sessionDirectory : null,
         });
+        unknownTeamFields.set(input.id, unknownFields(input, loaded[loaded.length - 1]));
       }
       teams = loaded;
       persistedTeamSessions.clear();
@@ -5907,6 +6041,7 @@ export default Plugin.define({
       memoryOperations.clear();
       activeMemorySaves.clear();
       incompleteRecords.clear();
+      unknownAgentFields.clear();
       const raw = await readJsonFile(dataFile(), "agents.json", true);
       const loaded: AgentRecord[] = [];
       if (raw !== undefined) {
@@ -5919,6 +6054,7 @@ export default Plugin.define({
           throw new Error(say("agents.json has an invalid format (the agent list is missing)."));
         }
 
+        unknownAgentFields.set("", unknownFields(raw, { version: 1, agents: [] }));
         const seen = new Set<string>();
         for (let index = 0; index < list.length; index++) {
           const item = list[index];
@@ -5932,6 +6068,7 @@ export default Plugin.define({
           if (seen.has(input.id)) throw new Error(say("agents.json: duplicate agent ID “{{id}}”.", { id: input.id }));
           seen.add(input.id);
           const record = hydrateStoredRecord(item);
+          unknownAgentFields.set(record.id, unknownFields(item, record, ["memory"]));
           await readMemory(record.id, true);
           loaded.push(record);
         }
@@ -6063,7 +6200,7 @@ export default Plugin.define({
             journal.newRecord.name === fsRecord.name &&
             routinesEqual(journal.newRecord.routine, fsRecord.routine) &&
             (fsRecord.routine?.automationId ?? null) === (journal.newAutomationId ?? null) &&
-            canonicalJson(withoutMemory(target)) === canonicalJson(fsRecord);
+            canonicalJson(withoutMemory(target)) === canonicalJson(withoutUnknown(fsRecord, target));
           if (verified) {
             try {
               verified = hashText(await readMemory(target.id, true)) === journal.finalState.memoryHash;
@@ -6963,6 +7100,7 @@ export default Plugin.define({
                   continue;
                 }
               }
+              unknownAgentFields.set(restored.id, unknownFields(journal.createdRecord, created, ["memory"]));
               loaded.push(restored);
               records = loaded;
               await readMemory(restored.id, true).catch(() => undefined);
@@ -8955,7 +9093,7 @@ Regeln:
           record.routine = cloneRoutine(existing.routine);
         }
       } else {
-        const id = newAgentId(normalized.name);
+        const id = freeID(() => newAgentId(normalized.name), records, unknownAgentFields);
         routineChanged = !!normalized.routine;
         record = {
           ...normalized,
@@ -9887,6 +10025,7 @@ Regeln:
       if (foreign) {
         throw new Error(say("Another OpenCode process is already managing the bots. Please continue there, or quit it and try again."));
       }
+      await migrateDataFiles();
       await loadSessionOwners();
       await loadSessionRepairs();
       await loadPendingSessionCreations();
@@ -11336,6 +11475,10 @@ Regeln für dich:
             teamSnapshots: Array.from(originalTeamInfo.values()).map(
               (item) => JSON.parse(JSON.stringify(item.team)) as TeamRecord,
             ),
+            ...unknownFieldsOfTeams(
+              Array.from(originalTeamInfo.values()).map((item) => item.team),
+              (teamId) => unknownTeamFields.get(teamId),
+            ),
             agentSnapshot: JSON.parse(JSON.stringify(withoutMemory(record))) as AgentRecord,
             oldAutomationSnapshot: record.routine
               ? { routine: cloneRoutine(record.routine), snapshot: oldSessionSnapshot }
@@ -12420,7 +12563,7 @@ Regeln für dich:
               updated: now,
             };
           } else {
-            const id = `team-${slugify(name) || "team"}-${randomSuffix()}`;
+            const id = freeID(() => `team-${slugify(name) || "team"}-${randomSuffix()}`, teams, unknownTeamFields);
             team = {
               id,
               name,
@@ -12717,6 +12860,7 @@ Regeln für dich:
               automationDeletes: [],
               replacement: null,
               teamSnapshots: [JSON.parse(JSON.stringify(team)) as TeamRecord],
+              ...unknownFieldsOfTeams([team], (teamId) => unknownTeamFields.get(teamId)),
               agentSnapshot: null,
               oldAutomationSnapshot: null,
             };

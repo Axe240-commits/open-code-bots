@@ -1890,8 +1890,10 @@ describe("routine journal recovery, sessions and collaboration (K14/K15/W41/H17)
     await h.cleanup();
     harness = undefined;
 
+    // Review 43: a field from a newer version has its only copy in the journal.
+    journal.createdRecord.futureField = { a: 1 };
     const h2 = await createHarness({
-      files: { "agents.json": persistedBeforeRestart, ...(await (async () => journals)()) },
+      files: { "agents.json": persistedBeforeRestart, ...journals, [journalName]: JSON.stringify(journal) },
       automations,
       sessions,
     });
@@ -1920,6 +1922,8 @@ describe("routine journal recovery, sessions and collaboration (K14/K15/W41/H17)
     const persistedAfterRecovery = JSON.parse(await fs.readFile(path.join(h2.dataDir, "agents.json"), "utf8"));
     const storedGhosts = persistedAfterRecovery.agents.filter((item: any) => item.id === journal.agentId);
     expect(storedGhosts).toHaveLength(1);
+    expect(storedGhosts[0].futureField).toEqual({ a: 1 });
+    expect(storedGhosts[0]).not.toHaveProperty("memory");
     expect(storedGhosts[0].routine.automationId).toBe(leakedID);
     expect(storedGhosts[0].sessionID).toBe(ghostSession);
     expect(storedGhosts[0].routine.enabled).toBe(true);
