@@ -10,6 +10,7 @@ Dieses Repository enthält das Plugin (`agent-sidebar`) sowie Projektplan, Statu
 - **Aktueller Stand:** [STATUS.md](STATUS.md)
 - **Regeln für Mitwirkende/Agenten:** [AGENTS.md](AGENTS.md)
 - **Deployment & Merge-Weg:** [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+- **OpenCode-APIs für die nächsten Ausbaustufen:** [docs/OPENCODE-API.md](docs/OPENCODE-API.md)
 - **Review-Berichte:** [docs/reviews/](docs/reviews/)
 - **GitHub:** <https://github.com/Axe240-commits/open-code-bots>
 

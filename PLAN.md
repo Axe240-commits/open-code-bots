@@ -1,6 +1,6 @@
 # Projektplan – OpenCode Bots
 
-Stand: 23.12.2026
+Stand: 24.12.2026
 
 Dieses Dokument ist das **Endziel und das Goal-System**. Es wird von oben nach unten abgearbeitet.
 
@@ -266,8 +266,8 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 **Ziel:** Die technische Basis für alle weiteren Goals ist geklärt und bestandsdatenfest.
 
-- [ ] Verfügbare OpenCode-APIs prüfen: Integrationen/MCP-Verwaltung, Session-Event-Streams, `permission.reply`, Session-Kosten/Tokens, Automation-Event-Trigger, Server-/Remote-Zugriff.
-- [ ] Ergebnisse als kurze API-Notiz in `docs/` festhalten.
+- [x] Verfügbare OpenCode-APIs prüfen: Integrationen/MCP-Verwaltung, Session-Event-Streams, `permission.reply`, Session-Kosten/Tokens, Automation-Event-Trigger, Server-/Remote-Zugriff.
+- [x] Ergebnisse als kurze API-Notiz in `docs/` festhalten: [docs/OPENCODE-API.md](docs/OPENCODE-API.md), mit vier offenen Punkten, die vor der jeweiligen Nutzung zu testen sind.
 - [ ] Versionsfeld auswerten und Migrationen versionieren: `agents.json` und `teams.json` tragen bereits `version: 1`; offen sind Versionsprüfung, Ablehnung/Migration unbekannter Versionen und die Versionierung neuer Dateien wie `runs.json`.
 - [ ] Migration für bestehende Dateien: neue Felder optional mit Defaults, unbekannte Felder erhalten, bestehende `version: 1`-Daten ohne Verlust übernehmen.
 - [ ] Migrations-Fixtures und Tests für Version 1 → 2.
@@ -288,8 +288,8 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [ ] **Letzte Läufe:** Historie mit Agent/Team, Auslöser (manuell/Routine/Event), Start/Ende, Ergebnis, Fehler, Kosten, Tokens; Details einsehbar.
 - [ ] Badge/Benachrichtigung bei neuen Freigaben und Fehlern.
 - [ ] Run-Erfassung über Session-Events (`started` / `succeeded` / `failed` / `interrupted`) in `runs.json`; Begrenzung z. B. 100 pro Agent, 500 gesamt.
-- [ ] Kosten/Tokens nach Abschluss aus der Session lesen und speichern.
-- [ ] Kostenlimits pro Agent und Team: max. Kosten/Lauf, max. Kosten/Tag, max. Läufe/Tag.
+- [ ] Kosten/Tokens nach Abschluss aus der Session lesen und speichern; bei Delegationen vor dem Löschen der temporären Session.
+- [ ] Limits pro Agent und Team: max. Kosten/Lauf, max. Kosten/Tag, max. Läufe/Tag, dazu max. Tokens/Lauf und Tokens/Tag, weil OpenCode bei vielen Modellen den Preis 0 meldet.
 - [ ] Limits vor dem Start prüfen, während des Laufs per Watchdog überwachen, bei Überschreitung abbrechen; bei Teams Lead- und Mitglieder-Sessions gemeinsam zählen.
 - [ ] Fehlerzustände: Session nicht erreichbar, Event-Stream abgebrochen, Kosten nicht verfügbar.
 

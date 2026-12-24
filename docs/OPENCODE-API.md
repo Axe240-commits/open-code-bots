@@ -1,0 +1,76 @@
+# OpenCode-APIs für die nächsten Goals
+
+Stand: 24.12.2026 · OpenCode 2.6.7 · `@opencode/plugin` 2.6.7 · GUI-Vertrag 1.23
+
+Diese Notiz hält fest, was OpenCode für die Goals 2–6 bereitstellt. Quellen sind die OpenAPI-Beschreibung des laufenden Servers (`opencode api GET /openapi.json`), die Typen und der Adapter in `node_modules/@opencode/plugin/dist/promise/` sowie die mit der App ausgelieferten GUI-Typen. **Am Server gelesen** heißt: mit einer lesenden Anfrage ausprobiert. Alles andere ist aus Schema und Typen abgelesen und vor der Nutzung noch zu testen.
+
+Nach jedem OpenCode-Update prüfen, vor allem alles unter `/api/experimental/`: Diese Schnittstellen dürfen sich ohne Ankündigung ändern.
+
+## Zwei Wege
+
+| Weg | Zugriff | Läuft ohne Fenster |
+| --- | --- | --- |
+| Server-Teil (`src/`) | `ctx.*`, nur die vom Adapter freigegebenen Methoden | ja |
+| GUI (`gui/`) | `Server.RequestAsync` auf die HTTP-API, `Server.OnEvent`; Schreiben über die vorhandene Capability `server-write` | nein |
+
+Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in den Server-Teil.
+
+## Überblick
+
+| Bedarf | Server-Teil | HTTP / GUI | Ergebnis |
+| --- | --- | --- | --- |
+| Offene Freigaben | `ctx.permission.list` (je Session) | `GET /api/permission/request` (je Ordner), Events `permission.asked`, `permission.replied` | möglich |
+| Freigabe beantworten | `ctx.permission.reply` | `POST /api/session/{id}/permission/{requestID}/reply` mit `decision`: `once`, `always`, `reject`, dazu optional `message` | möglich |
+| Offene Formulare | `ctx.session.form.list`, `.reply`, `.cancel` | `GET /api/form` (je Ordner), Event `form.created` | möglich |
+| Laufbeginn und -ende | `ctx.event.subscribe` | `Server.OnEvent` | möglich |
+| Kosten und Tokens | `ctx.session.get`, Event `session.usage.updated` | `GET /api/session/{id}` | möglich, Preis oft 0 |
+| Lauf abbrechen | `ctx.session.interrupt` | `POST /api/session/{id}/interrupt` | möglich |
+| Automation pausieren, fortsetzen, ändern, sofort starten | nicht vorhanden (nur `create`, `list`, `delete`) | `pause`, `resume`, `run` und `PATCH` unter `/api/experimental/automation/{id}` | nur über die GUI |
+| MCP-Event als Auslöser | `create` nimmt den Typ `event` an | ebenso | eingeschränkt, siehe unten |
+| Dateiänderung als Auslöser | Event `filesystem.changed` (`add`, `change`, `unlink`) | – | Abdeckung offen |
+| MCP-Server | `ctx.mcp.list`, `.transform`, `.reload` | `GET /api/mcp`, verbinden/trennen unter `/api/experimental/mcp/{server}` | möglich |
+| Integrationen | `ctx.integration` | `GET /api/integration`, verbinden per OAuth, Schlüssel oder Befehl | möglich |
+| Fernzugriff | – | Server verlangt Anmeldung; Kopplungscode über `Server.PairAsync` | für Goal 6 gesondert prüfen |
+
+## Freigaben und Formulare (Goal 2)
+
+- Eine Freigabe enthält `id`, `sessionID`, `action`, `resources` und optional `save`, `metadata`, `source`, `message`. Das reicht für „wer will was“ samt Sprung zur Session.
+- Die Sammelabfragen gelten **je Ordner**. Eine Zentrale über alle Bots muss jeden Arbeitsordner einzeln abfragen oder im Server-Teil die bekannten Bot-, Team- und Delegationssessions durchgehen. Der zweite Weg ist besser: Er zeigt nur eigene Bots und berührt keine fremden Freigaben.
+- `always` speichert eine dauerhafte Regel (`/api/permission/saved`). Die Zentrale muss das deutlich von „einmal“ unterscheiden.
+- Am Server gelesen: Beide Sammelabfragen antworten; zum Prüfzeitpunkt war nichts offen.
+
+## Läufe erfassen (Goal 2)
+
+- Events: `session.execution.started`, `.succeeded`, `.failed` (mit `error`) und `.interrupted` (mit `reason`: `user`, `shutdown`, `superseded`, `inactivity`).
+- Der Event-Stream umfasst laut Beschreibung alle Ordner des Servers, ist aber **flüchtig**: Bei langsamer Verarbeitung bricht er ab, und während einer Unterbrechung gehen Events verloren. Er darf deshalb nicht die einzige Quelle sein.
+- Zum Nachtragen eignet sich `ctx.session.get`: `outcome` (`succeeded`, `failed`, `interrupted`) sowie `time.busy` und `time.idle`. Am Server gelesen: Die Felder sind vorhanden, `outcome` fehlt aber bei vielen Sitzungen.
+- Das dauerhafte Ereignisprotokoll `/api/experimental/session/{id}/log` gibt es nur über HTTP.
+
+## Kosten und Limits (Goal 2)
+
+- Eine Session trägt `cost` (US-Dollar) und `tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`), jeweils als Summe über die ganze Session. Die Werte eines Laufs sind die Differenz zwischen Ende und Beginn.
+- **Der Preis ist oft 0.** Am Server gelesen: Von 96 Sitzungen mit Token-Verbrauch hatten 91 den Preis 0. Ein reines Kostenlimit wäre dort wirkungslos. Limits brauchen deshalb zusätzlich Tokens und Läufe, und die Oberfläche darf „0 $“ nicht als „kostenlos“ ausgeben.
+- `session.usage.updated` liefert laufend den neuen Stand und eignet sich für die Überwachung während eines Laufs.
+- Delegationssessions werden nach der Teilaufgabe gelöscht. Ihr Verbrauch muss **vorher** gelesen und dem Teamlauf zugeschlagen werden.
+- `/api/experimental/usage/limits` betrifft nur OpenCode-Go- und Console-Budgets, keine Limits je Bot.
+
+## Routinen und Auslöser (Goal 3)
+
+- Auslöser: `at`, `every`, `cron` (jeweils mit optionaler Zeitzone) und `event` (MCP-Server mit Push-Unterstützung).
+- **MCP-Event:** Laut Schnittstelle verlangt das Anlegen das Werkzeug `automation_create` in einer lokalen Session; eine Session-ID über HTTP genügt nicht. Ob `ctx.experimental.automation.create` denselben Beschränkungen unterliegt, ist offen.
+- `PATCH` ändert eine Automation am Ort und behält ID, Session und Zähler. Das wäre deutlich einfacher als das heutige Löschen und Neuanlegen, steht dem Server-Teil aber nicht zur Verfügung.
+- `Automation.Info` enthält `lastRunAt`, `lastOutcome` (`fired`, `late`, `skipped`, `disabled`, `failed`, `expired`), `lastOutput`, `nextDueAt`, `runCount` und `running`. Damit lässt sich „letzter Lauf“ und „nächster Termin“ ohne eigene Buchführung anzeigen.
+- Jede Automation hat höchstens einen Auslöser. Mehrere Routinen je Bot sind also mehrere Automationen.
+
+## Integrationen und MCP (Goal 5)
+
+- `GET /api/mcp` nennt je Server den Status `connected`, `pending`, `disabled`, `failed` oder `needs_auth`. Am Server gelesen.
+- `GET /api/integration` listet auch alle Modellanbieter (am Server gelesen: 341 Einträge). Die Ansicht braucht einen Filter, etwa auf verbundene und von MCP-Servern genutzte Einträge.
+- Zugangsdaten bleiben in OpenCode. `ctx.integration.connection.resolve` kann sie im Klartext liefern und wird von diesem Plugin nicht verwendet.
+
+## Offen, vor der Nutzung zu testen
+
+1. Meldet `ctx.event.subscribe` Läufe und Freigaben aus allen geöffneten Ordnern, und wie verhält es sich nach einem Abbruch?
+2. Für welche Ordner und Dateien kommt `filesystem.changed`?
+3. Lässt sich ein MCP-Event-Auslöser aus dem Server-Teil anlegen?
+4. Zählt der Verbrauch einer Session ihre Unter-Sessions mit?
