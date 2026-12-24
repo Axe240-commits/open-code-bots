@@ -858,4 +858,6 @@ export const MESSAGES_DE: Record<string, string> = {
     "{{label}} konnte nicht auf das neue Format umgestellt werden; das Original ist unverändert vorhanden: {{error}}",
   "the backup differs from the original":
     "die Sicherung weicht vom Original ab",
+  "This file cannot be exported right now.":
+    "Diese Datei kann gerade nicht exportiert werden.",
 };

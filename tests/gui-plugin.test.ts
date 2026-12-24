@@ -136,7 +136,7 @@ type FakeHostOptions = {
   confirm?: () => Promise<boolean>;
   select?: (opts: any) => Promise<string | null>;
   menu?: (opts: any) => Promise<string | null>;
-  workspace?: Partial<{ pickFile: () => Promise<string[] | null>; pickDirectory: () => Promise<string | null>; saveFile: (name: string, content: string) => Promise<boolean> }>;
+  workspace?: Partial<{ pickFile: () => Promise<string[] | null>; pickDirectory: () => Promise<string | null>; saveFile: (name: string, content: any) => Promise<boolean> }>;
   sessionGet?: (sessionID: string, server?: string) => any;
   repairs?: Array<{ kind: string; id: string; label: string; agentId?: string; teamId?: string; txId?: string }>;
   list?: (data: any) => any;
@@ -1070,6 +1070,51 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(saved[0].input.customSkills).toEqual([
       { id: "mein-skill", name: "Mein Skill Neu", description: "Beschreibung", content: "Anleitung" },
     ]);
+  });
+
+  it("saves damaged data files unchanged when loading fails", async () => {
+    const gui = await loadGui();
+    const saved: Array<{ name: string; content: any }> = [];
+    let broken = true;
+    let saveError: Error | null = null;
+    const host = setupFakeHost({
+      list: async () => {
+        if (broken) throw new Error("agents.json enthält kein gültiges JSON");
+        return undefined;
+      },
+      workspace: {
+        saveFile: async (name: string, content: any) => {
+          if (saveError) throw saveError;
+          saved.push({ name, content });
+          return true;
+        },
+      },
+      rpc: { rawFile: (input) => (input.file ? { filename: input.file, bytes: [0x7b, 0xff, 0xfe, 0x00] } : { files: ["agents.json"] }) },
+    });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    const view = () => JSON.stringify(host.panels[0].render(host.view, host.props));
+    expect(view()).toContain("kein gültiges JSON");
+    expect(view()).toContain("Sichere eine Kopie");
+    expect(view()).not.toContain("teams.json");
+    findButton(host, "agents.json speichern …").onPress();
+    await flushPromises();
+    expect(saved).toHaveLength(1);
+    expect(saved[0].name).toBe("agents.json");
+    expect([...saved[0].content]).toEqual([0x7b, 0xff, 0xfe, 0x00]);
+    expect(host.toasts.some((toast: any) => toast.title === "Datei gespeichert")).toBe(true);
+    // The reason and the other actions stay visible, also when saving fails.
+    expect(view()).toContain("kein gültiges JSON");
+    saveError = new Error("Kein Platz");
+    findButton(host, "agents.json speichern …").onPress();
+    await flushPromises();
+    expect(host.toasts.some((toast: any) => toast.description === "Kein Platz" && toast.variant === "error")).toBe(true);
+    expect(view()).toContain("kein gültiges JSON");
+    broken = false;
+    findButton(host, "Erneut laden").onPress();
+    await flushPromises();
+    expect(view()).not.toContain("Sichere eine Kopie");
   });
 
   it("exports and imports agents through workspace capabilities and handles cancellations and errors", async () => {

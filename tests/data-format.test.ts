@@ -199,6 +199,41 @@ async function restart(files: Record<string, string>) {
   harness = await createHarness({ files, sessions, automations });
 }
 
+describe("saving damaged files", () => {
+  const raw = (file?: unknown) => harness!.rpc("rawFile", file === undefined ? {} : { file });
+
+  it("returns the unchanged bytes while loading fails, and changes nothing", async () => {
+    await start({ "agents.json": "{kaputt", "teams.json": '{"version":1,"teams":[]}' });
+    expect((await raw()).files).toEqual(["agents.json", "teams.json"]);
+    expect(await raw("agents.json")).toEqual({ filename: "agents.json", bytes: [...Buffer.from("{kaputt")] });
+    // Bytes that are not valid UTF-8 survive too.
+    const bytes = Buffer.from([0x7b, 0xff, 0xfe, 0x00]);
+    await fs.writeFile(path.join(harness!.dataDir, "agents.json"), bytes);
+    expect(Buffer.from((await raw("agents.json")).bytes).equals(bytes)).toBe(true);
+    await expect(harness!.rpc("save", { input: { name: "X" } })).rejects.toThrow("agents.json");
+    expect((await fs.readFile(path.join(harness!.dataDir, "agents.json"))).equals(bytes)).toBe(true);
+  });
+
+  it("offers only the two data files and no symlinks", async () => {
+    await start({ "agents.json": "{kaputt", "session-owners.json": "{}" });
+    expect((await raw()).files).toEqual(["agents.json"]);
+    for (const file of ["session-owners.json", "../agents.json", "memory/bot-alt.md", "teams.json", "toString", 1, null]) {
+      await expect(raw(file), String(file)).rejects.toThrow("nicht exportiert");
+    }
+    const target = path.join(harness!.root, "fremd.json");
+    await fs.writeFile(target, "geheim");
+    await fs.symlink(target, path.join(harness!.dataDir, "teams.json"));
+    expect((await raw()).files).toEqual(["agents.json"]);
+    await expect(raw("teams.json")).rejects.toThrow("nicht exportiert");
+  });
+
+  it("is closed while the data is loaded", async () => {
+    await start({ "agents.json": await fixture("agents-v1.json") });
+    expect((await raw()).files).toEqual([]);
+    await expect(raw("agents.json")).rejects.toThrow("nicht exportiert");
+  });
+});
+
 describe("unknown fields and repairs", () => {
   it("restores the unknown fields of a team after a crash while deleting its only bot", async () => {
     // A fixed folder, because every harness has its own default folder.

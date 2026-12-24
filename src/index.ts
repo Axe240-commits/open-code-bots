@@ -10013,10 +10013,13 @@ Regeln:
 
     // Load persistent agents and teams, then register everything in OpenCode.
     let ownedElsewhere = false;
+    /** Loading has ended with an error, in contrast to still running. */
+    let loadFailed = false;
     const blocked = (reason: string) => say("The agent data could not be loaded: {{reason}}", { reason });
     const loadState = async (): Promise<void> => {
     // K164: every action stays blocked until the state is loaded completely.
     loadError = () => blocked(say("The data is still loading."));
+    loadFailed = false;
     let failure: (() => string) | null = null;
     let foreign = false;
     try {
@@ -10061,6 +10064,7 @@ Regeln:
       memories.clear();
     }
     loadError = failure;
+    loadFailed = !!failure;
     ownedElsewhere = foreign;
     };
     // One language for the whole startup, even if another window calls meanwhile.
@@ -12417,6 +12421,29 @@ Regeln für dich:
           return {};
         }),
 
+      rawFile: async (raw): Promise<Record<string, unknown>> => {
+        // Without a load error the regular export applies; another process may be writing its files.
+        const allowed = !!loadError && loadFailed && !ownedElsewhere;
+        const read = async (file: string): Promise<Buffer | null> => {
+          try {
+            await assertNoSymlinkEscape(dataDir(), file);
+            return await fs.readFile(file);
+          } catch {
+            return null;
+          }
+        };
+        const sources: Record<DataFileName, string> = { "agents.json": dataFile(), "teams.json": teamsFile() };
+        const name = (raw as { file?: unknown }).file;
+        if (name === undefined) {
+          const files: string[] = [];
+          if (allowed) for (const [label, file] of Object.entries(sources)) if (await read(file)) files.push(label);
+          return { files };
+        }
+        const content = allowed && typeof name === "string" && isDataFile(name) ? await read(sources[name]) : null;
+        if (!content) throw new Error(say("This file cannot be exported right now."));
+        return { filename: name, bytes: Array.from(content) };
+      },
+
       exportAgent: async (raw): Promise<Record<string, unknown>> => {
         const input = raw as { id?: string };
         const record = getRecord(input?.id);
@@ -13124,7 +13151,7 @@ Regeln für dich:
         async (raw: unknown, callContext: { error: (type: string, message: string, data: unknown) => unknown }) => {
           try {
             if (ownedElsewhere) await retryOwnership();
-            assertLoaded();
+            if (name !== "rawFile") assertLoaded();
             return await (handler as (raw: unknown, callContext: unknown) => Promise<Record<string, unknown>>)(
               raw,
               callContext,

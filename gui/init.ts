@@ -165,6 +165,8 @@ export default plugin.defineWindow((ctx) => {
     repairs: [] as Array<{ kind: string; id: string; label: string; agentId?: string; teamId?: string; txId?: string }>,
     skillIndex: -1,
     panelDirectory: "",
+    /** Data files that can be saved unchanged while loading them fails. */
+    rawFiles: [] as string[],
   };
 
   function notify() {
@@ -213,9 +215,15 @@ export default plugin.defineWindow((ctx) => {
       state.meta = result.meta;
       state.repairs = Array.isArray((result as any).repairs) ? (result as any).repairs : [];
       state.loaded = true;
+      state.rawFiles = [];
       notify();
     } catch (err) {
-      if (showError) setError(err);
+      if (!showError) return;
+      setError(err);
+      if (state.loaded) return;
+      const raw = await rpcCall<{ files?: string[] }>("rawFile").catch(() => null);
+      state.rawFiles = Array.isArray(raw?.files) ? raw.files : [];
+      notify();
     }
   }
 
@@ -885,6 +893,46 @@ export default plugin.defineWindow((ctx) => {
     });
   }
 
+  async function saveRawFile(file: string) {
+    if (state.busyId) return;
+    // Not withBusy: it clears the load error, and with it this whole view.
+    state.busyId = `raw:${file}`;
+    notify();
+    try {
+      const res = await rpcCall<{ filename: string; bytes: number[] }>("rawFile", { file });
+      const ok = await Workspace.SaveFileAsAsync(res.filename, Uint8Array.from(res.bytes));
+      if (ok) toast(t("File saved"), res.filename, "success");
+    } catch (err) {
+      toast(t("The file could not be saved"), errorMessage(err), "error");
+    } finally {
+      state.busyId = null;
+      notify();
+    }
+  }
+
+  function loadErrorView(): UiNode {
+    return ui.col({ w: "full", grow: 1, justify: "center", gap: 10, px: 16 }, [
+      errorBanner(),
+      ui.button({ text: t("Reload"), icon: "refresh", size: "small", variant: "neutral", onPress: () => void refresh(true) }),
+      ...(state.rawFiles.length
+        ? [
+            ui.text(t("The files stay as they are. Save a copy before you repair them. After the repair, restart OpenCode completely."), { size: 12, color: "text-weak", wrap: true }),
+            ...state.rawFiles.map((file) =>
+              ui.button({
+                key: `raw-${file}`,
+                text: t("Save {{file}} …", { file }),
+                icon: "download",
+                size: "small",
+                variant: "neutral",
+                disabled: state.busyId === `raw:${file}`,
+                onPress: () => void saveRawFile(file),
+              }),
+            ),
+          ]
+        : []),
+    ]);
+  }
+
   async function exportAgent(agent: AgentView) {
     await withBusy(agent.id, async () => {
       const res = await rpcCall<{ filename: string; data: string }>("exportAgent", { id: agent.id });
@@ -1411,10 +1459,7 @@ export default plugin.defineWindow((ctx) => {
   function renderAgentsList(): UiNode {
     if (!state.loaded) {
       if (state.error) {
-        return ui.col({ w: "full", grow: 1, justify: "center", gap: 10, px: 16 }, [
-          errorBanner(),
-          ui.button({ text: t("Reload"), icon: "refresh", size: "small", variant: "neutral", onPress: () => void refresh(true) }),
-        ]);
+        return loadErrorView();
       }
       return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading agents …"), { size: 12, color: "text-weak" })]);
     }
@@ -1498,10 +1543,7 @@ export default plugin.defineWindow((ctx) => {
   function renderTeamsList(): UiNode {
     if (!state.loaded) {
       if (state.error) {
-        return ui.col({ w: "full", grow: 1, justify: "center", gap: 10, px: 16 }, [
-          errorBanner(),
-          ui.button({ text: t("Reload"), icon: "refresh", size: "small", variant: "neutral", onPress: () => void refresh(true) }),
-        ]);
+        return loadErrorView();
       }
       return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading teams …"), { size: 12, color: "text-weak" })]);
     }

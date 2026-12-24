@@ -272,7 +272,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [x] Migration für bestehende Dateien: neue Felder optional mit Defaults, unbekannte Felder erhalten, bestehende `version: 1`-Daten ohne Verlust übernehmen.
 - [x] Migrations-Fixtures und Tests für Version 0 → 1 (echter Start) und 1 → 2 (mit einer Beispiel-Migration; Version 2 gibt es erst, wenn ein Goal sie braucht).
 - [x] Backup/Restore-Konzept: automatische Sicherung vor Migration, manuelles Wiederherstellen dokumentiert.
-- [ ] Reparaturpfad für beschädigte Dateien: klare Fehlermeldung, Export der Rohdatei, kein Überschreiben.
+- [x] Reparaturpfad für beschädigte Dateien: klare Fehlermeldung, Export der Rohdatei aus der Oberfläche, kein Überschreiben.
 
 **Fertig, wenn:** Bestandsdaten werden nachweislich korrekt migriert; ein Fehlerfall führt zu einer verständlichen Meldung und blockiert Schreibvorgänge.
 
