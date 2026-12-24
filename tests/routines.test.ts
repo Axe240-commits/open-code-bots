@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRoutines, type LegacyRoutine, type RoutineConfig, type RoutineOwner } from "../src/routines.js";
+import { createRoutines, UnpreparedError, type LegacyRoutine, type RoutineConfig, type RoutineOwner } from "../src/routines.js";
 import { MAX_ROUTINES } from "../src/types.js";
 
 const BOT: RoutineOwner = { agentId: "bot-a", teamId: null };
@@ -19,6 +19,10 @@ function world(content: unknown = null) {
     chat: "ses-1" as string | null,
     hidden: false,
     failAfterCreate: false,
+    beforeList: null as (() => void) | null,
+    /** How often the chat was asked for. */
+    targets: 0,
+    unprepared: false,
     beforeWrite: null as (() => Promise<void>) | null,
     /** Only the global list answers. */
     folderFails: false,
@@ -40,6 +44,7 @@ function world(content: unknown = null) {
           // Like the host: the global list leaves out a folder that is switched off, its own list fails.
           list: async (directory) => {
             if (w.fail.hang) return new Promise(() => {});
+            w.beforeList?.();
             if (w.fail.list || ((w.hidden || w.folderFails) && directory)) throw new Error("offline");
             return w.hidden ? [] : structuredClone(w.items.filter((item) => !w.unlisted.includes(item.id)));
           },
@@ -56,12 +61,17 @@ function world(content: unknown = null) {
           delete: async (id) => {
             if (w.fail.delete?.(id)) throw new Error("locked");
             await w.beforeDelete?.();
-            if (!w.items.some((item) => item.id === id)) return;
+            if (!w.items.some((item) => item.id === id)) return false;
             w.items = w.items.filter((item) => item.id !== id);
             w.log.push(`delete ${id}`);
+            return true;
           },
         },
-        target: async () => (w.chat ? { sessionID: w.chat, directory: "/work" } : null),
+        target: async () => {
+          w.targets++;
+          if (w.unprepared) throw new UnpreparedError("Modell fehlt");
+          return w.chat ? { sessionID: w.chat, directory: "/work" } : null;
+        },
         answerWithin: 40,
         changed: () => undefined,
         now: () => 1,
@@ -766,6 +776,190 @@ describe("findings of review 97", () => {
     w.items[0]!.status = status;
     await expect(r.confirm(BOT, id, "auto-1", "active")).rejects.toThrow();
     await expect(r.confirm(BOT, id, "auto-1", String(status))).rejects.toThrow();
+  });
+});
+
+describe("findings of review 100", () => {
+  it("takes automations away while their chat is not ready, and asks for it only once (K195, H167)", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    await r.put(BOT, hourly);
+    w.unprepared = true;
+    w.targets = 0;
+    await r.reconcile();
+    expect([w.targets, w.items]).toEqual([1, []]);
+    expect(r.list().map((item) => [item.status, item.error, item.enabled])).toEqual([["error", "Modell fehlt", true], ["error", "Modell fehlt", true]]);
+    expect(r.isUnfinished()).toBe(true);
+    // Also after a restart they come back by themselves instead of counting as deleted.
+    w.unprepared = false;
+    const again = await w.start();
+    await again.reconcile();
+    expect(again.list().map((item) => item.status)).toEqual(["active", "active"]);
+    expect(w.items).toHaveLength(2);
+  });
+
+  it.each(["deleted", "foreign"])("does not bring back by itself what the user has %s in OpenCode (K196)", async (what) => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    if (what === "deleted") w.items = [];
+    else w.items[0]!.action.to.session = "ses-fremd";
+    w.unprepared = true;
+    await r.reconcile();
+    w.unprepared = false;
+    await r.reconcile();
+    expect(r.list()[0]!.status).toBe(what === "deleted" ? "missing" : "error");
+    expect([w.log, w.items.length]).toEqual([["create auto-1"], what === "deleted" ? 0 : 1]);
+  });
+
+  it("does not bring back what the user has deleted after it could not be taken away (K196)", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unprepared = true;
+    w.fail.delete = () => true;
+    await r.reconcile();
+    w.items = [];
+    Object.assign(w, { unprepared: false, fail: {} });
+    await r.reconcile();
+    expect([r.list()[0]!.status, w.log]).toEqual(["missing", ["create auto-1"]]);
+  });
+
+  it.each(["deletes", "diverts"])("does not bring back what the user %s while it is being taken away (K196)", async (what) => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unprepared = true;
+    if (what === "deletes") w.beforeDelete = async () => void (w.items = []);
+    else {
+      // Between the first look and the one right before the deletion.
+      let looks = 0;
+      w.beforeList = () => {
+        if (++looks === 3) w.items[0]!.action.to.session = "ses-fremd";
+      };
+    }
+    await r.reconcile();
+    Object.assign(w, { unprepared: false, beforeDelete: null, beforeList: null });
+    await r.reconcile();
+    expect(w.log).toEqual(["create auto-1"]);
+    expect([r.list()[0]!.status, w.items.length]).toEqual(what === "deletes" ? ["missing", 0] : ["error", 1]);
+  });
+
+  it("brings back what it has taken away although the proof came late", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unprepared = true;
+    w.beforeDelete = async () => void (w.fail.list = true);
+    await r.reconcile();
+    expect([w.items, r.list()[0]!.status]).toEqual([[], "error"]);
+    Object.assign(w, { unprepared: false, beforeDelete: null, fail: {} });
+    await r.reconcile();
+    expect([r.list()[0]!.status, w.items.length]).toEqual(["active", 1]);
+  });
+
+  it("also takes away an automation that the host does not list (W251)", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unlisted = ["auto-1"];
+    w.unprepared = true;
+    await r.reconcile();
+    expect(w.items).toEqual([]);
+  });
+
+  it("switches it off as well when the proof of the deletion comes late (K197)", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    let looks = 0;
+    w.beforeList = () => {
+      if (++looks === 3) w.items[0]!.status = "paused";
+    };
+    w.beforeDelete = async () => void (w.fail.list = true);
+    await r.put(BOT, { ...daily, prompt: "Neu" }, id);
+    expect([w.items, r.list()[0]!.status, r.isUnfinished()]).toEqual([[], "error", true]);
+    Object.assign(w, { fail: {}, beforeDelete: null, beforeList: null });
+    await r.reconcile();
+    expect([w.items, r.list()[0]]).toMatchObject([[], { status: "off", enabled: false, prompt: "Neu" }]);
+  });
+
+  it("switches a routine off that is paused while it is being replaced", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    let looks = 0;
+    w.beforeList = () => {
+      if (++looks === 3) w.items[0]!.status = "paused";
+    };
+    await r.put(BOT, { ...daily, prompt: "Neu" }, id);
+    expect([w.items, r.list()[0]]).toMatchObject([[], { status: "off", enabled: false, prompt: "Neu" }]);
+  });
+
+  it("brings back what the user has deleted and then saved again", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    w.items = [];
+    w.unprepared = true;
+    await r.put(BOT, { ...daily, prompt: "Neu" }, id);
+    w.unprepared = false;
+    await r.reconcile();
+    expect([w.items.length, r.list()[0]!.status]).toEqual([1, "active"]);
+  });
+
+  it.each([
+    ["unlisted", false],
+    ["unlisted", true],
+    ["just now", false],
+    ["just now", true],
+  ])("does not start again what was paused: %s, while saving: %s (K197)", async (what, saving) => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    w.unprepared = true;
+    if (what === "unlisted") {
+      w.items[0]!.status = "paused";
+      w.unlisted = ["auto-1"];
+    } else {
+      let looks = 0;
+      w.beforeList = () => {
+        if (++looks === 3) w.items[0]!.status = "paused";
+      };
+    }
+    if (saving) await r.put(BOT, { ...daily, prompt: "Neu" }, id);
+    else await r.reconcile();
+    Object.assign(w, { unprepared: false, beforeList: null, unlisted: [] });
+    await r.reconcile();
+    expect([w.items, r.list()[0]!.status]).toEqual([[], "missing"]);
+  });
+
+  it("leaves a paused automation alone, which does not run anyway", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.items[0]!.status = "paused";
+    w.unprepared = true;
+    await r.reconcile();
+    expect([w.items.map((item) => item.id), r.list()[0]!.status]).toEqual([["auto-1"], "error"]);
+    w.unprepared = false;
+    await r.reconcile();
+    expect([w.items.map((item) => item.id), r.list()[0]!.status]).toEqual([["auto-1"], "paused"]);
+  });
+
+  it("says so when the automation could not be taken away", async () => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unprepared = true;
+    w.fail.delete = () => true;
+    await r.reconcile();
+    expect(r.list()[0]!.error).toMatch(/Modell fehlt.*may still run|Modell fehlt.*möglicherweise noch/);
+    w.unprepared = false;
+    w.fail = {};
+    await r.reconcile();
+    expect([w.items.map((item) => item.id), r.list()[0]!.status]).toEqual([["auto-1"], "active"]);
   });
 });
 

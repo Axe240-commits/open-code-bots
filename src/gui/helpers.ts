@@ -113,7 +113,7 @@ export const EFFECT_OPTIONS: { value: Effect; label: string }[] = [
 /** Routines without a name of their own are called by their schedule. */
 export function ownRoutineName(name: string | undefined): string {
   const own = name?.trim() ?? "";
-  return own.startsWith("Agent-Routine: ") ? "" : own;
+  return /^(Agent|Team)-Routine: /.test(own) ? "" : own;
 }
 
 export function routineTitle(routine: { name?: string; trigger: Trigger }): string {
@@ -172,7 +172,7 @@ export function routineTimes(routine: RoutineEntry): string {
   ].join(" · ");
 }
 
-export function routineSummary(agent: AgentView): string | undefined {
+export function routineSummary(agent: Pick<AgentView, "routines" | "removingRoutines"> & Partial<Pick<AgentView, "routine">>): string | undefined {
   const routines: Array<RoutineInput & { status?: string }> = agent.routines.length > 0 ? agent.routines : agent.routine ? [agent.routine] : [];
   const parts: string[] = [];
   if (agent.removingRoutines?.length) parts.push(t("Removed routine may still run"));

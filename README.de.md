@@ -101,6 +101,7 @@ Presets:
 - Nutzt OpenCodes eingebaute Automations; läuft, solange OpenCode läuft
 - Vorbereitete Routinen aus Vorlagen, Kopien und Importen sind zunächst ausgeschaltet
 - Änderst du eine pausierte Routine oder startest du für ihren Agenten einen neuen Chat, wird sie ausgeschaltet, damit sie nicht unbemerkt wieder anläuft
+- Auch Teams können Routinen haben: Der Lead bekommt den Auftrag nach Zeitplan, verteilt Teilaufgaben und berichtet im Team-Chat; jeder solche Lauf darf bis zu 8 Teilaufgaben vergeben
 - Wurde die Automation einer Routine in OpenCode gelöscht, zeigt die Routine das an und wird erst auf Wunsch neu eingerichtet
 - **Grenze der Server-SDK (`@opencode/plugin@2.6.7`):** Der Server-Teil kann Automationen nur anlegen, auflisten und löschen. Pausieren, Fortsetzen und Sofortstart laufen deshalb über die Oberfläche
 

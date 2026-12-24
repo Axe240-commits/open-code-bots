@@ -65,8 +65,8 @@ export type RoutineOptions = {
     /** Without a folder: what the host lists globally. With one: all of this folder, or a rejection. */
     list: (directory?: string) => Promise<Automation[]>;
     create: (input: Record<string, unknown>) => Promise<unknown>;
-    /** Resolves as well when the automation is gone already. */
-    delete: (id: string) => Promise<void>;
+    /** Whether it was deleted by this call; `false` when it was gone already. */
+    delete: (id: string) => Promise<boolean>;
   };
   /** How long the host may take for one answer. */
   answerWithin?: number;
@@ -75,6 +75,9 @@ export type RoutineOptions = {
   changed: () => void;
   now?: () => number;
 };
+
+/** Thrown by `target`: a run in this chat would work with outdated settings. */
+export class UnpreparedError extends Error {}
 
 const ANSWER_WITHIN = 10_000;
 /** Kept in the state of an automation, which the host stores and returns unchanged. */
@@ -310,8 +313,8 @@ export function createRoutines(options: RoutineOptions) {
 
   const foreignError = (id: string) => new Error(say("Automation {{id}} belongs to something else and was left alone. Save the routine to create a new one.", { id }));
 
-  /** Deletes all automations of a routine except `kept`. Returns only when it is certain that none is left. */
-  async function vacate(id: string, kept?: Automation): Promise<void> {
+  /** Deletes all automations of a routine except `kept`. Returns only when it is certain that none is left. `taken` collects those deleted here, with their last known state. */
+  async function vacate(id: string, kept?: Automation, taken = new Map<string, unknown>()): Promise<void> {
     // It may still turn up, and then there would be two, or one that nobody knows.
     if (!kept && creating.has(id)) throw new Error(say("OpenCode is still creating the automation of this routine."));
     const { own, hidden, unlisted } = await survey(id);
@@ -326,18 +329,57 @@ export function createRoutines(options: RoutineOptions) {
     // The host may leave out an automation that still runs, so those are deleted by their ID as well.
     for (const item of [...own, ...unlisted.filter((entry) => !entry.shared)]) {
       if (item.id === kept?.id) continue;
-      await ask(() => options.automations.delete(item.id)).catch((error: unknown) => {
+      const isTaken = await ask(() => options.automations.delete(item.id)).catch((error: unknown) => {
         throw failed(error);
       });
+      if (isTaken) taken.set(item.id, "status" in item ? item.status : undefined);
     }
     // An answer alone is no proof.
     const after = await survey(id);
+    for (const item of after.own) taken.delete(item.id);
     if (after.own.some((item) => item.id !== kept?.id)) throw failed(say("The response of the host is unusable."));
     // Meanwhile it may have become something else, or be gone.
     if (kept && !after.own.some((item) => item.id === kept.id)) throw foreignError(kept.id);
   }
 
-  async function bringInLine(id: string): Promise<void> {
+  /** Takes the automation of a routine away until its chat is ready again. One that is paused does not run and stays. */
+  async function suspend(id: string): Promise<void> {
+    const { own } = await survey(id);
+    if (own.length > 0 && own.every((item) => item.status === "paused")) return;
+    const taken = new Map<string, unknown>();
+    /**
+     * It comes back only if it was running and was taken away here, not if the user has deleted it or made it something
+     * else, even just now. One that was paused, or that is not listed and may have been, counts as missing instead, also
+     * when the user has just saved the routine.
+     */
+    const settle = async (gone: Partial<StoredRoutine>) => {
+      if ([...taken.values()].includes("active")) await change(id, { ...gone, pending: true });
+      else if (taken.size > 0) await change(id, { pending: false });
+    };
+    try {
+      // Also without one in the list: the host may leave out one that still runs.
+      await vacate(id, undefined, taken);
+    } catch (error) {
+      // Only the proof may be missing.
+      await settle({});
+      throw error;
+    }
+    await settle({ known: [] });
+  }
+
+  type Target = Awaited<ReturnType<RoutineOptions["target"]>>;
+  /** Asks only once per comparison and owner: each answer may take long while everything else waits. */
+  function askTargets(): (owner: RoutineOwner) => Promise<Target> {
+    const answers = new Map<string, Promise<Target>>();
+    return ({ agentId, teamId }) => {
+      const key = JSON.stringify([agentId, teamId]);
+      const answer = answers.get(key) ?? options.target({ agentId, teamId } as RoutineOwner, assertOpen);
+      answers.set(key, answer);
+      return answer;
+    };
+  }
+
+  async function bringInLine(id: string, targetFor: ReturnType<typeof askTargets>): Promise<void> {
     const get = () => data.routines.find((item) => item.id === id)!;
     if (!get().enabled) {
       await vacate(id);
@@ -346,7 +388,14 @@ export function createRoutines(options: RoutineOptions) {
       states.set(id, stateOf("off"));
       return;
     }
-    const target = await options.target(get(), assertOpen);
+    const target = await targetFor(get()).catch(async (error: unknown) => {
+      if (error instanceof UnpreparedError) {
+        await suspend(id).catch((failure: unknown) => {
+          throw new Error(say("{{error}} The routine may still run with the old settings: {{failure}}", { error: textOf(error), failure: textOf(failure) }));
+        });
+      }
+      throw error;
+    });
     if (!target) throw new Error(say("There is no chat this routine could write to."));
     targets.set(id, target.sessionID);
     const seen = await survey(id, target.directory);
@@ -358,7 +407,7 @@ export function createRoutines(options: RoutineOptions) {
         // A new automation would run at once, although the user has paused this routine.
         if (seen.own.every((item) => item.status === "paused")) {
           await change(id, { enabled: false, pending: false });
-          return bringInLine(id);
+          return bringInLine(id, targetFor);
         }
         await change(id, { pending: true });
       } else if (!get().pending && get().known.length > 0) {
@@ -369,7 +418,20 @@ export function createRoutines(options: RoutineOptions) {
         return;
       }
       // Removed first: the routine must never run twice.
-      await vacate(id);
+      const taken = new Map<string, unknown>();
+      // Paused just now, see above.
+      const isPaused = () => taken.size > 0 && [...taken.values()].every((status) => status === "paused");
+      try {
+        await vacate(id, undefined, taken);
+      } catch (error) {
+        // Only the proof may be missing; what is known stays noted for the next comparison.
+        if (isPaused()) await change(id, { enabled: false, pending: false });
+        throw error;
+      }
+      if (isPaused()) {
+        await change(id, { enabled: false, known: [], pending: false });
+        return bringInLine(id, targetFor);
+      }
       await change(id, { known: [{ id: null, sessions: [target.sessionID], directory: target.directory, verified: false, foreign: false }], pending: true });
       const { name, trigger, prompt } = get();
       let failure: unknown = null;
@@ -410,6 +472,7 @@ export function createRoutines(options: RoutineOptions) {
   const reconcile = (owner?: RoutineOwner) =>
     watched(async () => {
       unsettled = false;
+      const targetFor = askTargets();
       for (const entry of data.removed) {
         try {
           await vacate(entry.id);
@@ -422,7 +485,7 @@ export function createRoutines(options: RoutineOptions) {
       for (const { id } of data.routines.filter((item) => !owner || sameOwner(item, owner))) {
         if (closing) return;
         try {
-          await bringInLine(id);
+          await bringInLine(id, targetFor);
         } catch (error) {
           states.set(id, stateOf("error", textOf(error)));
         }
@@ -589,6 +652,8 @@ export function createRoutines(options: RoutineOptions) {
       const owners = new Map<string, RoutineOwner>();
       for (const item of data.routines) {
         const target = targets.get(item.id);
+        // After an error it is tried again later anyway, and not with every request.
+        if (states.get(item.id)?.status === "error") continue;
         if (target && target !== chat(item)) owners.set(`${item.agentId}/${item.teamId}`, { agentId: item.agentId, teamId: item.teamId } as RoutineOwner);
       }
       return [...owners.values()];

@@ -101,6 +101,7 @@ function team(id: string, name: string, leadID: string): TeamView {
     sessionDirectory: null,
     memberSessions: {},
     delegationSessions: [],
+    routines: [],
   };
 }
 
@@ -2333,5 +2334,36 @@ describe("several routines", () => {
     expect(w.has("Routine hinzufügen")).toBe(false);
     await w.press("Speichern");
     expect(w.sent("save")[0].input.routine).toMatchObject({ enabled: true, prompt: "Los" });
+  });
+
+  it("shows and changes routines of a team in its own view and in its editor", async () => {
+    const alpha = team("team-alpha", "Alpha-Team", "agent-alpha");
+    alpha.goal = "Wochenbericht";
+    alpha.routines = [entry({ name: "Team-Routine: Alpha-Team" })];
+    let board: (value: unknown) => void = () => {};
+    const w = await open([], {
+      teams: [alpha],
+      rpc: {
+        saveRoutine: () => ({ id: "routine-1", team: alpha }),
+        getTeamBoard: () => new Promise((resolve) => (board = resolve)),
+      },
+    });
+    collect(w.host.panels[0].render(w.host.view, w.host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "teams" });
+    expect(w.shown()).toContain("Jeden Tag um 09:00");
+    await w.menu("routines");
+    expect(w.shown()).toContain("Routinen – Alpha-Team");
+    await w.press("Jetzt starten");
+    expect(w.sent("confirmRoutine")).toEqual([{ teamId: "team-alpha", routineId: "routine-1", automationId: "aut-1", status: "active" }]);
+    expect(w.posts()).toEqual(["aut-1 run"]);
+    await w.press("Zurück");
+    findButton(w.host, "Team Alpha-Team bearbeiten").onPress();
+    w.type("Alpha-Team", "Neuer Name");
+    await w.press("Routine hinzufügen");
+    // The board arrives meanwhile and must be there when the user comes back.
+    board({ board: "Fortschritt", messages: "" });
+    await w.press("Speichern");
+    expect(w.sent("saveRoutine")).toMatchObject([{ teamId: "team-alpha", routine: { prompt: "Wochenbericht" } }]);
+    expect(w.host.editors.map((item) => item.Text())).toEqual(expect.arrayContaining(["Neuer Name", "Fortschritt"]));
+    expect(findButton(w.host, "Team-Board speichern").disabled).toBe(false);
   });
 });
