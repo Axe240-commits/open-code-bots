@@ -41,9 +41,12 @@ type Permission = Extract<OpenRequest, { type: "permission" }>;
 
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
-/** Control characters, reading direction marks and characters without width: the text shown would not be the real one. */
-// oxlint-disable-next-line no-control-regex
-const DECEPTIVE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+/** Characters that are invisible or change the reading direction: the text shown would not be the real one. U+2800 is an empty Braille cell. */
+const DECEPTIVE = /(?![\t\n\r])\p{Cc}|\r(?!\n)|[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\p{Zl}\p{Zp}\u2800]/u;
+/** Spaces that look like one but do not separate anything in a command. */
+const ODD_SPACE = /(?! )\p{Zs}/u;
+/** Changed files may contain emoji, whose parts are joined by such characters. */
+const EMOJI_JOINS = /(?<=\p{Extended_Pictographic})\ufe0f|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d(?=\p{Extended_Pictographic})/gu;
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const fields = (value: Record<string, unknown>) =>
   Object.entries(value).map(([name, item]) => ({ name, value: typeof item === "string" ? item : (JSON.stringify(item, null, 2) ?? "") }));
@@ -123,9 +126,10 @@ export function createOpenRequests(options: Options) {
       ...request.resources,
       ...request.save,
       ...[...(request.input ?? []), ...(request.metadata ?? [])].flatMap((field) => [field.name, field.value]),
-      ...(request.files ?? []).flatMap((file) => [file.file, file.patch]),
+      ...(request.files ?? []).map((file) => file.file),
     ];
-    if (!base.directory || shown.some((text) => DECEPTIVE.test(text))) request.reviewable = false;
+    const patches = (request.files ?? []).map((file) => file.patch.replace(EMOJI_JOINS, ""));
+    if (!base.directory || shown.some((text) => DECEPTIVE.test(text) || ODD_SPACE.test(text)) || patches.some((text) => DECEPTIVE.test(text))) request.reviewable = false;
     if (JSON.stringify(request).length > MAX_SHOWN) {
       delete request.files;
       delete request.input;

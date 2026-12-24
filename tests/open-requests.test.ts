@@ -143,6 +143,26 @@ describe("open approvals and forms", () => {
     expect(harness!.openAtHost.replies).toMatchObject([{ requestID: "skript", decision: "reject" }]);
   });
 
+  it("lets nothing be allowed that looks different from what it is (K176)", async () => {
+    await start();
+    const hidden = ["\u200d", "\u061c", "\u00ad", "\u200b", "\u202e", "\u2066", "\u2800", "\u3164", "\ufe0f", "\ufeff", "\u{e0041}", "\u2028", "\u0000", "\u001b", "\u0085", "\r"];
+    for (const [index, char] of [...hidden, "\u00a0", "\u3000"].entries()) {
+      ask(`ziel-${index}`, "ses-eins", { action: "external_directory", resources: [char] }, { path: "x" }, "read");
+      ask(`befehl-${index}`, "ses-eins", {}, { command: `ls a${char}b` });
+    }
+    for (const [index, char] of hidden.entries()) ask(`datei-${index}`, "ses-eins", { action: "edit", resources: ["a"], metadata: { files: [{ file: "a", patch: `+a${char}b` }] } });
+    const { requests } = await list();
+    expect(requests).toHaveLength(18 * 2 + 16);
+    expect(requests.filter((request: any) => request.reviewable).map((request) => request.id)).toEqual([]);
+  });
+
+  it("still allows changes with emoji, tabs and Windows line ends, and commands over several lines", async () => {
+    await start();
+    ask("per-1", "ses-eins", { action: "edit", resources: ["ä.txt"], metadata: { files: [{ file: "ä.txt", patch: "+\t❤️ 👩‍💻 👩🏽‍💻 🏳️‍🌈 日本　語\r\n+b\n" }] } });
+    ask("per-2", "ses-eins", {}, { command: "ls \\\n\t| wc" });
+    expect((await list()).requests.map((request: any) => request.reviewable)).toEqual([true, true]);
+  });
+
   it("counts an answer only for the content that was shown (W218)", async () => {
     await start();
     const request = ask("per-1", "ses-eins");
