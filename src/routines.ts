@@ -65,8 +65,8 @@ export type RoutineOptions = {
     /** Without a folder: what the host lists globally. With one: all of this folder, or a rejection. */
     list: (directory?: string) => Promise<Automation[]>;
     create: (input: Record<string, unknown>) => Promise<unknown>;
-    /** Resolves as well when the automation is gone already. */
-    delete: (id: string) => Promise<void>;
+    /** Whether it was deleted by this call; `false` when it was gone already. */
+    delete: (id: string) => Promise<boolean>;
   };
   /** How long the host may take for one answer. */
   answerWithin?: number;
@@ -177,8 +177,6 @@ export function createRoutines(options: RoutineOptions) {
   const states = new Map<string, RoutineState>();
   /** Why the automations of deleted routines are still there. */
   const removals = new Map<string, string>();
-  /** Automations whose deletion the host has confirmed. */
-  const taken = new Set<string>();
   /** The chat each routine was last set up for. */
   const targets = new Map<string, string>();
   let queue: Promise<unknown> = Promise.resolve();
@@ -315,8 +313,8 @@ export function createRoutines(options: RoutineOptions) {
 
   const foreignError = (id: string) => new Error(say("Automation {{id}} belongs to something else and was left alone. Save the routine to create a new one.", { id }));
 
-  /** Deletes all automations of a routine except `kept`. Returns only when it is certain that none is left. */
-  async function vacate(id: string, kept?: Automation): Promise<void> {
+  /** Deletes all automations of a routine except `kept`. Returns only when it is certain that none is left. `taken` collects those deleted here. */
+  async function vacate(id: string, kept?: Automation, taken = new Set<string>()): Promise<void> {
     // It may still turn up, and then there would be two, or one that nobody knows.
     if (!kept && creating.has(id)) throw new Error(say("OpenCode is still creating the automation of this routine."));
     const { own, hidden, unlisted } = await survey(id);
@@ -331,10 +329,10 @@ export function createRoutines(options: RoutineOptions) {
     // The host may leave out an automation that still runs, so those are deleted by their ID as well.
     for (const item of [...own, ...unlisted.filter((entry) => !entry.shared)]) {
       if (item.id === kept?.id) continue;
-      await ask(() => options.automations.delete(item.id)).catch((error: unknown) => {
+      const isTaken = await ask(() => options.automations.delete(item.id)).catch((error: unknown) => {
         throw failed(error);
       });
-      taken.add(item.id);
+      if (isTaken) taken.add(item.id);
     }
     // An answer alone is no proof.
     const after = await survey(id);
@@ -348,16 +346,17 @@ export function createRoutines(options: RoutineOptions) {
   async function suspend(id: string): Promise<void> {
     const { own } = await survey(id);
     if (own.length > 0 && own.every((item) => item.status === "paused")) return;
+    // It comes back only if it was taken away here, not if the user has deleted it or made it something else, even just now.
+    const taken = new Set<string>();
     try {
       // Also without one in the list: the host may leave out one that still runs.
-      await vacate(id);
+      await vacate(id, undefined, taken);
     } catch (error) {
-      // Taken away here, only the proof is missing.
-      if (own.length > 0 && own.every((item) => taken.has(item.id))) await change(id, { pending: true });
+      // Only the proof may be missing.
+      if (taken.size > 0) await change(id, { pending: true });
       throw error;
     }
-    // It comes back only if it was taken away here, not if the user has deleted it or made it something else.
-    if (own.length > 0) await change(id, { known: [], pending: true });
+    if (taken.size > 0) await change(id, { known: [], pending: true });
   }
 
   type Target = Awaited<ReturnType<RoutineOptions["target"]>>;

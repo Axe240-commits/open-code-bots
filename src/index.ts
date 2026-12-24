@@ -7322,8 +7322,10 @@ export default Plugin.define({
         delete: async (id) => {
           try {
             await ctx.experimental.automation.delete({ automationID: id } as Parameters<typeof ctx.experimental.automation.delete>[0]);
+            return true;
           } catch (error) {
             if (!isAutomationNotFoundError(error)) throw new Error(errorMessage(error));
+            return false;
           }
         },
       },

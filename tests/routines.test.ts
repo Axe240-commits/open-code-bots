@@ -19,6 +19,7 @@ function world(content: unknown = null) {
     chat: "ses-1" as string | null,
     hidden: false,
     failAfterCreate: false,
+    beforeList: null as (() => void) | null,
     /** How often the chat was asked for. */
     targets: 0,
     unprepared: false,
@@ -43,6 +44,7 @@ function world(content: unknown = null) {
           // Like the host: the global list leaves out a folder that is switched off, its own list fails.
           list: async (directory) => {
             if (w.fail.hang) return new Promise(() => {});
+            w.beforeList?.();
             if (w.fail.list || ((w.hidden || w.folderFails) && directory)) throw new Error("offline");
             return w.hidden ? [] : structuredClone(w.items.filter((item) => !w.unlisted.includes(item.id)));
           },
@@ -59,9 +61,10 @@ function world(content: unknown = null) {
           delete: async (id) => {
             if (w.fail.delete?.(id)) throw new Error("locked");
             await w.beforeDelete?.();
-            if (!w.items.some((item) => item.id === id)) return;
+            if (!w.items.some((item) => item.id === id)) return false;
             w.items = w.items.filter((item) => item.id !== id);
             w.log.push(`delete ${id}`);
+            return true;
           },
         },
         target: async () => {
@@ -821,6 +824,26 @@ describe("findings of review 100", () => {
     Object.assign(w, { unprepared: false, fail: {} });
     await r.reconcile();
     expect([r.list()[0]!.status, w.log]).toEqual(["missing", ["create auto-1"]]);
+  });
+
+  it.each(["deletes", "diverts"])("does not bring back what the user %s while it is being taken away (K196)", async (what) => {
+    const w = world();
+    const r = await w.start();
+    await r.put(BOT, daily);
+    w.unprepared = true;
+    if (what === "deletes") w.beforeDelete = async () => void (w.items = []);
+    else {
+      // Between the first look and the one right before the deletion.
+      let looks = 0;
+      w.beforeList = () => {
+        if (++looks === 3) w.items[0]!.action.to.session = "ses-fremd";
+      };
+    }
+    await r.reconcile();
+    Object.assign(w, { unprepared: false, beforeDelete: null, beforeList: null });
+    await r.reconcile();
+    expect(w.log).toEqual(["create auto-1"]);
+    expect([r.list()[0]!.status, w.items.length]).toEqual(what === "deletes" ? ["missing", 0] : ["error", 1]);
   });
 
   it("brings back what it has taken away although the proof came late", async () => {
