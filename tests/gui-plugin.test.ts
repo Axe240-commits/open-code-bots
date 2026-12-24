@@ -1215,9 +1215,9 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
           if (failure === "connection") throw new Error("Verbindung weg");
           return { blocked: failure === "blocked", files: failure === "blocked" ? ["agents.json"] : [] };
         },
-        get: () => {
+        confirmRoutine: () => {
           if (failure !== "none") throw new Error("Daten gesperrt");
-          return paused;
+          return {};
         },
         duplicate: () => {
           throw new Error("Daten gesperrt");
@@ -1309,9 +1309,9 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
       },
       rpc: {
         rawFile: () => ({ blocked, files: blocked ? ["agents.json"] : [] }),
-        get: async () => {
+        confirmRoutine: async () => {
           await hold();
-          return alpha;
+          return {};
         },
       },
     });
@@ -1347,22 +1347,26 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(view()).toBe(editor);
   });
 
-  it("does not pause a routine that has changed since the menu was opened", async () => {
+  it("does not pause a routine that the server does not confirm (K191)", async () => {
     const gui = await loadGui();
     const alpha = agent("agent-alpha", "Alpha");
     alpha.routines = [entry()];
-    let latest: any[] = [];
-    const host = setupFakeHost({ agents: [alpha], rpc: { get: () => ({ ...alpha, routines: latest }) } });
+    const host = setupFakeHost({
+      agents: [alpha],
+      rpc: {
+        confirmRoutine: () => {
+          throw new Error("inzwischen geändert");
+        },
+      },
+    });
     installTaskStub();
     gui.setup(host.ctx);
     await flushPromises();
     host.setMenuHandler(async () => "toggle-routine");
-    for (latest of [[], [entry({ automationId: "aut-2" })], [entry({ status: "paused" })], [entry({ id: "routine-2" })]]) {
-      findButton(host, "Mehr").onPress();
-      await flushPromises();
-      expect(host.requestCalls.filter((call: any) => call.method === "POST")).toEqual([]);
-      expect(JSON.stringify(host.panels[0].render(host.view, host.props))).toContain("inzwischen geändert");
-    }
+    findButton(host, "Mehr").onPress();
+    await flushPromises();
+    expect(host.requestCalls.filter((call: any) => call.method === "POST")).toEqual([]);
+    expect(JSON.stringify(host.panels[0].render(host.view, host.props))).toContain("inzwischen geändert");
   });
 
   it("exports and imports agents through workspace capabilities and handles cancellations and errors", async () => {
@@ -2139,6 +2143,7 @@ describe("several routines", () => {
     expect(w.has("Jetzt starten")).toBe(false);
     await w.press("Fortsetzen");
     expect(w.posts()).toEqual(["aut-2 run", "aut-2 pause", "aut-2 resume"]);
+    expect(w.sent("confirmRoutine")).toEqual(["active", "active", "paused"].map((status) => ({ agentId: "agent-alpha", routineId: "routine-2", automationId: "aut-2", status })));
     expect(w.host.toasts.map((item) => item.title)).toEqual(["Routine gestartet"]);
   });
 
@@ -2215,16 +2220,79 @@ describe("several routines", () => {
 
   it("removes a routine only after a confirmation", async () => {
     let confirmed = false;
-    const w = await open([entry()], { confirm: async () => confirmed });
+    let left: unknown[] = [{ id: "routine-1", name: "Bericht", trigger: entry().trigger, error: "Keine Antwort" }];
+    const w = await open([entry()], { confirm: async () => confirmed, rpc: { removeRoutine: () => ({ agent: { ...agent("agent-alpha", "Alpha"), removingRoutines: left } }) } });
     await w.menu("routines");
     await w.press("Bearbeiten");
     await w.press("Entfernen");
     expect(w.sent("removeRoutine")).toEqual([]);
     confirmed = true;
+    left = [];
     await w.press("Entfernen");
+    expect(w.host.toasts).toMatchObject([{ title: "Routine entfernt", variant: "success" }]);
     const { name, enabled, trigger, prompt } = entry();
     expect(w.sent("removeRoutine")).toEqual([{ agentId: "agent-alpha", routineId: "routine-1", base: { name, enabled, trigger, prompt } }]);
     expect(w.shown()).toContain("Routinen – Alpha");
+  });
+
+  it("says when a removed or switched off routine may still run (K192)", async () => {
+    const left = { id: "routine-9", name: "Bericht", trigger: entry().trigger, error: "Keine Antwort" };
+    const off = entry({ enabled: false, status: "error", error: "Kein Zugriff", automationId: null });
+    const w = await open([entry()], {
+      confirm: async () => true,
+      rpc: { saveRoutine: () => answer(off), removeRoutine: () => ({ agent: { ...agent("agent-alpha", "Alpha"), removingRoutines: [{ ...left, id: "routine-1" }] } }) },
+    });
+    await w.menu("routines");
+    await w.press("Bearbeiten");
+    collect(w.host.panels[0].render(w.host.view, w.host.props)).find((node) => node.type === "switch").args[0].onChange({ checked: false });
+    await w.press("Speichern");
+    await w.press("Bearbeiten");
+    await w.press("Entfernen");
+    expect(w.host.toasts).toMatchObject([
+      { title: "Die Routine ist ausgeschaltet, läuft aber möglicherweise noch", description: "Kein Zugriff", variant: "error" },
+      { title: "Die Routine läuft möglicherweise noch", description: "Keine Antwort", variant: "error" },
+    ]);
+    Object.assign(w.alpha, { routines: [off], removingRoutines: [left] });
+    await w.press("Zurück");
+    await w.press("Aktualisieren");
+    expect(w.shown().some((text) => text.includes("Entfernte Routine läuft evtl. noch"))).toBe(true);
+    await w.menu("routines");
+    const shown = w.shown();
+    for (const part of ["Bericht", "bestätigt. Das Plugin versucht es automatisch noch einmal. Keine Antwort", "ausgeschaltet, läuft aber möglicherweise noch. Das Plugin versucht es automatisch noch einmal. Kein Zugriff"]) {
+      expect(shown.some((text) => text.includes(part)), part).toBe(true);
+    }
+  });
+
+  it("offers no more routines than can be saved (W246)", async () => {
+    const many = (count: number) => Array.from({ length: count }, (_, i) => entry({ id: `routine-${i}` }));
+    const w = await open(many(19));
+    await w.menu("routines");
+    expect(w.has("Routine hinzufügen")).toBe(true);
+    w.alpha.routines = many(20);
+    await w.press("Zurück");
+    await w.press("Aktualisieren");
+    await w.menu("routines");
+    expect(w.has("Routine hinzufügen")).toBe(false);
+    await w.press("Zurück");
+    await w.press("Neuer Agent");
+    const template = collect(w.host.panels[0].render(w.host.view, w.host.props)).find((node) => node.args?.[0]?.onPress && JSON.stringify(node).includes("Routine vorbereitet"));
+    template.args[0].onPress();
+    for (let i = 1; i < 20; i++) {
+      await w.press("Routine hinzufügen");
+      await w.press("Übernehmen");
+    }
+    expect(w.has("Routine hinzufügen")).toBe(false);
+  });
+
+  it("offers no routines for a bot that is gone (H163)", async () => {
+    const w = await open([entry()]);
+    const reload = findButton(w.host, "Aktualisieren").onPress;
+    findButton(w.host, "Details").onPress();
+    w.host.data.agents = [];
+    reload();
+    await flushPromises();
+    expect(w.shown()).toContain("Diesen Agenten gibt es nicht mehr.");
+    expect(w.has("Routine hinzufügen")).toBe(false);
   });
 
   it("switches a routine on and sets one up again after an error", async () => {

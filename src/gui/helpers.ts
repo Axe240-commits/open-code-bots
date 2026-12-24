@@ -174,8 +174,8 @@ export function routineTimes(routine: RoutineEntry): string {
 
 export function routineSummary(agent: AgentView): string | undefined {
   const routines: Array<RoutineInput & { status?: string }> = agent.routines.length > 0 ? agent.routines : agent.routine ? [agent.routine] : [];
-  if (routines.length === 0) return undefined;
   const parts: string[] = [];
+  if (agent.removingRoutines?.length) parts.push(t("Removed routine may still run"));
   if (routines.length > 1) parts.push(t("{{count}} routines", { count: routines.length }));
   if (routines.some((item) => item.status === "error")) parts.push(t("Routine with an error"));
   else if (routines.some((item) => item.enabled && item.status === "missing")) parts.push(t("Routine missing"));
@@ -184,5 +184,5 @@ export function routineSummary(agent: AgentView): string | undefined {
     if (!routine!.enabled) parts.push(t("Routine off"));
     else parts.push(routine!.status === "paused" ? t("Routine paused") : describeTrigger(routine!.trigger));
   }
-  return parts.join(" · ");
+  return parts.join(" · ") || undefined;
 }

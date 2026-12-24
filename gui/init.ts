@@ -26,6 +26,7 @@ import { costLabel, formatTime, limitText, outcomeStatus, readLimit, reasonLabel
 import { requestDetails, requestTitle } from "../src/gui/requests.js";
 import { EMPTY_META, refreshAgents } from "../src/gui/state.js";
 import { PRESETS } from "../src/permissions.js";
+import { MAX_ROUTINES } from "../src/types.js";
 import { templateGroups, type AgentTemplate } from "../src/templates.js";
 import type {
   AgentInput,
@@ -736,7 +737,7 @@ export default plugin.defineWindow((ctx) => {
     const saved = await rpcCall<{ id: string; agent: AgentView }>("saveRoutine", { agentId, routine, ...(routineId ? { routineId, base } : {}) });
     const entry = saved.agent.routines.find((item) => item.id === saved.id);
     // It is stored, but OpenCode has not accepted it.
-    if (entry?.status === "error") toast(t("The routine was saved, but it does not run"), entry.error ?? undefined, "error");
+    if (entry?.status === "error") toast(routine.enabled ? t("The routine was saved, but could not be set up in OpenCode") : t("The routine is switched off, but may still run"), entry.error ?? undefined, "error");
     else toast(t("Routine saved"), routineTitle(routine), "success");
   }
 
@@ -752,14 +753,16 @@ export default plugin.defineWindow((ctx) => {
     if (!id || !base) return;
     const confirmed = await Dialog.ConfirmAsync({
       title: t("Remove routine “{{name}}”?", { name: routineTitle(base) }),
-      body: t("It will not run any more. The chat is kept."),
+      body: t("Its automation in OpenCode is deleted as well. The chat is kept."),
       confirmLabel: t("Remove"),
       destructive: true,
     });
     if (!confirmed || state.routineDraft !== draft || draft.saving) return;
     await finishRoutine(draft, async () => {
-      await rpcCall("removeRoutine", { agentId, routineId: id, base });
-      toast(t("Routine removed"), routineTitle(base), "success");
+      const { agent } = await rpcCall<{ agent: AgentView }>("removeRoutine", { agentId, routineId: id, base });
+      const left = agent.removingRoutines?.find((item) => item.id === id);
+      if (left) toast(t("The routine may still run"), left.error ?? undefined, "error");
+      else toast(t("Routine removed"), routineTitle(base), "success");
     });
   }
 
@@ -1306,10 +1309,10 @@ export default plugin.defineWindow((ctx) => {
     const automationID = routine.automationId;
     if (!automationID) return;
     await withBusy(agent.id, async () => {
-      // This request goes past the plugin server, which is asked first: it refuses while the bots are blocked.
-      let latest: AgentView;
+      // This request goes past the plugin server. It is asked first: it refuses while the bots are blocked, and asks
+      // OpenCode whether the automation still belongs to this routine.
       try {
-        latest = await rpcCall<AgentView>("get", { id: agent.id });
+        await rpcCall("confirmRoutine", { agentId: agent.id, routineId: routine.id, automationId: automationID, status: routine.status });
       } catch (err) {
         await refresh(false);
         // The blocked view already shows the reason.
@@ -1317,11 +1320,6 @@ export default plugin.defineWindow((ctx) => {
         throw err;
       }
       if (state.blocked) return;
-      const now = latest.routines.find((item) => item.id === routine.id);
-      if (now?.automationId !== automationID || now.status !== routine.status) {
-        await refresh(false);
-        throw new Error(t("The routine has changed in the meantime. Please check it and try again."));
-      }
       const res = await Server.RequestAsync(
         "POST",
         `/api/experimental/automation/${encodeURIComponent(automationID)}/${action}`,
@@ -2468,7 +2466,7 @@ export default plugin.defineWindow((ctx) => {
         section("Memory", [
           ui.field({ editor: agentMemoryEd, multiline: true, mono: true, w: "full" }),
         ], t("This agent's permanent memory (memory/<agent-id>.md). It is loaded automatically on every run. The agent can read and extend it with the agent_sidebar_memory tool.")),
-        section(t("Routines"), original ? routineList(original) : newRoutineList(), original ? `${routineHint()} ${t("Changes to routines are saved at once.")}` : routineHint()),
+        section(t("Routines"), original ? routineList(original) : isNew ? newRoutineList() : [infoNote(t("This agent no longer exists."))], original ? `${routineHint()} ${t("Changes to routines are saved at once.")}` : routineHint()),
         limitsSection(!state.editingId),
       ]),
       ui.divider(),
@@ -2510,6 +2508,9 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function addRoutineButton(agent: AgentView | null, disabled: boolean): UiNode {
+    if ((agent?.routines ?? state.newRoutines).length >= MAX_ROUTINES) {
+      return ui.text(t("There can be no more than {{count}} routines.", { count: MAX_ROUTINES }), { size: 11, color: "text-weaker", wrap: true });
+    }
     return ui.row({ w: "full" }, [
       ui.button({ text: t("Add routine"), icon: "plus", size: "small", variant: "neutral", disabled, onPress: () => openRoutine(agent, null) }),
     ]);
@@ -2532,10 +2533,23 @@ export default plugin.defineWindow((ctx) => {
         actions.push(button(t("Set up again"), "refresh", () => void setUpRoutine(agent, routine)));
       }
       actions.push(button(t("Edit"), "pencil-line", () => openRoutine(agent, routine)));
-      const problem = routine.status === "missing" ? t("Its automation was deleted in OpenCode.") : routine.error;
+      const problem = routine.status === "missing" ? t("Its automation was deleted in OpenCode.")
+          : routine.status === "error" && !routine.enabled
+            ? `${t("It is switched off, but may still run. This is tried again automatically.")} ${routine.error ?? ""}`.trim()
+            : routine.error;
       return routineCard(`routine-${routine.id}`, routineTitle(routine), statusBadge(routineStatus(routine)), routineTimes(routine), problem, actions);
     });
-    return [...cards, addRoutineButton(agent, disabled)];
+    const removing = (agent.removingRoutines ?? []).map((routine) =>
+      routineCard(
+        `removing-${routine.id}`,
+        routineTitle(routine),
+        statusBadge({ kind: "error", label: t("Being removed") }),
+        "",
+        `${t("It may still run until OpenCode confirms the removal. This is tried again automatically.")} ${routine.error ?? ""}`.trim(),
+        [],
+      ),
+    );
+    return [...cards, ...removing, addRoutineButton(agent, disabled)];
   }
 
   /** Routines of a bot that is being created; they are saved together with it. */

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { dataVersion, unknownFields } from "./data-format.js";
 import { say } from "./server-i18n.js";
-import type { Trigger } from "./types.js";
+import { MAX_ROUTINES, type RemovingRoutine, type Trigger } from "./types.js";
 
 /** Whom a routine works for: a bot, or a team as a whole. */
 export type RoutineOwner = { agentId: string; teamId: null } | { agentId: null; teamId: string };
@@ -53,7 +53,9 @@ export type LegacyRoutine = {
   routine: { enabled: boolean; trigger: Trigger; prompt: string; name?: string; automationId?: string | null; automationName?: string };
 };
 
-type Removed = { id: string; known: KnownAutomation[] };
+/** `shown`: whose routine it was and how it looked, as long as its automation may still run. */
+type Shown = RoutineOwner & { name: string; trigger: Trigger };
+type Removed = { id: string; known: KnownAutomation[]; shown?: Shown };
 type Automation = Record<string, unknown> & { id: string };
 
 export type RoutineOptions = {
@@ -77,7 +79,6 @@ export type RoutineOptions = {
 const ANSWER_WITHIN = 10_000;
 /** Kept in the state of an automation, which the host stores and returns unchanged. */
 const MARKER = "agentSidebarRoutine";
-export const MAX_ROUTINES = 20;
 
 /**
  * Routines whose automation the host is still creating, although nobody waits for the answer any more. Such a call ends
@@ -102,6 +103,8 @@ const isKnown = (value: unknown): value is KnownAutomation[] =>
 /** Exactly one owner. */
 const isOwner = (value: unknown): value is RoutineOwner =>
   isObject(value) && isID(value.agentId) && isID(value.teamId) && (value.agentId === null) !== (value.teamId === null);
+
+const isShown = (value: unknown): boolean => value === undefined || (isObject(value) && typeof value.name === "string" && isTrigger(value.trigger) && isOwner(value));
 
 const isRoutine = (value: unknown): value is StoredRoutine =>
   isObject(value) &&
@@ -131,7 +134,7 @@ const isStored = (value: Record<string, unknown>): boolean =>
   value.routines.every(isRoutine) &&
   new Set(value.routines.map((item) => item.id)).size === value.routines.length &&
   Array.isArray(value.removed) &&
-  value.removed.every((item) => isObject(item) && isText(item.id) && isKnown(item.known)) &&
+  value.removed.every((item) => isObject(item) && isText(item.id) && isKnown(item.known) && isShown(item.shown)) &&
   Array.isArray(value.migrated) &&
   value.migrated.every(isText) &&
   Array.isArray(value.leaving) &&
@@ -169,6 +172,8 @@ export function createRoutines(options: RoutineOptions) {
   /** `data` holds something that could not be written. */
   let unsaved = false;
   const states = new Map<string, RoutineState>();
+  /** Why the automations of deleted routines are still there. */
+  const removals = new Map<string, string>();
   /** The chat each routine was last set up for. */
   const targets = new Map<string, string>();
   let queue: Promise<unknown> = Promise.resolve();
@@ -394,10 +399,12 @@ export function createRoutines(options: RoutineOptions) {
 
   /** Runs `work` and tells when the states have changed. */
   async function watched(work: () => Promise<void>): Promise<void> {
-    const before = JSON.stringify([...states]);
+    const seen = () => JSON.stringify([[...states], data.removed.map((item) => item.id), [...removals]]);
+    const before = seen();
     await work();
     for (const map of [states, targets]) for (const id of map.keys()) if (!data.routines.some((item) => item.id === id)) map.delete(id);
-    if (JSON.stringify([...states]) !== before) options.changed();
+    for (const id of removals.keys()) if (!data.removed.some((item) => item.id === id)) removals.delete(id);
+    if (seen() !== before) options.changed();
   }
 
   const reconcile = (owner?: RoutineOwner) =>
@@ -407,8 +414,9 @@ export function createRoutines(options: RoutineOptions) {
         try {
           await vacate(entry.id);
           await store({ removed: data.removed.filter((item) => item.id !== entry.id) });
-        } catch {
+        } catch (error) {
           // Tried again next time; it must not hold up the others.
+          removals.set(entry.id, textOf(error));
         }
       }
       for (const { id } of data.routines.filter((item) => !owner || sameOwner(item, owner))) {
@@ -441,7 +449,7 @@ export function createRoutines(options: RoutineOptions) {
     await store({
       ...next,
       routines: data.routines.filter((item) => !gone.includes(item)),
-      removed: [...data.removed, ...gone.map(({ id, known }) => ({ id, known }))],
+      removed: [...data.removed, ...gone.map(({ id, known, agentId, teamId, name, trigger }) => ({ id, known, shown: { agentId, teamId, name, trigger } as Shown }))],
     });
   }
 
@@ -468,6 +476,24 @@ export function createRoutines(options: RoutineOptions) {
           // Only a confirmed one may be offered for pausing and the like.
           return { ...structuredClone(item), automationId: isConfirmed(state) ? (last?.id ?? null) : null, ...state };
         }),
+    /** Deleted routines whose automations may still run. */
+    removing: (owner: RoutineOwner): RemovingRoutine[] =>
+      data.removed.flatMap(({ id, shown }) => (shown && sameOwner(shown, owner) ? [{ id, name: shown.name, trigger: structuredClone(shown.trigger), error: removals.get(id) ?? null }] : [])),
+    /**
+     * Asks the host whether this automation still belongs to the routine and is in the state the user has seen. Throws if
+     * not, or if that cannot be told.
+     */
+    confirm: (owner: RoutineOwner, id: string, automationID: string, status: string): Promise<void> =>
+      enqueue(() =>
+        watched(async () => {
+          assertUsable();
+          current(owner, id);
+          const { own } = await survey(id);
+          const item = current(owner, id).known.at(-1)?.id === automationID ? own.find((other) => other.id === automationID) : undefined;
+          if (item) states.set(id, stateFrom(item));
+          if (!item || stateFrom(item).status !== status) throw new Error(say("The routine has changed in the meantime. Please check it and try again."));
+        }),
+      ),
     /** Throws if the routine is gone or no longer as the user has seen it. */
     check: (owner: RoutineOwner, id: string, base?: RoutineConfig): void => {
       assertUsable();

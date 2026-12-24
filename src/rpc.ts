@@ -40,6 +40,8 @@ export const Agents = Rpc.define({
     /** Adds a routine to a bot, or changes the one with `routineId`. */
     saveRoutine: method,
     removeRoutine: method,
+    /** Whether the automation of a routine is still its own and in the given state, asked at the host. */
+    confirmRoutine: method,
     /** Limits of a bot or team and what it has used today. */
     getLimits: method,
     setLimits: method,

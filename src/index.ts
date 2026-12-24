@@ -10,7 +10,7 @@ import { claimDataDirectory } from "./data-owner.js";
 import { createLimits, limitKey } from "./limits.js";
 import { createRunHistory, createStreamState, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
 import { createOpenRequests, type Listing } from "./open-requests.js";
-import { createRoutines, MAX_ROUTINES, type RoutineConfig, type RoutineOwner } from "./routines.js";
+import { createRoutines, type RoutineConfig, type RoutineOwner } from "./routines.js";
 import { singleRoutine } from "./single-routine.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
@@ -41,6 +41,7 @@ import type {
   TeamView,
   Trigger,
 } from "./types.js";
+import { MAX_ROUTINES } from "./types.js";
 
 const PLUGIN_ID = "agent-sidebar";
 const CUSTOM_SKILL_PREFIX = "as-";
@@ -7440,6 +7441,8 @@ export default Plugin.define({
       let work: ((owner: RoutineOwner) => Promise<unknown>) | null = null;
       if (!before) {
         const configs = added?.map(config) ?? (wanted ? [wanted] : []);
+        // Before the bot is saved, or its routines would be lost.
+        if (configs.length > MAX_ROUTINES) throw new Error(say("There can be no more than {{count}} routines here.", { count: MAX_ROUTINES }));
         if (configs.length > 0) work = (owner) => routines.add(owner, configs);
       } else if (input.routine !== undefined) {
         const owner = agentOwner(before.id);
@@ -8043,6 +8046,7 @@ export default Plugin.define({
         ...record,
         routine,
         routines: own,
+        removingRoutines: routines.removing(agentOwner(record.id)),
         memory,
         ...(repair ? { repairTxId: repair } : {}),
       } as AgentView;
@@ -12997,6 +13001,14 @@ Regeln für dich:
           });
           return { id, agent: await agentView(record) };
         }),
+
+      confirmRoutine: async (raw): Promise<Record<string, unknown>> => {
+        const input = raw as { agentId?: string; routineId?: string; automationId?: string; status?: string };
+        const record = getRecord(input?.agentId);
+        if (!record) throw new Error(say("Agent not found."));
+        await routines.confirm(agentOwner(record.id), input.routineId ?? "", input.automationId ?? "", input.status ?? "");
+        return {};
+      },
 
       removeRoutine: (raw) =>
         withLock(async () => {
