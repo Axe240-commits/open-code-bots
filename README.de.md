@@ -144,7 +144,7 @@ Agenten- und Teamlöschungen erfassen ihre Absicht, Datensatz-Snapshots und gepl
 
 **Phasen im Routine-Journal:** `abortGuard` bedeutet „noch nichts geändert“, zusammen mit `deleteStarted` „Löschung der bisherigen Automation angefordert“. In beiden Phasen wird nach einem Abbruch ausschließlich der alte Stand wiederhergestellt. Während einer Memory-Rücknahme enthält das Journal vorübergehend vollständige Kopien des Memory-Inhalts (`memoryBefore`, `memoryAfter`).
 
-**Reviewstand 24.12.2026:** Die Reviews 1–36 sind durchgeführt; das Sechsunddreißigstreview hat den Bootstrap-Commit freigegeben. Bekannte Warnungen sind als Folgearbeit in STATUS.md aufgeführt. Der manuelle Klicktest der Oberfläche ist offen. Einzelheiten: [STATUS.md](STATUS.md).
+**Reviewstand 24.12.2026:** Die Reviews 1–38 sind durchgeführt; das Achtunddreißigstreview hat die Mehrsprachigkeit freigegeben. Bekannte Warnungen sind als Folgearbeit in STATUS.md aufgeführt. Der manuelle Klicktest der Oberfläche ist offen. Einzelheiten: [STATUS.md](STATUS.md).
 
 Wichtig zur Abgrenzung: Das Plugin speichert in `agents.json` und `teams.json` nur **Verweise** auf Chats (Session-IDs). Die eigentlichen Sessions, Nachrichten und Läufe verwaltet OpenCode selbst über `ctx.session` (Session-Store von OpenCode). Ein Backup oder eine Migration des Plugin-Datenordners sichert daher Konfiguration, Memory, Skills, Boards und die Zuordnung zu Sessions – nicht die Session-Inhalte selbst; diese liegen im OpenCode-Datenbestand.
 
