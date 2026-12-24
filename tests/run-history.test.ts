@@ -274,7 +274,7 @@ describe("catching up", () => {
 const T = 1_000_000;
 const MEMBER = { kind: "member" as const, agentId: "a", teamId: "t", name: "A" };
 /** A history whose host answers can be held back. */
-async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns?: boolean; routine?: boolean } = {}) {
+async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns?: boolean; routine?: boolean; since?: number } = {}) {
   let session: Record<string, unknown> | undefined = { ...total(100), time: { busy: T - 20, idle: T - 10 } };
   let gate: Promise<void> | null = null;
   let conflict = false;
@@ -283,7 +283,7 @@ async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns
   let owned = true;
   const written: string[] = [];
   const history = createRunHistory({
-    read: async () => ({ version: 1, since: T - 1, runs: options.runs ?? [] }),
+    read: async () => ({ version: 1, since: options.since ?? T - 1, runs: options.runs ?? [] }),
     write: async (content) => {
       if (conflict) throw new Error("fremd");
       written.push(content);
@@ -408,7 +408,7 @@ describe("review 48", () => {
     h.set(undefined);
     await h.history.load();
     await h.history.sync();
-    expect(await h.runs()).toMatchObject([{ id: "r", outcome: "unknown", usage: usage(700) }]);
+    expect(await h.runs()).toMatchObject([{ id: "r", outcome: "succeeded", ended: T + 40, usage: usage(700) }]);
   });
 
   it("W192 keeps two runs apart that start within a second", async () => {
@@ -779,6 +779,221 @@ describe("review 50", () => {
     await h.history.load();
     expect(await h.runs()).toEqual([]);
   });
+});
+
+describe("review 51", () => {
+  it("K166 does not complete a recorded run with the end of someone else's", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 101);
+    h.set({ ...total(150), outcome: "succeeded", time: { busy: T + 100, idle: T + 200 } });
+    await h.history.sync();
+    const before = await h.runs();
+    h.disown();
+    h.set({ ...total(150), outcome: "succeeded", time: { busy: T + 300, idle: T + 200 } });
+    void h.event("started", T + 301);
+    h.set({ ...total(900), outcome: "failed", time: { busy: T + 300, idle: T + 400 } });
+    void h.event("failed", T + 401, { error: { type: "fremd" } });
+    expect(await h.runs()).toEqual(before);
+    expect(before).toMatchObject([{ outcome: "succeeded", usage: usage(50) }]);
+  });
+
+  it("W206 prefers the final usage of a subtask to an earlier one", async () => {
+    const h = await unit({ kind: "member" });
+    await h.history.load();
+    h.set({ ...total(0), time: { busy: T + 1 } });
+    await h.event("started", T + 2);
+    await h.event("usage", T + 10, total(200));
+    const open = h.hold();
+    h.set(undefined);
+    void h.history.sync();
+    h.history.observe("s", MEMBER, { ...total(700), outcome: "succeeded", time: { busy: T + 1, idle: T + 40 } });
+    open();
+    expect(await h.runs()).toMatchObject([{ outcome: "succeeded", usage: usage(700) }]);
+  });
+
+  it("does not report the usage from the middle of a run as its total", async () => {
+    const h = await unit({ kind: "member" });
+    await h.history.load();
+    h.set({ ...total(0), time: { busy: T + 1 } });
+    await h.event("started", T + 2);
+    await h.event("usage", T + 10, total(200));
+    h.set(undefined);
+    await h.history.sync();
+    expect(await h.runs()).toMatchObject([{ outcome: "unknown", usage: null }]);
+  });
+
+  it("W208 keeps an end that has arrived although sync already sees the next run", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 101);
+    const open = h.hold();
+    void h.history.sync();
+    h.set({ ...total(150), outcome: "failed", time: { busy: T + 100, idle: T + 200 } });
+    void h.event("failed", T + 201, { error: { type: "provider" } });
+    h.set({ ...total(150), outcome: "failed", time: { busy: T + 300, idle: T + 200 } });
+    void h.event("started", T + 301);
+    open();
+    expect(await h.runs()).toMatchObject([
+      { started: T + 300, outcome: "running" },
+      { started: T + 100, ended: T + 201, outcome: "failed", error: "provider", usage: usage(50) },
+    ]);
+  });
+
+  it("H116 keeps a file that was replaced by one that is too large", async () => {
+    await start();
+    const file = path.join(harness!.dataDir, "runs.json");
+    await fs.writeFile(file, " ".repeat(20 * 1024 * 1024 + 1));
+    begin("ses-lead");
+    await vi.waitFor(async () => expect((await list()).error).toContain("20 MB"));
+    expect((await fs.stat(file)).size).toBe(20 * 1024 * 1024 + 1);
+    expect((await list()).runs).toHaveLength(1);
+  });
+
+  it("H117 leaves a file with an invalid beginning alone", async () => {
+    const h = await unit({ since: -1 });
+    await h.history.load();
+    void h.event("started", T + 101);
+    await h.history.settled();
+    expect(h.written).toEqual([]);
+    expect(h.history.list().error).toBeTruthy();
+  });
+});
+
+/**
+ * Plays random orders of runs, usage, interruptions of the stream, slow answers and changes of ownership against a
+ * simulated host. Whatever the order, the history may miss something but must never claim anything wrong.
+ */
+describe("any order of events", () => {
+  type Truth = { busy: number; idle: number | null; outcome: string; used: number; own: boolean };
+  async function play(seed: number, mode: "connected" | "interrupted" | "member") {
+    let state = seed * 2654435761 >>> 0;
+    const random = () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let x = Math.imul(state ^ (state >>> 15), 1 | state);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+    const chance = (p: number) => random() < p;
+    let clock = T;
+    const tick = (max = 300) => (clock += 6 + Math.floor(random() * max));
+    let used = 0;
+    let own = true;
+    let connected = true;
+    let deleted = false;
+    let active: Truth | null = null;
+    let last: Truth | null = null;
+    const truth: Truth[] = [];
+    const log: string[] = [];
+    const note = (text: string) => void log.push(`${clock - T} ${text}`);
+    const view = () => ({ ...total(used), own, outcome: active ? truth.at(-2)?.outcome : last?.outcome, time: { busy: (active ?? last)?.busy, idle: active ? (truth.at(-2)?.idle ?? undefined) : last?.idle } });
+    const pause = async () => {
+      for (let i = Math.floor(random() * 6); i > 0; i--) await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    const slow = <V>(value: V): Promise<V> => pause().then(() => value);
+    const owner = { kind: mode === "member" ? ("member" as const) : ("agent" as const), agentId: "a", teamId: mode === "member" ? "t" : null, name: "A" };
+    const history = createRunHistory({
+      read: async () => null,
+      write: () => slow(undefined),
+      session: () => slow(deleted ? undefined : view()),
+      startedByRoutine: () => slow(false),
+      owner: () => (deleted ? null : owner),
+      owns: (_owner, _id, session) => (session as { own: boolean }).own,
+      isConflict: () => false,
+      sessions: () => (deleted ? [] : ["s"]),
+      changed: () => undefined,
+      processStarted: 0,
+      now: () => T,
+    });
+    await history.load();
+    const emit = (type: string, data = {}) => {
+      if (connected) void history.handle({ type, created: clock + 3, data: { sessionID: "s", ...data } });
+    };
+    const begin = () => {
+      tick();
+      active = { busy: clock, idle: null, outcome: "running", used: 0, own };
+      truth.push(active);
+      note(`start own=${own} connected=${connected}`);
+      emit("session.execution.started");
+    };
+    const finishRun = () => {
+      tick();
+      const outcome = ["succeeded", "failed", "interrupted"][Math.floor(random() * 3)];
+      Object.assign(active!, { idle: clock, outcome });
+      last = active;
+      active = null;
+      note(`end ${outcome}`);
+      emit(`session.execution.${outcome}`);
+    };
+    const spend = () => {
+      tick(20);
+      const amount = 10 * (1 + Math.floor(random() * 20));
+      used += amount;
+      active!.used += amount;
+      note(`usage ${used}`);
+      emit("session.usage.updated", total(used));
+    };
+    const steps = 12 + Math.floor(random() * 20);
+    for (let step = 0; step < steps; step++) {
+      if (active) {
+        if (chance(0.6)) spend();
+        else finishRun();
+      } else if (mode !== "member" || truth.length === 0) begin();
+      if (mode !== "connected" && chance(0.2)) {
+        connected = !connected;
+        note(`connected=${connected}`);
+        if (connected) void history.sync();
+      } else if (chance(0.05)) {
+        note("sync");
+        void history.sync();
+      }
+      if (mode === "interrupted" && !active && chance(0.1)) {
+        // Only away: the host does not tell who owned a session earlier.
+        own = false;
+        note(`own=${own}`);
+      }
+      if (chance(0.5)) await pause();
+    }
+    if (mode === "member") {
+      if (active) finishRun();
+      if (chance(0.5)) await pause();
+      history.observe("s", owner, view() as any);
+      deleted = true;
+      note("deleted");
+    }
+    connected = true;
+    void history.sync();
+    await history.settled();
+    const runs = history.list().runs.slice().reverse();
+    const context = `seed ${seed} ${mode}\n${log.join("\n")}\n${JSON.stringify(runs, null, 1)}\n${JSON.stringify(truth)}`;
+    const matched = new Set<Truth>();
+    for (const run of runs) {
+      const real = truth.find((item) => run.started >= item.busy && run.started <= item.busy + 3);
+      expect(real, `invented: ${context}`).toBeTruthy();
+      expect(matched.has(real!), `twice: ${context}`).toBe(false);
+      matched.add(real!);
+      expect(real!.own, `foreign: ${context}`).toBe(true);
+      expect([real!.outcome, "unknown"], `outcome: ${context}`).toContain(run.outcome);
+      if (run.ended !== null) expect(run.ended - real!.idle!, `end: ${context}`).toSatisfy((late: number) => late >= 0 && late <= 3);
+      if (run.usage) expect(run.usage.input, `usage: ${context}`).toBe(real!.used);
+    }
+    if (mode === "connected") expect(runs.map((run) => run.outcome), `missing: ${context}`).toEqual(truth.map((item) => item.outcome));
+    if (mode === "member") {
+      expect(runs, `missing: ${context}`).toHaveLength(1);
+      expect(runs[0], context).toMatchObject({ outcome: truth[0].outcome, usage: { input: truth[0].used } });
+    }
+    return runs.filter((run) => run.usage).length / Math.max(1, runs.length);
+  }
+
+  it.each(["connected", "interrupted", "member"] as const)("never records anything wrong (%s)", async (mode) => {
+    const count = Number(process.env.RUN_HISTORY_SEEDS ?? 150);
+    let known = 0;
+    for (let seed = 1; seed <= count; seed++) known += await play(seed, mode);
+    // The usage must not simply always be unknown either.
+    expect(known / count).toBeGreaterThan(0.3);
+  }, 120_000);
 });
 
 describe("helpers", () => {
