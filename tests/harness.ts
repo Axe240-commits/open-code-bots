@@ -8,6 +8,7 @@ export type ToolExecute = (input: any, context: any) => Promise<any>;
 
 export type SessionMessage = {
   type: string;
+  time?: { created: number };
   content: Array<{ type: string; text?: string }>;
 };
 
@@ -31,6 +32,8 @@ export type HarnessOptions = {
   files?: Record<string, string>;
   automations?: Array<Record<string, any>>;
   sessions?: Array<Record<string, any>>;
+  /** Runs right before the plugin starts. */
+  beforeSetup?: (dataDir: string) => Promise<void>;
   /** Test-only: force createHarness to fail after the environment switch. */
   failSetup?: Error;
   /** Test-only: fail while building the harness root ("workdir" | "seed"). */
@@ -164,6 +167,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     }
     if (own("archived")) session.archived = !!raw.archived;
     if (own("time")) session.time = raw.time;
+    for (const key of ["cost", "tokens", "outcome"]) if (own(key)) session[key] = raw[key];
     sessions.set(id, session as SessionRecord);
   }
   const sessionGetFailures = new Map<string, Error[]>();
@@ -265,6 +269,43 @@ export async function createHarness(options: HarnessOptions = {}) {
     session.messages.push({ type: "assistant", content: [{ type: "text", text }] });
   }
 
+  type Stream = { push: (event: any) => void; end: (error?: Error) => void };
+  const streams = new Set<Stream>();
+  const eventApi = {
+    subscribe: (input: { types?: string[]; signal?: AbortSignal } = {}) => ({
+      [Symbol.asyncIterator]() {
+        const queue: any[] = [];
+        let wake: (() => void) | null = null;
+        let ended = false;
+        let failure: Error | undefined;
+        const stream: Stream = {
+          push: (event) => {
+            if (!input.types || input.types.includes(event.type)) queue.push(event);
+            wake?.();
+          },
+          end: (error) => {
+            ended = true;
+            failure = error;
+            streams.delete(stream);
+            wake?.();
+          },
+        };
+        input.signal?.addEventListener("abort", () => stream.end(), { once: true });
+        if (input.signal?.aborted) ended = true;
+        return {
+          // Like the host: the stream opens with the first request.
+          next: async () => {
+            if (!ended) streams.add(stream);
+            while (queue.length === 0 && !ended) await new Promise<void>((resolve) => (wake = resolve));
+            if (queue.length > 0) return { done: false, value: queue.shift() };
+            if (failure) throw failure;
+            return { done: true, value: undefined };
+          },
+        };
+      },
+    }),
+  };
+
   const sessionApi = {
     create: async (input: any) => {
       const createFailure = sessionCreateFailures.shift();
@@ -354,7 +395,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     },
     prompt: async ({ sessionID, text }: any) => {
       const session = requireSession(sessionID);
-      session.messages.push({ type: "user", content: [{ type: "text", text: String(text ?? "") }] });
+      session.messages.push({ type: "user", time: { created: Date.now() }, content: [{ type: "text", text: String(text ?? "") }] });
       if (onPrompt) await onPrompt(session, String(text ?? ""));
       else addAssistantMessage(session, `Antwort von ${session.agent}: ${String(text ?? "").slice(0, 30)}`);
     },
@@ -519,6 +560,7 @@ export async function createHarness(options: HarnessOptions = {}) {
       },
     },
     session: sessionApi,
+    event: eventApi,
   };
 
   const hiddenAutomations = new Set(options.hiddenAutomations ?? []);
@@ -526,6 +568,7 @@ export async function createHarness(options: HarnessOptions = {}) {
   let cleanupPlugin: any;
   try {
     if (options.failSetup) throw options.failSetup;
+    await options.beforeSetup?.(dataDir);
     cleanupPlugin = await (plugin as any).setup(ctx);
   } catch (error) {
     restoreConfigHome();
@@ -548,6 +591,11 @@ export async function createHarness(options: HarnessOptions = {}) {
     removedSessions,
     interruptedSessions,
     events,
+    /** Open event streams of the plugin. */
+    streams,
+    emitHostEvent: (type: string, data: Record<string, any>, created = Date.now()) => {
+      for (const stream of streams) stream.push({ id: "evt", type, created, data });
+    },
     sessionUpdates,
     addedSkills,
     transformedAgents,

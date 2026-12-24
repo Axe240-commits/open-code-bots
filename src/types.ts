@@ -150,6 +150,45 @@ export type TeamView = TeamRecord & {
   delegationSessions: Array<{ sessionID: string; memberId: string }>;
 };
 
+export type RunTrigger = "manual" | "chat" | "routine" | "delegation";
+
+export type RunOwner = {
+  /** `member`: a subtask that a team lead has delegated. */
+  kind: "agent" | "team" | "member";
+  /** The bot that runs; for a team its lead at the start. */
+  agentId: string | null;
+  teamId: string | null;
+  /** Name at the start, so that runs of deleted bots stay readable. */
+  name: string;
+};
+
+export type RunUsage = {
+  /** US dollars; many models report 0 although they are not free. */
+  cost: number;
+  input: number;
+  output: number;
+  reasoning: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
+
+export type RunInfo = RunOwner & {
+  id: string;
+  sessionID: string;
+  /** Null when it could not be determined. */
+  trigger: RunTrigger | null;
+  started: number;
+  /** Null while running, or when the end was missed. */
+  ended: number | null;
+  outcome: "running" | "succeeded" | "failed" | "interrupted" | "unknown";
+  /** Why it was interrupted: user, shutdown, superseded or inactivity. */
+  reason?: string;
+  /** Kind of error, without its message. */
+  error?: string;
+  /** Null when it is not available; for a team without the subtasks of its members, which are runs of their own. */
+  usage: RunUsage | null;
+};
+
 export type TeamBoard = {
   board: string;
   messages: string;

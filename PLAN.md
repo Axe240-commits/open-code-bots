@@ -287,8 +287,8 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [ ] **Läuft gerade:** aktive Agenten- und Team-Läufe mit Startzeit und Auslöser.
 - [ ] **Letzte Läufe:** Historie mit Agent/Team, Auslöser (manuell/Routine/Event), Start/Ende, Ergebnis, Fehler, Kosten, Tokens; Details einsehbar.
 - [ ] Badge/Benachrichtigung bei neuen Freigaben und Fehlern.
-- [ ] Run-Erfassung über Session-Events (`started` / `succeeded` / `failed` / `interrupted`) in `runs.json`; Begrenzung z. B. 100 pro Agent, 500 gesamt.
-- [ ] Kosten/Tokens nach Abschluss aus der Session lesen und speichern; bei Delegationen vor dem Löschen der temporären Session.
+- [x] Run-Erfassung über Session-Events (`started` / `succeeded` / `failed` / `interrupted`) in `runs.json`; Begrenzung 100 pro Agent und Team, 500 gesamt (laufende bleiben immer). Abrufbar über den RPC `listRuns`, noch ohne Anzeige.
+- [x] Kosten/Tokens nach Abschluss aus der Session lesen und speichern; bei Delegationen vor dem Löschen der temporären Session.
 - [ ] Limits pro Agent und Team: max. Kosten/Lauf, max. Kosten/Tag, max. Läufe/Tag, dazu max. Tokens/Lauf und Tokens/Tag, weil OpenCode bei vielen Modellen den Preis 0 meldet.
 - [ ] Limits vor dem Start prüfen, während des Laufs per Watchdog überwachen, bei Überschreitung abbrechen; bei Teams Lead- und Mitglieder-Sessions gemeinsam zählen.
 - [ ] Fehlerzustände: Session nicht erreichbar, Event-Stream abgebrochen, Kosten nicht verfügbar.

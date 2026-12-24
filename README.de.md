@@ -122,6 +122,7 @@ Plugin-Datenhaltung bleibt lokal im Plugin-Datenordner:
 ~/.config/opencode/agent-sidebar/
 ├── agents.json          Agent-Definitionen inkl. Session-Referenzen (sessionID, previousSessions)
 ├── teams.json           Team-Definitionen inkl. Team-Chat-Referenz (sessionID)
+├── runs.json            Laufhistorie der Bots und Teams (Zeiten, Ergebnis, Verbrauch; keine Inhalte)
 ├── memory/<agent-id>.md Memory-Dateien
 ├── skills/<agent-id>/   Eigene Skills (SKILL.md)
 ├── teams/<team-id>/     BOARD.md und MESSAGES.md

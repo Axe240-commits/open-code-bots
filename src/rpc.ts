@@ -35,6 +35,8 @@ export const Agents = Rpc.define({
     teamSession: method,
     runTeam: method,
     stopTeam: method,
+    /** Recorded runs, newest first; optionally only those of one bot or team. */
+    listRuns: method,
   },
   events: {
     changed: { schema: objectSchema },
