@@ -560,6 +560,57 @@ describe("findings of review 90", () => {
   });
 });
 
+describe("findings of review 91", () => {
+  /** The automation is pointed at another chat, seen once, and then no longer listed. */
+  async function lost(look: (w: ReturnType<typeof world>, r: Awaited<ReturnType<ReturnType<typeof world>["start"]>>) => Promise<void>, removed = false) {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    if (removed) {
+      w.fail.delete = () => true;
+      await r.remove(BOT, id);
+    }
+    w.fail = {};
+    w.items[0]!.action.to.session = "ses-fremd";
+    await look(w, r);
+    w.unlisted = ["auto-1"];
+    w.fail = {};
+    return { w, r, id };
+  }
+
+  it.each(["refresh", "reconcile"] as const)("holds on to a foreign automation although that could not be stored (K187), %s", async (look) => {
+    const { w, r, id } = await lost(async (w, r) => {
+      w.fail.write = true;
+      await r[look]();
+      expect(r.isUnfinished()).toBe(true);
+    });
+    await r.reconcile();
+    expect(w.stored().routines[0].known[0].foreign).toBe(true);
+    await r.remove(BOT, id);
+    expect([w.items.length, w.stored().removed]).toEqual([1, []]);
+  });
+
+  it("notes a foreign automation although the routine shows an error (K188)", async () => {
+    const { w, r, id } = await lost(async (w, r) => {
+      w.fail.list = true;
+      await r.reconcile();
+      expect(r.list()[0]!.status).toBe("error");
+      w.fail = {};
+      await r.refresh();
+    });
+    await r.put(BOT, { ...daily, enabled: false }, id);
+    expect(w.items.map((item) => item.id)).toEqual(["auto-1"]);
+  });
+
+  it("notes it for a removed routine as well, and is done with it then (K188)", async () => {
+    const { w, r } = await lost((_, r) => r.refresh(), true);
+    await r.reconcile();
+    expect([w.items.length, w.stored().removed, r.isUnfinished()]).toEqual([1, [], false]);
+    const again = await lost((_, r) => r.reconcile(), true);
+    expect([again.w.items.length, again.w.stored().removed]).toEqual([1, []]);
+  });
+});
+
 describe("taking over the single routine", () => {
   it("keeps the running automation untouched", async () => {
     const w = world();

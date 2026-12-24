@@ -166,6 +166,8 @@ export function createRoutines(options: RoutineOptions) {
   let closing = false;
   /** Something was seen that only a comparison can settle, such as two automations of the same routine. */
   let unsettled = false;
+  /** `data` holds something that could not be written. */
+  let unsaved = false;
   const states = new Map<string, RoutineState>();
   /** The chat each routine was last set up for. */
   const targets = new Map<string, string>();
@@ -194,6 +196,7 @@ export function createRoutines(options: RoutineOptions) {
     if (!isStored(all)) throw new Error(say("The routine contains invalid data and was not saved."));
     await options.write(JSON.stringify({ ...file, version: 1, ...all }, null, 2));
     data = all;
+    unsaved = false;
   }
   const change = (id: string, next: Partial<Pick<StoredRoutine, "known" | "pending" | "enabled">>) =>
     store({ routines: data.routines.map((item) => (item.id === id ? { ...item, ...next } : item)) });
@@ -245,10 +248,17 @@ export function createRoutines(options: RoutineOptions) {
     return known.some((entry) => (marker === id || entry.id === item.id) && entry.sessions.includes(chat));
   }
 
-  function noteForeign(id: string, foreign: KnownAutomation[]): Promise<void> {
-    const note = <T extends Removed>(item: T): T =>
-      item.id === id ? { ...item, known: item.known.map((entry) => (foreign.some((other) => other.id === entry.id) ? { ...entry, foreign: true } : entry)) } : item;
-    return store({ routines: data.routines.map(note), removed: data.removed.map(note) });
+  /** Notes which of these automations are in fact something else. Holds at once, even if it cannot be stored yet. */
+  async function noteForeign(id: string, known: KnownAutomation[], items: Map<string, Automation>): Promise<KnownAutomation[]> {
+    const foreign = known.filter((entry) => entry.id !== null && items.has(entry.id) && !isOwn(id, known, items.get(entry.id)!));
+    if (foreign.some((entry) => !entry.foreign)) {
+      const note = <T extends Removed>(item: T): T =>
+        item.id === id ? { ...item, known: item.known.map((entry) => (foreign.some((other) => other.id === entry.id) ? { ...entry, foreign: true } : entry)) } : item;
+      data = { ...data, routines: data.routines.map(note), removed: data.removed.map(note) };
+      unsaved = true;
+    }
+    if (unsaved) await store({});
+    return foreign;
   }
 
   /** What the host knows about the automations of a routine. */
@@ -266,9 +276,8 @@ export function createRoutines(options: RoutineOptions) {
         unseen.add(folder);
       }
     }
-    const foreign = known.filter((entry) => entry.id !== null && items.has(entry.id) && !isOwn(id, known, items.get(entry.id)!));
     // Kept for good: once it is out of sight, its ID alone must not be enough to delete it.
-    if (foreign.some((entry) => !entry.foreign)) await noteForeign(id, foreign);
+    const foreign = await noteForeign(id, known, items);
     /** Noted for another routine as well, so the ID proves nothing. */
     const isShared = (automationID: string) =>
       [...data.routines, ...data.removed].some((other) => other.id !== id && other.known.some((entry) => entry.id === automationID && !entry.foreign));
@@ -386,7 +395,7 @@ export function createRoutines(options: RoutineOptions) {
       for (const entry of data.removed) {
         try {
           await vacate(entry.id, entry.known);
-          await store({ removed: data.removed.filter((item) => item !== entry) });
+          await store({ removed: data.removed.filter((item) => item.id !== entry.id) });
         } catch {
           // Tried again next time; it must not hold up the others.
         }
@@ -532,7 +541,7 @@ export function createRoutines(options: RoutineOptions) {
         await reconcile(owner);
       }),
     /** Whether another comparison may help. */
-    isUnfinished: () => !broken && !closing && (unsettled || data.removed.length > 0 || [...states.values()].some((item) => item.status === "error")),
+    isUnfinished: () => !broken && !closing && (unsettled || unsaved || data.removed.length > 0 || [...states.values()].some((item) => item.status === "error")),
     /** Owners whose routines still write to another chat than the current one. */
     moved: (chat: (owner: RoutineOwner) => string | null): RoutineOwner[] => {
       const owners = new Map<string, RoutineOwner>();
@@ -546,19 +555,24 @@ export function createRoutines(options: RoutineOptions) {
     refresh: () =>
       enqueue(() =>
         watched(async () => {
-          if (broken || closing || !data.routines.some((item) => item.enabled)) return;
+          if (broken || closing || ![...data.routines, ...data.removed].some((item) => item.known.length > 0)) return;
           const items = await ask(() => options.automations.list()).catch(() => null);
+          // Whatever is seen now may be out of sight later, so this does not depend on the state of the routine.
+          const visible = new Map(items?.map((item) => [item.id, item]));
+          const withheld = new Map<string, string>();
+          for (const { id, known } of items ? [...data.routines, ...data.removed] : []) {
+            const foreign = await noteForeign(id, known, visible).catch(() => known.filter((entry) => visible.has(entry.id ?? "") && !isOwn(id, known, visible.get(entry.id!)!)));
+            if (foreign.length > 0) withheld.set(id, foreign[0]!.id!);
+          }
           for (const routine of items ? data.routines : []) {
             const status = states.get(routine.id)?.status;
             const known = routine.known.at(-1);
             if (items!.filter((item) => isOwn(routine.id, routine.known, item)).length > 1) unsettled = true;
             if (!routine.enabled || !known?.id || !status || status === "error" || status === "waiting") continue;
             const item = items!.find((other) => other.id === known.id);
-            if (item && !isOwn(routine.id, routine.known, item)) {
-              // At once, so that nobody pauses what belongs to something else.
-              states.set(routine.id, stateOf("error", foreignError(item.id).message));
-              await noteForeign(routine.id, [known]).catch(() => undefined);
-            } else if (item) states.set(routine.id, stateFrom(item));
+            // At once, so that nobody pauses what belongs to something else.
+            if (withheld.has(routine.id)) states.set(routine.id, stateOf("error", foreignError(withheld.get(routine.id)!).message));
+            else if (item) states.set(routine.id, stateFrom(item));
             else if (status !== "missing") {
               const seen = await survey(routine.id, routine.known).catch(() => null);
               if (seen && seen.own.length === 0 && seen.hidden.length === 0) states.set(routine.id, stateOf("missing"));
