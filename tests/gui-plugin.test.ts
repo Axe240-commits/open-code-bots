@@ -722,7 +722,7 @@ describe("Psychoscript GUI actions (H23/W53/W54/W56)", () => {
     lists.runs = [{ ...owner, id: "run-1", sessionID: "session-shared", trigger: "chat", started: Date.now(), ended: Date.now(), outcome: "failed", error: "x", usage: null }];
     host.emitEvent("session.execution.failed", { type: "session.execution.failed", serverId: "local", data: { sessionID: "session-shared", error: { message: "Guthaben leer" } } });
     await flushPromises();
-    expect(host.notifications.slice(1)).toMatchObject([{ id: "as-fail-run-1", body: "Guthaben leer", variant: "error", server: "local" }]);
+    expect(host.notifications.slice(1)).toMatchObject([{ id: "as-fail-run-1", body: "Der Lauf ist fehlgeschlagen. (x)", variant: "error", server: "local" }]);
     const badge = () => collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].items[2].badge;
     expect(badge()).toBe("1 Fehler");
     expect(host.titlebar[0].show().label).toBe("Agents · 1 Fehler");

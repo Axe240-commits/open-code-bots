@@ -94,15 +94,13 @@ describe("notices about approvals", () => {
 describe("notices about errors", () => {
   const old = (id: string, patch: Partial<RunInfo> = {}) => run(id, "failed", { started: 1, ended: 2, ...patch });
 
-  it("does not announce old errors, and new ones once with their message", () => {
+  it("does not announce old errors, and new ones once with their kind", () => {
     notices.runs([old("r1")]);
     expect(notices.unseen()).toBe(0);
     const failed = run("r2", "failed", { agentId: "bot-b", name: "B", sessionID: "ses-b" });
-    time += 50;
-    notices.failed("ses-b", "Anmeldung abgelaufen");
     notices.runs([failed, old("r1")]);
     notices.runs([failed, old("r1")]);
-    expect(sent).toEqual([{ id: "as-fail-r2", title: "🤖 B: Fehler", body: "Anmeldung abgelaufen", sessionId: "ses-b", variant: "error" }]);
+    expect(sent).toEqual([{ id: "as-fail-r2", title: "🤖 B: Fehler", body: "Der Lauf ist fehlgeschlagen. (provider.auth)", sessionId: "ses-b", variant: "error" }]);
     expect(notices.unseen()).toBe(1);
     expect(notices.seen()).toBe(true);
     expect(notices.seen()).toBe(false);
@@ -140,27 +138,59 @@ describe("notices about errors", () => {
     expect(ids()).toEqual(["as-fail-r1"]);
   });
 
-  it("uses a message only if it clearly belongs to the run (W224)", () => {
-    const bodies = () => sent.map((notice) => notice.body);
-    const first = run("r1", "failed", { error: "a" });
-    time += 10;
-    notices.failed("ses-a", "erste");
+  it("uses the kind of an error that is added later (W223)", () => {
+    const failed = (id: string, error?: string) => run(id, "failed", { error });
+    const first = failed("r1", "a");
+    notices.runs([first]);
     time += 1000;
-    const second = run("r2", "failed", { error: "b" });
-    time += 10;
-    notices.failed("ses-a", "zweite");
+    const second = failed("r2");
     notices.runs([second, first]);
-    // Two messages fit the first run, and the second message fits both runs.
-    expect(bodies()).toEqual(["Der Lauf ist fehlgeschlagen.", "Der Lauf ist fehlgeschlagen."]);
+    expect(notices.unseen()).toBe(2);
+    second.error = "a";
+    time += 2000;
+    notices.runs([second, first]);
     time += 60_000;
-    notices.runs([run("r3", "failed", { error: "c" }), second, first]);
-    expect(bodies()[2]).toBe("Der Lauf ist fehlgeschlagen.");
-    time += 60_000;
-    const last = run("r4", "failed", { error: "d" });
-    time += 10;
-    notices.failed("ses-a", "vierte");
-    notices.runs([last, second, first]);
-    expect(bodies()[3]).toBe("vierte");
+    notices.runs([second, first]);
+    expect(ids()).toEqual(["as-fail-r1"]);
+    expect(notices.unseen()).toBe(2);
+  });
+
+  it("announces an error without a kind after a moment, and does not mix up two of them (W223)", () => {
+    const first = run("r1", "failed", { error: undefined });
+    notices.runs([first]);
+    expect(sent).toEqual([]);
+    time += 10_000;
+    notices.runs([first]);
+    expect(sent).toMatchObject([{ id: "as-fail-r1", body: "Der Lauf ist fehlgeschlagen." }]);
+    const second = run("r2", "failed", { error: undefined });
+    notices.runs([second, first]);
+    time += 10_000;
+    notices.runs([second, first]);
+    expect(ids()).toEqual(["as-fail-r1"]);
+    first.error = "a";
+    second.error = "b";
+    notices.runs([second, first]);
+    notices.runs([second, first]);
+    expect(ids()).toEqual(["as-fail-r1", "as-fail-r2"]);
+    const third = run("r3", "failed", { error: "a" });
+    notices.runs([third, second, first]);
+    expect(ids()).toHaveLength(2);
+  });
+
+  it("does not hold an error against a later success, and keeps quiet after an unreadable history", () => {
+    const failed = run("r1", "failed", { error: undefined });
+    time += 1000;
+    const succeeded = run("r2", "succeeded");
+    notices.runs([succeeded, failed]);
+    failed.error = "a";
+    notices.runs([succeeded, failed]);
+    time += 1000;
+    const again = run("r3", "failed", { error: "a" });
+    notices.runs([again, succeeded, failed]);
+    notices.runs([]);
+    notices.runs([again, succeeded, failed]);
+    expect(ids()).toEqual(["as-fail-r1", "as-fail-r3"]);
+    expect(notices.unseen()).toBe(0);
   });
 
   it("leaves failed subtasks to the lead but counts them", () => {
@@ -169,6 +199,6 @@ describe("notices about errors", () => {
     expect(sent).toEqual([]);
     expect(notices.unseen()).toBe(1);
     notices.runs([run("r2", "failed", { kind: "team", teamId: "team-1", sessionID: "ses-m" }), member]);
-    expect(sent).toMatchObject([{ id: "as-fail-r2", title: "👥 Team „Team“: Fehler", body: "Der Team-Lauf ist fehlgeschlagen." }]);
+    expect(sent).toMatchObject([{ id: "as-fail-r2", title: "👥 Team „Team“: Fehler", body: "Der Team-Lauf ist fehlgeschlagen. (provider.auth)" }]);
   });
 });

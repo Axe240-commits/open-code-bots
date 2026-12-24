@@ -1366,7 +1366,6 @@ export default plugin.defineWindow((ctx) => {
     const sessionID = String(data?.sessionID ?? "");
     if (!sessionID) return;
     // The notice follows when the run appears in the history.
-    if (typeof data?.error?.message === "string") notices.failed(sessionID, data.error.message);
     const team = teamForSession(sessionID);
     if (team) {
       markAgent(`team:${team.id}`, "error");

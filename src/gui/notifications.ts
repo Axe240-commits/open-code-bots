@@ -12,10 +12,8 @@ const requestKey = (request: OpenRequest) => `${request.sessionID}:${request.id}
 /** A team and its members count as one: they work on the same thing. */
 const groupKey = (owner: RunOwner) => (owner.teamId ? `team:${owner.teamId}` : `agent:${owner.agentId}`);
 const finishedAt = (run: RunInfo) => run.ended ?? run.started;
-/** An error event reaches the window this soon after the end of the run (same computer, same clock). */
-const MESSAGE_DELAY = 5_000;
-/** The history is asked again within this time, after that a message is of no use. */
-const MESSAGE_AGE = 120_000;
+/** The kind of an error may be added to a run a little later; the notice waits this long for it. */
+const KIND_DELAY = 10_000;
 
 /**
  * Decides what is worth a notice. It works on the lists of the control center, so it covers subagents and earlier
@@ -30,21 +28,11 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
   const asked = new Set<string>();
   let started = false;
   const toldAt = new Map<string, number>();
-  const knownRuns = new Set<string>();
-  /** Errors since the last success of an agent or team, with the time of the latest one. */
-  const errors = new Map<string, Map<string, number>>();
+  /** `error` is what the run was counted as; null while its kind is awaited. */
+  const knownRuns = new Map<string, { since: number; error: string | null; told: boolean }>();
+  /** Per agent or team: the kinds of errors since its last success, with the time of the latest one. */
+  const groups = new Map<string, { errors: Map<string, number>; success: number }>();
   const unseen = new Set<string>();
-  /** The history only keeps the kind of an error; its message comes with the event. */
-  let messages: Array<{ sessionID: string; message: string; at: number }> = [];
-
-  const messagesFor = (run: RunInfo) =>
-    messages.filter((item) => item.sessionID === run.sessionID && run.ended !== null && item.at >= run.ended && item.at <= run.ended + MESSAGE_DELAY);
-  /** Null unless exactly one message and one run belong together. */
-  function messageOf(run: RunInfo, runs: RunInfo[]): string | null {
-    const found = messagesFor(run);
-    if (found.length !== 1) return null;
-    return runs.some((other) => other.id !== run.id && other.outcome === "failed" && messagesFor(other).includes(found[0]!)) ? null : found[0]!.message;
-  }
 
   return {
     /** A request that came up just now, so it is new even if the first list already has it. */
@@ -61,9 +49,9 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
         for (const keys of [toldRequests, earlier, asked]) for (const key of keys) if (!current.has(key)) keys.delete(key);
       }
       const told = toldRequests;
-      const groups = new Map<string, OpenRequest[]>();
-      for (const request of open) groups.set(groupKey(request), [...(groups.get(groupKey(request)) ?? []), request]);
-      for (const [key, requests] of groups) {
+      const owners = new Map<string, OpenRequest[]>();
+      for (const request of open) owners.set(groupKey(request), [...(owners.get(groupKey(request)) ?? []), request]);
+      for (const [key, requests] of owners) {
         const first = requests.find((request) => !told.has(requestKey(request)) && !earlier.has(requestKey(request)));
         if (!first) continue;
         const reminded = requests.some((request) => told.has(requestKey(request)));
@@ -82,37 +70,44 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
         });
       }
     },
-    failed(sessionID: string, message: string): void {
-      messages = [...messages.filter((item) => item.at > now() - MESSAGE_AGE), { sessionID, message, at: now() }].slice(-100);
-    },
     /** The same error of an agent or team is announced once, until a run succeeds. */
     runs(runs: RunInfo[]): void {
       const listed = new Set(runs.map((run) => run.id));
+      // An unreadable history is empty; its runs come back later and are not new then.
+      if (runs.length > 0) for (const id of knownRuns.keys()) if (!listed.has(id)) knownRuns.delete(id);
       for (const id of unseen) if (!listed.has(id)) unseen.delete(id);
-      const fresh = runs
-        .filter((run) => (run.outcome === "succeeded" || run.outcome === "failed") && !knownRuns.has(run.id))
-        .sort((a, b) => finishedAt(a) - finishedAt(b));
-      for (const run of fresh) {
-        knownRuns.add(run.id);
+      const finished = runs.filter((run) => run.outcome === "succeeded" || run.outcome === "failed").sort((a, b) => finishedAt(a) - finishedAt(b));
+      for (const run of finished) {
         const old = finishedAt(run) < startedAt;
-        if (run.outcome === "failed" && !old) unseen.add(run.id);
+        let known = knownRuns.get(run.id);
+        const first = !known;
+        if (!known) knownRuns.set(run.id, (known = { since: now(), error: null, told: old }));
+        if (first && run.outcome === "failed" && !old) unseen.add(run.id);
         // The lead deals with a failed subtask; if the team fails as well, that is a run of its own.
         if (run.kind === "member") continue;
-        const known = errors.get(groupKey(run)) ?? new Map<string, number>();
-        errors.set(groupKey(run), known);
+        const group = groups.get(groupKey(run)) ?? { errors: new Map<string, number>(), success: -Infinity };
+        groups.set(groupKey(run), group);
         if (run.outcome === "succeeded") {
-          for (const [error, at] of known) if (at <= finishedAt(run)) known.delete(error);
+          if (!first) continue;
+          group.success = Math.max(group.success, finishedAt(run));
+          for (const [error, at] of group.errors) if (at <= group.success) group.errors.delete(error);
           continue;
         }
         const error = run.error ?? "";
-        const repeated = known.has(error);
-        known.set(error, finishedAt(run));
-        if (repeated || old) continue;
+        if (known.error === error || (!error && !old && now() - known.since < KIND_DELAY)) continue;
+        // Counted as unknown so far.
+        if (known.error === "" && group.errors.get("") === finishedAt(run)) group.errors.delete("");
+        known.error = error;
+        const repeated = group.errors.has(error);
+        if (finishedAt(run) > group.success) group.errors.set(error, Math.max(group.errors.get(error) ?? 0, finishedAt(run)));
+        if (repeated || known.told) continue;
+        known.told = true;
         const { emoji, name, team } = options.label(run);
         options.notify({
           id: `as-fail-${run.id}`,
           title: team ? t("{{emoji}} Team “{{name}}”: error", { emoji, name }) : t("{{emoji}} {{name}}: error", { emoji, name }),
-          body: messageOf(run, runs) || (team ? t("The team run failed.") : t("The run failed.")),
+          // Only what belongs to this run for certain; the chat shows the whole message.
+          body: `${team ? t("The team run failed.") : t("The run failed.")}${error ? ` (${error})` : ""}`,
           sessionId: run.sessionID,
           variant: "error",
         });
