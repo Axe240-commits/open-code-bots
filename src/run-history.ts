@@ -160,7 +160,7 @@ export function createRunHistory(options: Options) {
   let writeError: string | null = null;
   let queue: Promise<unknown> = Promise.resolve();
   /** Prompts sent with a button; `joins` as long as the session seemed to have an active run at that time. */
-  const expected = new Map<string, { time: number; during: number; joins: boolean }>();
+  const expected = new Map<string, Array<{ time: number; during: number; joins: boolean }>>();
   /** Latest totals of sessions with an open run; the only source once a session is deleted. */
   const totals = new Map<string, RunUsage>();
   /**
@@ -254,11 +254,17 @@ export function createRunHistory(options: Options) {
 
   /** How the run whose start event arrives now has begun, as far as it was no routine. */
   function takeExpected(sessionID: string, at: number): "manual" | "chat" | null {
-    const prompt = expected.get(sessionID);
-    expected.delete(sessionID);
-    if (!prompt || Math.abs(at - prompt.time) > EXPECTED_WITHIN) return "chat";
-    // After an interruption the prompt may have started a run that nobody saw, or have joined one.
-    return prompt.during === connection && !prompt.joins ? "manual" : null;
+    const prompts = expected.get(sessionID) ?? [];
+    // Pressed after this run had begun, although its event only arrives now.
+    const later = prompts.filter((prompt) => prompt.time > at);
+    for (const prompt of later) prompt.joins = true;
+    if (later.length > 0) expected.set(sessionID, later);
+    else expected.delete(sessionID);
+    const earlier = prompts.filter((prompt) => prompt.time <= at && at - prompt.time <= EXPECTED_WITHIN);
+    if (earlier.length === 0) return "chat";
+    // After an interruption a prompt may have started a run that nobody saw, or have joined one. And the same
+    // millisecond does not tell which came first.
+    return earlier.some((prompt) => prompt.during === connection && !prompt.joins && prompt.time < at) ? "manual" : null;
   }
 
   async function findTrigger(sessionID: string, owner: RunOwner, started: number, began: "manual" | "chat" | null): Promise<RunTrigger | null> {
@@ -513,10 +519,11 @@ export function createRunHistory(options: Options) {
     /** The plugin is about to send a prompt for a run the user has started. */
     expect(sessionID: string): void {
       // With an active run the prompt joins that one. Whether it is really still active shows when it ends.
-      expected.set(sessionID, { time: now(), during: connection, joins: active.has(sessionID) });
+      const recent = (expected.get(sessionID) ?? []).filter((prompt) => now() - prompt.time <= EXPECTED_WITHIN);
+      expected.set(sessionID, [...recent, { time: now(), during: connection, joins: active.has(sessionID) }]);
     },
     /** The prompt could not be sent. */
-    unexpect: (sessionID: string) => void expected.delete(sessionID),
+    unexpect: (sessionID: string) => void expected.get(sessionID)?.pop(),
     /** Records what a delegation has used, right before its session is deleted. */
     observe(sessionID: string, owner: RunOwner, session: Session): void {
       const total = usageOf(session);
@@ -585,12 +592,12 @@ export function createRunHistory(options: Options) {
       if (starts) active.add(sessionID);
       else {
         active.delete(sessionID);
-        const prompt = expected.get(sessionID);
-        // Its own run would have started before this end. So it has joined this one, unless that was over already.
-        if (prompt?.during === connection) {
-          if (created < prompt.time) prompt.joins = false;
-          else expected.delete(sessionID);
-        }
+        // The run of a prompt would have started before this end. So the prompt has joined the run that ends here,
+        // unless that was over already.
+        const waiting = (expected.get(sessionID) ?? []).filter((prompt) => prompt.during !== connection || prompt.time > created);
+        for (const prompt of waiting) if (prompt.during === connection) prompt.joins = false;
+        if (waiting.length > 0) expected.set(sessionID, waiting);
+        else expected.delete(sessionID);
       }
       const session = readSession(sessionID);
       const during = connection;

@@ -284,7 +284,7 @@ async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns
   let owned = true;
   const written: string[] = [];
   const history = createRunHistory({
-    read: async () => ({ version: 1, since: options.since ?? T - 1, runs: options.runs ?? [] }),
+    read: async () => ({ version: 1, since: options.since ?? T - 5, runs: options.runs ?? [] }),
     write: async (content) => {
       if (conflict) throw new Error("fremd");
       written.push(content);
@@ -971,6 +971,22 @@ describe("review 53", () => {
   });
 });
 
+describe("review 54", () => {
+  it.each([[2, "chat"], [0, null]])("W212 does not count a button %s ms after the start of a run for it", async (later, trigger) => {
+    const h = await unit();
+    await h.history.load();
+    // The button is pressed at T, the event of the run that began before arrives afterwards.
+    h.history.expect("s");
+    h.set({ ...total(100), time: { busy: T - later, idle: T - 10 } });
+    void h.event("started", T - later);
+    h.set({ ...total(110), outcome: "succeeded", time: { busy: T - later, idle: T + 200 } });
+    void h.event("succeeded", T + 200);
+    h.set({ ...total(110), time: { busy: T + 300, idle: T + 200 } });
+    void h.event("started", T + 300);
+    expect((await h.runs()).map((run) => run.trigger)).toEqual(["chat", trigger]);
+  });
+});
+
 /**
  * Plays random orders of runs, usage, interruptions of the stream, slow answers and changes of ownership against a
  * simulated host. Whatever the order, the history may miss something but must never claim anything wrong.
@@ -1037,13 +1053,23 @@ describe("any order of events", () => {
     await history.load();
     const connecting = history.sync();
     if (chance(0.5)) await connecting;
+    // Events arrive in order, but possibly only after something else has happened.
+    const underway: Array<Parameters<typeof history.handle>[0]> = [];
+    const deliver = () => {
+      for (const event of underway.splice(0)) void history.handle(event);
+    };
     const emit = (type: string, data = {}, delay = 3) => {
-      if (connected) void history.handle({ type, created: clock + delay, data: { sessionID: "s", ...data } });
+      if (!connected) return;
+      underway.push({ type, created: clock + delay, data: { sessionID: "s", ...data } });
+      if (chance(0.7)) deliver();
     };
     const begin = () => {
       tick();
       const trigger = mode === "member" ? "delegation" : ["manual", "chat", "routine"][Math.floor(random() * 3)];
-      if (trigger === "manual") history.expect("s");
+      if (trigger === "manual") {
+        history.expect("s");
+        clock += 1 + Math.floor(random() * 5);
+      }
       active = { busy: clock, idle: null, outcome: "running", used: none(), own, trigger };
       truth.push(active);
       prompts.push({ created: clock + 1, type: trigger });
@@ -1084,6 +1110,9 @@ describe("any order of events", () => {
       } else if (mode !== "member" || truth.length === 0) begin();
       if (mode !== "connected" && chance(0.2)) {
         connected = !connected;
+        // What is still underway may be lost.
+        if (chance(0.5)) deliver();
+        underway.length = 0;
         note(`connected=${connected}`);
         if (connected) void history.sync();
       }
@@ -1110,6 +1139,7 @@ describe("any order of events", () => {
       deleted = true;
       note("deleted");
     }
+    deliver();
     await history.settled();
     const beforeSync = history.list().runs.slice().reverse();
     connected = true;
@@ -1147,7 +1177,7 @@ describe("any order of events", () => {
     let known = 0;
     for (let seed = 1; seed <= count; seed++) known += await play(seed, mode);
     // The usage must not simply always be unknown either.
-    expect(known / count).toBeGreaterThan({ connected: 0.35, interrupted: 0.1, member: 0.99 }[mode]);
+    expect(known / count).toBeGreaterThan({ connected: 0.2, interrupted: 0.1, member: 0.99 }[mode]);
   }, 120_000);
 });
 

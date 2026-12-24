@@ -391,7 +391,7 @@ try {
   await step("Absturz im Lauf: Historie bleibt, der Lauf gilt als abgebrochen", async () => {
     await rpc("run", { id: runner.id, prompt: "LANGSAM" });
     await waitForRun(runner.id, 6, "running");
-    // Auch im allerersten Lauf eines Chats: Der automatische Titel hat dabei schon etwas verbraucht.
+    // Auch im allerersten Lauf eines Chats, der danach kein `time.idle` hat.
     const fresh = await rpc("save", { input: agentInput("Absturz") });
     const { sessionID: freshSession } = await rpc("run", { id: fresh.id, prompt: "LANGSAM" });
     await waitForRun(fresh.id, 1, "running");
