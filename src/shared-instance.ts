@@ -166,9 +166,13 @@ function createFacade(hub: Hub, first: Instance): Context {
  */
 export function sharedSetup(dataKey: () => string, core: (ctx: Context, closed: AbortSignal) => Promise<Cleanup | void>) {
   return async (ctx: Context): Promise<Cleanup> => {
-    const key = dataKey();
     const instance: Instance = { ctx, live: true, gone: new AbortController(), guards: new Set() };
-    while (registry.get(key)?.closing) await registry.get(key)?.closing;
+    let key = dataKey();
+    // Asked again after waiting: the core determines its folder itself, and both must be the same one.
+    for (let hub = registry.get(key); hub?.closing; hub = registry.get(key)) {
+      await hub.closing;
+      key = dataKey();
+    }
     const existing = registry.get(key);
     if (existing?.failed) {
       throw new Error(say("The bots could not be started. Please restart OpenCode completely."));

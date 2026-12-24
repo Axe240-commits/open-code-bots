@@ -12,6 +12,7 @@ import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
 import type {
+  RunOwner,
   AgentInput,
   AgentRecord,
   AgentView,
@@ -1878,7 +1879,7 @@ export default Plugin.define({
           return { ok: false, error: message };
         }
         // The last chance to read what the subtask has used.
-        runHistory.observe(entry.sessionID, info);
+        runHistory.observe(entry.sessionID, delegationOwner(entry), info);
         try {
           await ctx.session.remove({ sessionID: entry.sessionID } as any);
         } catch (error) {
@@ -4701,9 +4702,21 @@ export default Plugin.define({
     // Changes from outside (e.g. an editor) are never overwritten; a second OpenCode process is already
     // kept out by claimDataDirectory.
     const knownContents = new Map<string, string | null>();
+    const MAX_RUNS_FILE = 20 * 1024 * 1024;
+    /** O_NONBLOCK: a pipe in place of the file must not hold anything up. */
+    async function readRegularFile(file: string, limit = Infinity): Promise<string> {
+      const handle = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile() || stat.size > limit) throw new Error(say("not a regular file or larger than 20 MB"));
+        return await handle.readFile("utf8");
+      } finally {
+        await handle.close();
+      }
+    }
     async function readForConflictCheck(file: string): Promise<string | null> {
       try {
-        return await fs.readFile(file, "utf8");
+        return await readRegularFile(file);
       } catch (error) {
         if (errorCode(error) === "ENOENT") return null;
         throw error;
@@ -7184,29 +7197,30 @@ export default Plugin.define({
     }
 
     const runsFile = (): string => path.join(dataDir(), "runs.json");
+    const delegationOwner = (entry: { memberId: string; teamId: string }): RunOwner => ({
+      kind: "member",
+      agentId: entry.memberId,
+      teamId: entry.teamId,
+      name: getRecord(entry.memberId)?.name ?? "",
+    });
     let runsReleased = false;
+    let runsWriting: Promise<unknown> = Promise.resolve();
     const runHistory = createRunHistory({
       read: async () => {
         await assertNoSymlinkEscape(dataDir(), runsFile());
-        const read = async () => {
-          // O_NONBLOCK: a pipe in place of the file must not hold up the start of the bots.
-          const handle = await fs.open(runsFile(), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-          try {
-            const stat = await handle.stat();
-            if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error(say("not a regular file or larger than 20 MB"));
-            return await handle.readFile("utf8");
-          } finally {
-            await handle.close();
-          }
-        };
-        return (await readJsonFile(runsFile(), "runs.json", true, read)) ?? null;
+        return (await readJsonFile(runsFile(), "runs.json", true, () => readRegularFile(runsFile(), MAX_RUNS_FILE))) ?? null;
       },
       write: async (content) => {
         // The next core may already be using the file.
         if (runsReleased) throw new Error(say("The bots are not active in this folder. Please restart OpenCode completely."));
-        await ensureDirs();
-        await assertNoSymlinkEscape(dataDir(), runsFile());
-        await writeOwnedFile(runsFile(), content);
+        if (Buffer.byteLength(content) > MAX_RUNS_FILE) throw new Error(say("not a regular file or larger than 20 MB"));
+        const writing = (async () => {
+          await ensureDirs();
+          await assertNoSymlinkEscape(dataDir(), runsFile());
+          await writeOwnedFile(runsFile(), content);
+        })();
+        runsWriting = writing.catch(() => undefined);
+        await writing;
       },
       session: async (sessionID) => {
         const checked = await readSessionInfoForOwnership(sessionID);
@@ -7221,9 +7235,7 @@ export default Plugin.define({
       },
       owner: (sessionID) => {
         const delegation = teamDelegations.get(sessionID);
-        if (delegation) {
-          return { kind: "member", agentId: delegation.memberId, teamId: delegation.teamId, name: getRecord(delegation.memberId)?.name ?? "" };
-        }
+        if (delegation) return delegationOwner(delegation);
         const team = teams.find((item) => item.sessionID === sessionID);
         if (team) return { kind: "team", agentId: teamLeadID(team), teamId: team.id, name: team.name };
         const record = records.find((item) => item.sessionID === sessionID || item.previousSessions.includes(sessionID));
@@ -13279,11 +13291,15 @@ Regeln für dich:
     emitChanged = (data = {}) => registration.events.emit("changed", data);
     await recordRuns();
     return async () => {
+      // Events that have already arrived still get into the queue.
+      await new Promise((resolve) => setImmediate(resolve));
       let timer: ReturnType<typeof setTimeout> | undefined;
       // A host that is shutting down may not answer any more.
       await Promise.race([runHistory.settled(), new Promise((resolve) => (timer = setTimeout(resolve, 3_000)))]);
       clearTimeout(timer);
+      // From here on no write begins; one that is under way must end before the next core uses the file.
       runsReleased = true;
+      await runsWriting;
     };
   }),
 });

@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRunHistory, followRuns, limitRuns, usageBetween, usageOf } from "../src/run-history.js";
+import { sharedSetup } from "../src/shared-instance.js";
 import type { RunInfo } from "../src/types.js";
 import { createHarness, type Harness, type HarnessOptions } from "./harness.js";
 
@@ -167,7 +168,7 @@ describe("runs.json", () => {
   });
 
   it("keeps unknown fields", async () => {
-    await withRuns(JSON.stringify({ version: 1, neu: 1, runs: [run({ outcome: "succeeded", ended: 5, started: 1, neu: { a: 1 } })] }), {});
+    await withRuns(JSON.stringify({ version: 1, neu: 1, runs: [run({ outcome: "succeeded", ended: 5, started: 1, base: undefined, neu: { a: 1 } })] }), {});
     begin("ses-lead");
     await until((runs) => expect(runs).toHaveLength(2));
     expect(await stored()).toMatchObject({ neu: 1, runs: [{ id: "r1", neu: { a: 1 } }, { outcome: "running" }] });
@@ -270,53 +271,61 @@ describe("catching up", () => {
   });
 });
 
-describe("review 48", () => {
-  const T = 1_000_000;
-  /** A history whose host answers can be held back. */
-  async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns?: boolean; routine?: boolean } = {}) {
-    let session: Record<string, unknown> | undefined = { ...total(100), time: { busy: T - 20, idle: T - 10 } };
-    let gate: Promise<void> | null = null;
-    let conflict = false;
-    const written: string[] = [];
-    const history = createRunHistory({
-      read: async () => ({ version: 1, since: T - 1, runs: options.runs ?? [] }),
-      write: async (content) => {
-        if (conflict) throw new Error("fremd");
-        written.push(content);
-      },
-      session: async () => {
-        const seen = session;
-        await gate;
-        return seen;
-      },
-      startedByRoutine: async () => options.routine ?? false,
-      owner: () => ({ kind: options.kind ?? "agent", agentId: "a", teamId: options.kind ? "t" : null, name: "A" }),
-      owns: () => options.owns ?? true,
-      isConflict: () => true,
-      sessions: () => ["s"],
-      changed: () => undefined,
-      processStarted: 0,
-      now: () => T,
-    });
-    return {
-      history,
-      written,
-      set: (value: typeof session) => (session = value),
-      conflict: (value: boolean) => (conflict = value),
-      hold: () => {
-        let open!: () => void;
-        gate = new Promise((resolve) => (open = () => { gate = null; resolve(); }));
-        return open;
-      },
-      event: (type: string, created: number, data = {}) =>
-        history.handle({ type: type === "usage" ? "session.usage.updated" : `session.execution.${type}`, created, data: { sessionID: "s", ...data } }),
-      runs: async () => {
-        await history.settled();
-        return history.list().runs;
-      },
-    };
-  }
+const T = 1_000_000;
+const MEMBER = { kind: "member" as const, agentId: "a", teamId: "t", name: "A" };
+/** A history whose host answers can be held back. */
+async function unit(options: { kind?: "agent" | "member"; runs?: unknown[]; owns?: boolean; routine?: boolean } = {}) {
+  let session: Record<string, unknown> | undefined = { ...total(100), time: { busy: T - 20, idle: T - 10 } };
+  let gate: Promise<void> | null = null;
+  let conflict = false;
+  let owns = options.owns ?? true;
+  let reads = 0;
+  let owned = true;
+  const written: string[] = [];
+  const history = createRunHistory({
+    read: async () => ({ version: 1, since: T - 1, runs: options.runs ?? [] }),
+    write: async (content) => {
+      if (conflict) throw new Error("fremd");
+      written.push(content);
+    },
+    session: async () => {
+      reads++;
+      const seen = session;
+      await gate;
+      return seen;
+    },
+    startedByRoutine: async () => options.routine ?? false,
+    owner: () => !owned ? null : ({ kind: options.kind ?? "agent", agentId: "a", teamId: options.kind ? "t" : null, name: "A" }),
+    owns: () => owns,
+    isConflict: () => true,
+    sessions: () => ["s"],
+    changed: () => undefined,
+    processStarted: 0,
+    now: () => T,
+  });
+  return {
+    history,
+    written,
+    set: (value: typeof session) => (session = value),
+    reads: () => reads,
+    disown: () => (owns = false),
+    foreign: () => (owned = false),
+    conflict: (value: boolean) => (conflict = value),
+    hold: () => {
+      let open!: () => void;
+      gate = new Promise((resolve) => (open = () => { gate = null; resolve(); }));
+      return open;
+    },
+    event: (type: string, created: number, data = {}) =>
+      history.handle({ type: type === "usage" ? "session.usage.updated" : `session.execution.${type}`, created, data: { sessionID: "s", ...data } }),
+    runs: async () => {
+      await history.settled();
+      return history.list().runs;
+    },
+  };
+}
 
+describe("review 48", () => {
   it("K166 does not record the run of a session that is not confirmed as its own", async () => {
     const h = await unit({ owns: false });
     await h.history.load();
@@ -387,7 +396,7 @@ describe("review 48", () => {
     await h.history.load();
     h.set(undefined);
     void h.event("started", T + 1);
-    h.history.observe("s", total(700));
+    h.history.observe("s", MEMBER, { ...total(700), outcome: "succeeded", time: { busy: T, idle: T + 40 } });
     void h.event("succeeded", T + 50);
     expect(await h.runs()).toMatchObject([{ kind: "member", outcome: "succeeded", usage: usage(700) }]);
   });
@@ -395,7 +404,7 @@ describe("review 48", () => {
   it("K169 keeps the usage read by the cleanup before the history is loaded", async () => {
     const run = { id: "r", sessionID: "s", kind: "member", agentId: "a", teamId: "t", name: "A", trigger: "delegation", started: T, ended: null, outcome: "running", usage: null, base: usage(0) };
     const h = await unit({ kind: "member", runs: [run] });
-    h.history.observe("s", total(700));
+    h.history.observe("s", MEMBER, { ...total(700), outcome: "succeeded", time: { busy: T, idle: T + 40 } });
     h.set(undefined);
     await h.history.load();
     await h.history.sync();
@@ -441,7 +450,6 @@ describe("review 48", () => {
     begin("ses-lead");
     end("ses-lead");
     // Closed at once: what has arrived is still written.
-    await new Promise((resolve) => setImmediate(resolve));
     await second.leave();
     expect((await stored()).runs).toMatchObject([{ sessionID: "ses-lead", outcome: "succeeded" }]);
     await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -511,6 +519,175 @@ describe("review 48", () => {
     expect(await h.runs()).toMatchObject([{ outcome: "succeeded" }]);
     expect(h.written).toEqual([]);
     expect(h.history.list().error).toBe("fremd");
+  });
+});
+
+describe("review 49", () => {
+  it.each(["event", "sync"])("K166 takes nothing over from a session that has changed hands (%s)", async (way) => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 101);
+    h.disown();
+    h.set({ ...total(350), outcome: "failed", time: { busy: T + 100, idle: T + 200 } });
+    if (way === "event") void h.event("failed", T + 201, { error: { type: "fremd" } });
+    else void h.history.sync();
+    const [run] = await h.runs();
+    expect(run).toMatchObject({ outcome: "unknown", ended: null, usage: null });
+    expect(run).not.toHaveProperty("error");
+  });
+
+  /** Holds back the replacement of runs.json. */
+  function holdRename() {
+    const rename = fs.rename.bind(fs);
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let waiting = 0;
+    const spy = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (String(to).endsWith("runs.json")) {
+        waiting++;
+        await gate;
+      }
+      return rename(from, to);
+    });
+    return { waiting: () => waiting, open: () => { spy.mockRestore(); open(); } };
+  }
+
+  it("K170/H109 lets a new core start only after the last write of the old one", async () => {
+    await start();
+    const held = holdRename();
+    begin("ses-lead");
+    await vi.waitFor(() => expect(held.waiting()).toBe(1));
+    const leaving = harness!.leave();
+    let opened = 0;
+    const next = ["/tmp/a", "/tmp/b"].map(async (directory) => {
+      const location = await harness!.joinLocation(directory);
+      opened++;
+      return location;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 3300));
+    expect(opened).toBe(0);
+    held.open();
+    await leaving;
+    const [first] = await Promise.all(next);
+    await vi.waitFor(() => expect(harness!.streams.size).toBe(1));
+    end("ses-lead");
+    await vi.waitFor(async () => {
+      const { runs, error } = (await first.rpc("listRuns")) as { runs: RunInfo[]; error: string | null };
+      expect(error).toBeNull();
+      expect(runs).toMatchObject([{ outcome: "succeeded" }]);
+    });
+    expect((await stored()).runs).toMatchObject([{ outcome: "succeeded" }]);
+    for (const location of await Promise.all(next)) await location.leave();
+  }, 10_000);
+
+  it("K171 looks up the data folder again after waiting for the old core", async () => {
+    let folder = "k171-a";
+    let release!: () => void;
+    const cores: string[] = [];
+    const setup = sharedSetup(() => folder, async () => {
+      cores.push(folder);
+      return () => new Promise<void>((resolve) => (release = resolve));
+    });
+    const ctx = { agent: { reload: async () => undefined } } as any;
+    const leave = await setup(ctx);
+    const left = leave();
+    await vi.waitFor(() => expect(release).toBeTruthy());
+    const waiting = setup(ctx);
+    folder = "k171-b";
+    release();
+    await left;
+    await waiting;
+    // A second location of that folder joins the same core.
+    await setup(ctx);
+    expect(cores).toEqual(["k171-a", "k171-b"]);
+  });
+
+  it("W192 records the middle one of three very quick runs", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    void h.event("started", T + 101);
+    h.set({ ...total(110), outcome: "succeeded", time: { busy: T + 100, idle: T + 140 } });
+    void h.event("succeeded", T + 141);
+    h.set({ ...total(120), time: { busy: T + 200, idle: T + 190 } });
+    void h.event("started", T + 152);
+    void h.event("succeeded", T + 191);
+    void h.event("started", T + 201);
+    expect((await h.runs()).map((run) => [run.started, run.outcome])).toEqual([
+      [T + 200, "running"],
+      [T + 152, "succeeded"],
+      [T + 100, "succeeded"],
+    ]);
+  });
+
+  it("W199 follows the order of arrival, not the progress of the queue", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    await h.event("started", T + 101);
+    const open = h.hold();
+    h.set({ ...total(110), outcome: "succeeded", time: { busy: T + 100, idle: T + 200 } });
+    void h.event("succeeded", T + 201);
+    h.history.expect("s");
+    h.set({ ...total(110), time: { busy: T + 300, idle: T + 200 } });
+    void h.event("started", T + 301);
+    h.history.expect("s");
+    open();
+    expect((await h.runs()).map((run) => run.trigger)).toEqual(["manual", "chat"]);
+  });
+
+  it("W201 completes a run that sync has recorded first", async () => {
+    const h = await unit();
+    await h.history.load();
+    const open = h.hold();
+    void h.history.sync();
+    h.set({ ...total(100), time: { busy: T + 100, idle: T - 10 } });
+    void h.event("started", T + 101);
+    h.set({ ...total(150), time: { busy: T + 100, idle: T + 200 } });
+    void h.event("failed", T + 201, { error: { type: "provider" } });
+    open();
+    expect(await h.runs()).toMatchObject([{ started: T + 100, ended: T + 200, outcome: "failed", error: "provider", usage: usage(50) }]);
+  });
+
+  it("W202 records a delegation that nobody has seen running", async () => {
+    const h = await unit({ kind: "member" });
+    await h.history.load();
+    h.history.observe("s", MEMBER, { ...total(700), outcome: "succeeded", time: { busy: T + 1, idle: T + 40 } });
+    expect(await h.runs()).toMatchObject([{ kind: "member", started: T + 1, ended: T + 40, outcome: "succeeded", usage: usage(700), trigger: "delegation" }]);
+    h.set(undefined);
+    void h.event("started", T + 2);
+    void h.event("succeeded", T + 41);
+    expect(await h.runs()).toHaveLength(1);
+  });
+
+  it("W203 does not read chats that belong to nobody here", async () => {
+    const h = await unit();
+    await h.history.load();
+    h.foreign();
+    void h.event("started", T + 1);
+    void h.event("usage", T + 2, total(5));
+    void h.event("succeeded", T + 3);
+    expect(await h.runs()).toEqual([]);
+    expect(h.reads()).toBe(0);
+  });
+
+  it("W204 does not write a file it would refuse to load", async () => {
+    await start({ files: { "agents.json": JSON.stringify({ version: 1, agents: [{ id: LEAD, name: "Lead", directory: "/tmp", sessionID: "ses-lead", sessionDirectory: "/tmp" }] }), "runs.json": JSON.stringify({ version: 1, runs: [], neu: "x".repeat(20 * 1024 * 1024 - 100) }) }, teams: undefined });
+    begin("ses-lead");
+    await vi.waitFor(async () => expect((await list()).error).toContain("20 MB"));
+    expect((await stored()).runs).toEqual([]);
+  });
+
+  it("W205 does not hang when a pipe replaces the file later", async () => {
+    await start();
+    const file = path.join(harness!.dataDir, "runs.json");
+    await fs.rm(file, { force: true });
+    execFileSync("mkfifo", [file]);
+    begin("ses-lead");
+    await vi.waitFor(async () => expect((await list()).error).toContain("20 MB"));
+    end("ses-lead");
+    await until((runs) => expect(runs).toMatchObject([{ outcome: "succeeded" }]));
   });
 });
 
