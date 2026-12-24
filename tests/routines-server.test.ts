@@ -43,7 +43,6 @@ const view = () => h!.rpc("get", { id: BOT }) as Promise<AgentView>;
 const add = (prompt: string, extra = {}, routineId?: string) =>
   h!.rpc("saveRoutine", { agentId: BOT, routineId, routine: { enabled: true, trigger, prompt, name: prompt, ...extra } }) as Promise<{ id: string; agent: AgentView }>;
 const live = () => [...h!.automations.values()].map((item) => [item.action.prompt, item.action.to.session]);
-const input = (view: AgentView, extra = {}) => ({ ...view, ...extra });
 
 describe("moving the single routine to the list", () => {
   const old = { agents: [bot({ routine: single }), { id: "bot-zwei", name: "Zwei", directory: "/tmp" }], automations: [automation("aut-old"), automation("aut-foreign", { state: undefined })] };
@@ -122,30 +121,77 @@ describe("several routines of a bot", () => {
     expect(live()).toEqual([["A", sessionID]]);
   });
 
-  it("removes them with the bot, and after a restart if that was cut off", async () => {
+  it("removes them with the bot, but keeps them when the deletion fails", async () => {
     await start();
     await add("A");
     await add("B");
-    const routines = await fs.readFile(path.join(h!.dataDir, "routines.json"), "utf8");
-    const left = [...h!.automations.values()].map((item) => ({ ...item }));
+    h!.failNextSessionRemove("ses-eins");
+    await expect(h!.rpc("remove", { id: BOT })).rejects.toThrow();
+    expect([live().length, (await read("routines.json")).routines.length]).toEqual([2, 2]);
     await h!.rpc("remove", { id: BOT });
-    expect([live(), (await read("routines.json")).routines]).toEqual([[], []]);
-    await restart({ files: { "agents.json": '{"version":1,"agents":[]}', "routines.json": routines }, automations: left });
-    expect([live(), (await read("routines.json")).routines]).toEqual([[], []]);
+    expect([live(), await read("routines.json")]).toMatchObject([[], { routines: [], removed: [], leaving: [] }]);
   });
 
-  it("lets the editor change only the first one", async () => {
+  const seen = (item: AgentView) => (item.routines[0] ? { id: item.routines[0].id, routine: item.routines[0] } : null);
+  const save = (from: AgentView, extra = {}) => h!.rpc("save", { id: BOT, input: { ...from, ...extra }, routineBase: seen(from) }) as Promise<AgentView>;
+
+  it("lets the editor change only the routine it shows", async () => {
     await start();
     await add("A");
     await add("B");
     const before = await view();
     // Saving without a change touches nothing.
-    await h!.rpc("save", { id: BOT, input: input(before) });
+    await save(before);
     expect([h!.createdAutomations.length, h!.deletedAutomations]).toEqual([2, []]);
-    await h!.rpc("save", { id: BOT, input: input(before, { routine: { ...before.routine, prompt: "A2" } }) });
+    const changed = await save(before, { routine: { ...before.routine, prompt: "A2" } });
     expect(live()).toEqual([["B", "ses-eins"], ["A2", "ses-eins"]]);
-    const saved = (await h!.rpc("save", { id: BOT, input: input(before, { routine: null }) })) as AgentView;
-    expect(saved.routines.map((item) => item.name)).toEqual(["B"]);
+    expect((await save(changed, { routine: null })).routines.map((item) => item.name)).toEqual(["B"]);
+  });
+
+  it("refuses what an outdated editor sends and saves nothing of it (K184)", async () => {
+    await start();
+    const { id } = await add("A");
+    await add("B");
+    const old = await view();
+    await h!.rpc("removeRoutine", { agentId: BOT, routineId: id });
+    for (const routine of [{ ...old.routine, prompt: "X" }, null, old.routine]) await expect(save(old, { name: "Neu", routine })).rejects.toThrow();
+    // A client that does not tell what it has seen.
+    await expect(h!.rpc("save", { id: BOT, input: { ...old, routine: null } })).rejects.toThrow();
+    expect(await view()).toMatchObject({ name: "Eins", routines: [{ name: "B", prompt: "B" }] });
+    await add("B2", {}, (await view()).routines[0]!.id);
+    await expect(save({ ...old, routines: [{ ...old.routines[1]! }] }, { routine: null })).rejects.toThrow();
+    expect(live()).toEqual([["B2", "ses-eins"]]);
+  });
+
+  it("tells when the bot was saved but its routine was not (W244)", async () => {
+    await start();
+    const before = await view();
+    const file = path.join(h!.dataDir, "routines.json");
+    // Writing the file fails, everything else works.
+    await fs.mkdir(file);
+    const saved = await save(before, { name: "Neu", routine: { enabled: true, trigger, prompt: "A" } });
+    expect(saved).toMatchObject({ name: "Neu", routines: [] });
+    expect(saved.routineError).toBeTruthy();
+    const { data } = (await h!.rpc("exportAgent", { id: BOT })) as { data: string };
+    const agent = { ...JSON.parse(data).agent, routines: [{ trigger, prompt: "A" }, { trigger, prompt: "B" }] };
+    const copy = (await h!.rpc("importAgent", { data: JSON.stringify({ agent }) })) as AgentView;
+    expect([copy.routineError ? "gemeldet" : "", copy.routines]).toEqual(["gemeldet", []]);
+    expect(h!.automations.size).toBe(0);
+  });
+
+  it.each([
+    ["agents.json is missing", null, false],
+    ["the list is empty without a deletion", '{"version":1,"agents":[]}', false],
+    ["the deletion had begun", '{"version":1,"agents":[]}', true],
+  ])("removes routines without a bot only for a proven deletion: %s (K183)", async (_name, agents, begun) => {
+    await start();
+    await add("A");
+    const routines = await read("routines.json");
+    if (begun) routines.leaving = [{ agentId: BOT, teamId: null }];
+    const files: Record<string, string> = { "routines.json": JSON.stringify(routines) };
+    if (agents) files["agents.json"] = agents;
+    await restart({ files });
+    expect([h!.automations.size, (await read("routines.json")).routines.length]).toEqual(begun ? [0, 0] : [1, 1]);
   });
 
   it("copies, exports and imports all of them, switched off", async () => {

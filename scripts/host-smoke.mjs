@@ -180,6 +180,11 @@ const agentInput = (name, extra = {}) => ({
 });
 const routine = (prompt, enabled = true) => ({ enabled, trigger: { type: "cron", cron: "0 4 1 1 *" }, prompt });
 const view = async (id) => (await rpc("list")).agents.find((item) => item.id === id);
+// Welche Routine der Editor beim Öffnen gesehen hat.
+const seen = async (id) => {
+  const [first] = (await view(id)).routines;
+  return first ? { id: first.id, routine: first } : null;
+};
 const targets = (list) => list.map((item) => item.action?.to?.session);
 
 try {
@@ -209,7 +214,7 @@ try {
 
   await step("Routine ändern ersetzt genau eine Automation", async () => {
     const before = bot.routine.automationId;
-    bot = await rpc("save", { id: bot.id, input: agentInput("Smoke", { memory: "Merksatz", routine: routine("Neu") }) });
+    bot = await rpc("save", { id: bot.id, input: agentInput("Smoke", { memory: "Merksatz", routine: routine("Neu") }), routineBase: await seen(bot.id) });
     const list = await automations();
     assert.equal(list.length, 1);
     assert.notEqual(list[0].id, before);
@@ -618,7 +623,7 @@ try {
 
     // Der Bot allein bleibt unter dem Limit, erst mit dem Subagenten im Hintergrund ist es erreicht.
     await set({ runTokens: 300 });
-    await rpc("save", { id: limited.id, input: agentInput("Begrenzt", { directory: other, preset: "autonomous", routine: routine("LANGSAM") }) });
+    await rpc("save", { id: limited.id, input: agentInput("Begrenzt", { directory: other, preset: "autonomous", routine: routine("LANGSAM") }), routineBase: await seen(limited.id) });
     const parent = await rpc("run", { id: limited.id, prompt: tool("subagent", { agent: "fragend", description: "Teil", prompt: slow }) });
     const deadline = Date.now() + 10_000;
     let subagent;

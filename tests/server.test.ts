@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentInput, AgentView, ListResult, TeamView } from "../src/types.js";
 import { createHarness, type Harness } from "./harness.js";
+import { singleRoutine } from "../src/single-routine.js";
 import { keepSingleRoutine } from "./single-routine.js";
 
 // The code for the single routine from before the list; see src/single-routine.ts.
@@ -70,7 +71,10 @@ async function saveAgent(h: Harness, input: AgentInput): Promise<AgentView> {
 }
 
 async function saveExisting(h: Harness, id: string, input: AgentInput): Promise<AgentView> {
-  return (await h.rpc("save", { id, input })) as unknown as AgentView;
+  if (singleRoutine.kept) return (await h.rpc("save", { id, input })) as unknown as AgentView;
+  const { routines } = (await h.rpc("get", { id }).catch(() => ({ routines: [] }))) as unknown as AgentView;
+  const routineBase = routines[0] ? { id: routines[0].id, routine: routines[0] } : null;
+  return (await h.rpc("save", { id, input, routineBase })) as unknown as AgentView;
 }
 
 async function saveTeam(h: Harness, name: string, memberIDs: string[], leadID: string): Promise<TeamView> {
@@ -547,6 +551,7 @@ describe("routine lifecycle (W2/W3)", () => {
       id: created.id,
       input: makeAgent({ name: "Editor", routine: makeRoutine(), directory: newDir, memory: "Stand A" }),
       memoryBase: "Stand A",
+      routineBase: { id: created.routines[0]!.id, routine: created.routines[0] },
     });
     await waiting;
     await h.tool("memory", { action: "append", text: "neue Notiz" }, { agent: created.id });

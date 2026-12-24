@@ -46,7 +46,9 @@ async function saveAgent(h: Harness, input: AgentInput): Promise<AgentView> {
   return (await h.rpc("save", { input })) as unknown as AgentView;
 }
 async function saveExisting(h: Harness, id: string, input: AgentInput): Promise<AgentView> {
-  return (await h.rpc("save", { id, input })) as unknown as AgentView;
+  const { routines } = (await h.rpc("get", { id }).catch(() => ({ routines: [] }))) as unknown as AgentView;
+  const routineBase = routines[0] ? { id: routines[0].id, routine: routines[0] } : null;
+  return (await h.rpc("save", { id, input, routineBase })) as unknown as AgentView;
 }
 async function saveTeam(h: Harness, name: string, memberIDs: string[], leadID: string): Promise<TeamView> {
   return (await h.rpc("saveTeam", { input: { name, memberIDs, leadID } })) as unknown as TeamView;

@@ -95,6 +95,8 @@ export type AgentView = AgentInput & {
   /** The first routine, for the editor that knows only one. */
   routine: RoutineView | null;
   routines: RoutineEntry[];
+  /** The bot was saved, but not its routines. */
+  routineError?: string;
   /** W49: ID of an open routine repair journal affecting this agent, if any. */
   repairTxId?: string | null;
 };

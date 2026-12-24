@@ -923,4 +923,14 @@ export const MESSAGES_DE: Record<string, string> = {
     "Routine",
   "The routine contains invalid data and was not saved.":
     "Die Routine enthält ungültige Daten und wurde nicht gespeichert.",
+  "OpenCode gives no answer.":
+    "OpenCode antwortet nicht.",
+  "The folder {{directory}} cannot be checked for an old automation of this routine.":
+    "Der Ordner {{directory}} lässt sich nicht auf eine alte Automation dieser Routine prüfen.",
+  "Automation {{id}} belongs to something else and was left alone. Save the routine to create a new one.":
+    "Die Automation {{id}} gehört zu etwas anderem und blieb unberührt. Speichere die Routine, um eine neue anzulegen.",
+  "The routine has been changed in the meantime. Reload it before you save – your older version was not applied.":
+    "Die Routine wurde inzwischen geändert. Lade sie neu, bevor du speicherst – deine ältere Fassung wurde nicht übernommen.",
+  "Agent":
+    "Agent",
 };
