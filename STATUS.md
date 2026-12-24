@@ -255,14 +255,14 @@ GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich, noch oh
   - **K165:** Nach einem fehlgeschlagenen Start mit bereits beigetretenen Ordnern sind deren Bots gesperrt, und im selben Prozess startet kein zweiter Datenstand.
   - **W183/W178:** Eine nicht gelistete Automation, die einem anderen Agenten zugeordnet ist, wird nie gelöscht; abgebrochene Grep-Freigaben werden entfernt bzw. begrenzt.
 - **Sechsunddreißigstreview (24.12.2026): Bootstrap-Commit freigegeben.** K163–K165 bestätigt. Bericht: `docs/reviews/2026-12-24-sechsunddreissigstreview.md`. Folgearbeit: W168–W171, W173, W174, W181, Rest von W183 (Zuordnungsprüfung auch in Save, `newChat` und Guard-Recovery) und fehlende Tests zu W178. W184 betrifft nur nie veröffentlichte Entwicklungsstände.
+- **Veröffentlicht (24.12.2026):** Bootstrap-Commit auf `main`, CI `quality` grün, Ruleset für `main` aktiv (PR-Pflicht, Status-Check, Schutz vor Force-Push und Löschen).
 - **Weiterhin offen:** Offen bleibt der manuelle Klicktest der Oberfläche in OpenCode Desktop.
 
 ## Nächste Schritte
 
-1. Ersten Commit auf `main` pushen und CI-Lauf abwarten (Review ist freigegeben)
-2. Manuellen Klicktest der Oberfläche in OpenCode Desktop durchführen
-3. Branch-Ruleset für `main` einrichten (PR, Status-Check `quality`, Force-Push-Schutz)
-4. Mit Goal 1 (Fundament & Migration) und Goal 2 (Zentrale, Run-Historie, Kostenlimits) beginnen
+1. Manuellen Klicktest der Oberfläche in OpenCode Desktop durchführen
+2. Warnungen aus den Reviews als Folgearbeit abarbeiten (W168–W171, W173, W174, W181, W183)
+3. Mit Goal 1 (Fundament & Migration) und Goal 2 (Zentrale, Run-Historie, Kostenlimits) beginnen
 
 ## Hinweise zur Tool-Landschaft
 
