@@ -29,7 +29,6 @@ export type SubagentGuardOptions = {
 };
 
 const PROBE = "agentSidebarProbe";
-const MAX_DEPTH = 20;
 const MAX_KNOWN = 5_000;
 const PATIENCE = 5_000;
 const STRICTNESS: Record<Effect, number> = { allow: 0, ask: 1, deny: 2 };
@@ -50,6 +49,9 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
   const probes = new Map<string, (effect: Effect) => void>();
   /** Bots above a session, as they were when it began. A bot stays responsible if its chat switches the agent. */
   const known = new Map<string, Starter[]>();
+  const searches = new Map<string, Promise<Starter[]>>();
+  /** Sessions at work; what is known about them is never forgotten. */
+  const active = new Set<string>();
 
   /** Rejects when the host takes too long: a tool call must never hang because of this check. */
   function inTime<T>(work: Promise<T>): Promise<T> {
@@ -61,15 +63,19 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
   }
 
   /** The bots that have led to this session, the nearest first. */
-  async function find(sessionID: string, depth = 0): Promise<Starter[]> {
+  function starters(sessionID: string): Promise<Starter[]> {
     const before = known.get(sessionID);
-    if (before) {
-      // Used again: the oldest unused ones are forgotten first.
-      known.delete(sessionID);
-      known.set(sessionID, before);
-      return before;
-    }
-    if (depth >= MAX_DEPTH) throw new UnknownStarter();
+    if (before) return Promise.resolve(before);
+    // Whoever asks meanwhile gets the same answer: a second look could already see another agent in the chat.
+    const running = searches.get(sessionID);
+    if (running) return running;
+    // Parents that lead in a circle would wait for each other, which ends with the time limit as well.
+    const search = inTime(find(sessionID)).finally(() => searches.delete(sessionID));
+    searches.set(sessionID, search);
+    return search;
+  }
+
+  async function find(sessionID: string): Promise<Starter[]> {
     const session = await options.session(sessionID);
     // Deleting a chat deletes its subagents too, so this one is about to disappear.
     if (!session) throw new UnknownStarter();
@@ -78,17 +84,13 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
     const parent = await options.session(parentID);
     if (!parent) throw new UnknownStarter();
     const direct = typeof parent.agent === "string" && options.isBot(parent.agent) ? [{ sessionID: parentID, agent: parent.agent }] : [];
-    const found = [...direct, ...(await find(parentID, depth + 1))];
-    // Someone else may have been faster, and saw the earlier state.
-    const first = known.get(sessionID);
-    if (first) return first;
-    if (found.length > 0) {
-      if (known.size >= MAX_KNOWN) known.delete(known.keys().next().value!);
+    const found = [...direct, ...(await starters(parentID))];
+    if (found.length > 0 && !known.has(sessionID)) {
+      if (known.size >= MAX_KNOWN) for (const id of known.keys()) if (!active.has(id)) { known.delete(id); break; }
       known.set(sessionID, found);
     }
-    return found;
+    return known.get(sessionID) ?? found;
   }
-  const starters = (sessionID: string) => inTime(find(sessionID));
 
   function effectFor(starter: Starter, event: Evaluation): Promise<Effect> {
     // Deleted meanwhile: nobody can say any more what it was allowed to do.
@@ -118,7 +120,11 @@ export function createSubagentGuard(options: SubagentGuardOptions) {
     starters,
     /** A session begins to work: from now on it is known for whom, even if its chat switches the agent. */
     began(sessionID: string): void {
+      active.add(sessionID);
       void starters(sessionID).catch(() => undefined);
+    },
+    ended(sessionID: string): void {
+      active.delete(sessionID);
     },
     /** Takes the answer when the event is a question of `restrict`, and ends it there. */
     answer(event: Evaluation): boolean {

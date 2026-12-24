@@ -7386,8 +7386,10 @@ export default Plugin.define({
             return runHistory.sync();
           },
           handle: (received) => {
-            const started = received.type === "session.execution.started" ? received.data?.sessionID : undefined;
-            if (started && records.length > 0) subagents.began(started);
+            const sessionID = received.data?.sessionID;
+            if (sessionID && received.type === "session.execution.started") {
+              if (records.length > 0) subagents.began(sessionID);
+            } else if (sessionID && received.type.startsWith("session.execution.")) subagents.ended(sessionID);
             const event = limits.explain(received);
             void limits.handle(event).catch(() => undefined);
             return runHistory.handle(event);

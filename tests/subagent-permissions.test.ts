@@ -105,16 +105,49 @@ describe("subagents of a bot", () => {
     expect((await decide("neu")).effect).toBe("allow");
   });
 
-  it("does not forget subagents in use when many others are added (K179)", async () => {
+  it("never forgets a subagent at work, however many others are added (K179)", async () => {
     const { decide, guard, sessions } = make(structuredClone(CHAIN), { bot: "deny", bot2: "allow" });
-    await decide("k");
+    guard.began("k");
+    await guard.starters("k");
     sessions.s!.agent = "bot2";
-    for (let i = 0; i < 6_000; i++) {
-      sessions[`x${i}`] = { parentID: "s" };
-      await guard.starters(`x${i}`);
-      if (i % 1_000 === 0) await decide("k");
-    }
+    const add = async (prefix: string) => {
+      for (let i = 0; i < 5_100; i++) {
+        sessions[`${prefix}${i}`] = { parentID: "s" };
+        await guard.starters(`${prefix}${i}`);
+      }
+    };
+    await add("x");
     expect((await decide("k")).effect).toBe("deny");
+    guard.ended("k");
+    await add("y");
+    expect((await decide("k")).effect).toBe("allow");
+  });
+
+  it("uses the search from the start for a check that comes meanwhile (K179)", async () => {
+    const sessions = structuredClone(CHAIN);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let reads = 0;
+    const guard = createSubagentGuard({
+      isBot: (agent) => agent.startsWith("bot"),
+      name: (agent) => agent,
+      session: async (id) => {
+        const seen = { ...sessions[id]! };
+        // The first search has seen the first bot, and is held up when it looks for the parents of that chat.
+        if (id === "s" && ++reads === 2) await held;
+        return seen;
+      },
+      assert: async () => undefined,
+    });
+    guard.began("k");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(reads).toBe(2);
+    sessions.s!.agent = "bot2";
+    const check = guard.starters("k");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    release();
+    expect(await check).toEqual([{ sessionID: "s", agent: "bot" }]);
+    expect(await guard.starters("k")).toEqual([{ sessionID: "s", agent: "bot" }]);
   });
 
   it.each(["session", "assert"] as const)("asks instead of hanging when the host does not answer (W234), %s", async (which) => {
