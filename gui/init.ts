@@ -1,5 +1,6 @@
 import plugin from "@opencode/plugin";
 import ui from "@opencode/ui";
+import { buttons, card, cardTitle, emptyState, heading, hint, label, labeled, list, loading, notice, page, para, problem, quote, section, strongHint } from "./parts.js";
 import { AVATARS, avatarDef } from "../src/avatars.js";
 import {
   CRON_PRESETS,
@@ -165,6 +166,7 @@ export default plugin.defineWindow((ctx) => {
   const Sessions = ctx.GetService("Sessions");
   const Tabs = ctx.GetService("Tabs");
   const Layout = ctx.GetService("Layout");
+  const Composer = ctx.GetService("Composer");
   const Dialog = ctx.GetService("Dialog");
   const Toast = ctx.GetService("Toast");
   const Menu = ctx.GetService("Menu");
@@ -173,36 +175,42 @@ export default plugin.defineWindow((ctx) => {
   const System = ctx.GetService("System");
 
   // Host-owned text fields. Their order is fixed so the host restores them across a hot reload.
-  const agentNameEd = ctx.CreateEditor("");
-  const agentEmojiEd = ctx.CreateEditor("🤖");
-  const agentDescEd = ctx.CreateEditor("");
-  const agentTaskEd = ctx.CreateEditor("");
-  const agentRunPromptEd = ctx.CreateEditor("");
-  const agentDirectoryEd = ctx.CreateEditor("");
-  const agentMemoryEd = ctx.CreateEditor("");
-  const routinePromptEd = ctx.CreateEditor("");
-  const routineCronEd = ctx.CreateEditor("0 9 * * *");
-  const routineEveryEd = ctx.CreateEditor("1 hour");
-  const teamNameEd = ctx.CreateEditor("");
-  const teamEmojiEd = ctx.CreateEditor("👥");
-  const teamDescEd = ctx.CreateEditor("");
-  const teamGoalEd = ctx.CreateEditor("");
-  const teamDirectoryEd = ctx.CreateEditor("");
-  const boardEd = ctx.CreateEditor("");
-  const skillNameEd = ctx.CreateEditor("");
-  const skillIdEd = ctx.CreateEditor("");
-  const skillDescEd = ctx.CreateEditor("");
-  const skillContentEd = ctx.CreateEditor("");
+  const editors: ReturnType<typeof ctx.CreateEditor>[] = [];
+  const createEditor: typeof ctx.CreateEditor = (...args) => {
+    const editor = ctx.CreateEditor(...args);
+    editors.push(editor);
+    return editor;
+  };
+  const agentNameEd = createEditor("");
+  const agentEmojiEd = createEditor("🤖");
+  const agentDescEd = createEditor("");
+  const agentTaskEd = createEditor("");
+  const agentRunPromptEd = createEditor("");
+  const agentDirectoryEd = createEditor("");
+  const agentMemoryEd = createEditor("");
+  const routinePromptEd = createEditor("");
+  const routineCronEd = createEditor("0 9 * * *");
+  const routineEveryEd = createEditor("1 hour");
+  const teamNameEd = createEditor("");
+  const teamEmojiEd = createEditor("👥");
+  const teamDescEd = createEditor("");
+  const teamGoalEd = createEditor("");
+  const teamDirectoryEd = createEditor("");
+  const boardEd = createEditor("");
+  const skillNameEd = createEditor("");
+  const skillIdEd = createEditor("");
+  const skillDescEd = createEditor("");
+  const skillContentEd = createEditor("");
   const limitEds: Record<LimitKind, ReturnType<typeof ctx.CreateEditor>> = {
-    runTokens: ctx.CreateEditor(""),
-    dayTokens: ctx.CreateEditor(""),
-    runCost: ctx.CreateEditor(""),
-    dayCost: ctx.CreateEditor(""),
-    dayRuns: ctx.CreateEditor(""),
+    runTokens: createEditor(""),
+    dayTokens: createEditor(""),
+    runCost: createEditor(""),
+    dayCost: createEditor(""),
+    dayRuns: createEditor(""),
   };
   /** One pattern per line. */
-  const routineFilesEd = ctx.CreateEditor("");
-  const routineNameEd = ctx.CreateEditor("");
+  const routineFilesEd = createEditor("");
+  const routineNameEd = createEditor("");
   /** Limits of the bot or team in the editor; they are saved on their own. */
   let limitsShown: { target: { agentId: string } | { teamId: string }; view: LimitsView | null; error: string | null; saving: boolean } | null = null;
 
@@ -1412,7 +1420,7 @@ export default plugin.defineWindow((ctx) => {
       ui.button({ text: t("Reload"), icon: "refresh", size: "small", variant: "neutral", onPress: () => void refresh(true) }),
       ...(state.rawFiles.length
         ? [
-            ui.text(t("The files stay as they are. Save a copy before you repair them. After the repair, restart OpenCode completely."), { size: 12, color: "text-base", wrap: true }),
+            para(t("The files stay as they are. Save a copy before you repair them. After the repair, restart OpenCode completely.")),
             ...state.rawFiles.map((file) =>
               ui.button({
                 key: `raw-${file}`,
@@ -1868,22 +1876,10 @@ export default plugin.defineWindow((ctx) => {
     render: () =>
       ui.col({ w: "full", gap: 10, pad: 16 }, [
         ui.text(t("Custom skill"), { weight: "semibold", size: 15 }),
-        ui.col({ role: "group", label: "Name", gap: 4 }, [
-          ui.text("Name", { size: 12, color: "text-base" }),
-          ui.field({ label: "Name", editor: skillNameEd, placeholder: t("e.g. Source check"), w: "full" }),
-        ]),
-        ui.col({ role: "group", label: "ID (optional)", gap: 4 }, [
-          ui.text("ID (optional)", { size: 12, color: "text-base" }),
-          ui.field({ label: "ID (optional)", editor: skillIdEd, placeholder: t("e.g. source-check"), w: "full" }),
-        ]),
-        ui.col({ role: "group", label: t("Description"), gap: 4 }, [
-          ui.text(t("Description"), { size: 12, color: "text-base" }),
-          ui.field({ label: t("Description"), editor: skillDescEd, placeholder: t("When should the agent use this skill?"), w: "full" }),
-        ]),
-        ui.col({ role: "group", label: t("Content"), gap: 4 }, [
-          ui.text(t("Content"), { size: 12, color: "text-base" }),
-          ui.field({ label: t("Content"), editor: skillContentEd, placeholder: t("Instructions, checklist or rules …"), multiline: true, w: "full" }),
-        ]),
+        labeled("Name", ui.field({ label: "Name", editor: skillNameEd, placeholder: t("e.g. Source check"), w: "full" })),
+        labeled("ID (optional)", ui.field({ label: "ID (optional)", editor: skillIdEd, placeholder: t("e.g. source-check"), w: "full" })),
+        labeled(t("Description"), ui.field({ label: t("Description"), editor: skillDescEd, placeholder: t("When should the agent use this skill?"), w: "full" })),
+        labeled(t("Content"), ui.field({ label: t("Content"), editor: skillContentEd, placeholder: t("Instructions, checklist or rules …"), multiline: true, w: "full" })),
         ui.row({ w: "full", gap: 8, justify: "end" }, [
           ui.button({ text: t("Cancel"), variant: "neutral", onPress: () => Dialog.Close() }),
           ui.button({ text: t("Apply"), variant: "contrast", onPress: () => saveSkillDialog() }),
@@ -1944,34 +1940,12 @@ export default plugin.defineWindow((ctx) => {
     return ui.badge({ text: status.label, variant });
   }
 
-  function section(title: string, children: (UiNode | null | undefined | false)[], hint?: string): UiNode {
-    const body: (UiNode | null | undefined | false)[] = [ui.text(title, { role: "heading", weight: "semibold", size: 13 })];
-    if (hint) body.push(ui.text(hint, { size: 11, color: "text-base", wrap: true }));
-    body.push(...children);
-    return ui.frame({ w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 12, gap: 8 }, body);
-  }
-
-  function labeled(label: string, control: UiNode, hint?: string): UiNode {
-    // OpenCode 2.6.7 names a text field after its placeholder; the group gives it its real name.
-    return ui.col({ role: "group", label, w: "full", gap: 4 }, [
-      ui.text(label, { size: 12, weight: "medium", color: "text-base" }),
-      control,
-      ...(hint ? [ui.text(hint, { size: 11, color: "text-base", wrap: true })] : []),
-    ]);
-  }
-
-  function infoNote(text: string): UiNode {
-    return ui.box({ w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 8, px: 10, py: 8 }, [
-      ui.text(text, { size: 11, color: "text-base", wrap: true }),
-    ]);
-  }
+  const infoNote = (text: string) => notice("info", [hint(text)]);
 
   // Validation errors are message keys; other errors have no translation and are shown as they are.
   function errorBanner(message: string | null = state.error): UiNode | null {
     if (!message) return null;
-    return ui.box({ role: "alert", w: "full", fill: "status-danger-bg", border: "status-danger", borderWidth: 1, radius: 8, px: 10, py: 8 }, [
-      ui.text(t(message), { size: 12, color: "status-danger-strong", wrap: true }),
-    ]);
+    return notice("danger", [ui.text(t(message), { size: 12, color: "status-danger-strong", wrap: true })], "alert");
   }
 
   function boardErrorBanner(): UiNode | null {
@@ -1994,9 +1968,18 @@ export default plugin.defineWindow((ctx) => {
   /** Routines of an agent that is not saved yet have no id. */
   const newRoutineKey = (index: number) => cardKey(`new-${index}`);
 
-  /** Save and Delete lose the keyboard, because OpenCode takes it from a button that is disabled. Whoever has moved on to the chat stays there. */
+  /** Save and Delete lose the keyboard, because OpenCode takes it from a button that is disabled. Whoever is writing in the meantime, in the chat or in a field, stays there. */
   function continueAt(key: string) {
-    if (Layout.RegionFocused()) Layout.Focus(key);
+    // Not `RegionFocused`: once the disabled button has lost the keyboard, it says sometimes yes and sometimes no.
+    const session = Sessions.Routed();
+    if (session && Layout.PanelState("agents", session.id) === "visible" && !Composer.Focused() && !editors.some((editor) => editor.Focused())) Layout.Focus(key);
+  }
+
+  /** For a button that stays where it is: it can only take the keyboard once it is drawn as enabled again. */
+  async function continueAfter(work: Promise<void>, key: string | (() => string)) {
+    await work;
+    await task.wait(0.1);
+    continueAt(typeof key === "string" ? key : key());
   }
 
   /** After an entry is gone: the one that took its place, or else the button for a new one. */
@@ -2108,14 +2091,16 @@ export default plugin.defineWindow((ctx) => {
   function firstChatNote(): UiNode | null {
     const [agent] = state.agents;
     if (!agent || state.agents.length > 1 || state.teams.length > 0 || agent.sessionID || agent.repairTxId) return null;
-    return ui.box({ role: "status", w: "full", fill: "surface-1", border: "accent", borderWidth: 1, radius: 10, pad: 12 }, [
-      ui.col({ w: "full", gap: 8 }, [
-        ui.text(t("{{name}} is ready", { name: agent.name }), { weight: "semibold", size: 13 }),
-        ui.text(t("Open its chat and write what you want to know or what it should do. Later you get there with a click on its picture."), { size: 12, color: "text-base", wrap: true }),
+    return notice(
+      "next",
+      [
+        cardTitle(t("{{name}} is ready", { name: agent.name })),
+        para(t("Open its chat and write what you want to know or what it should do. Later you get there with a click on its picture.")),
         noModelNote(),
-        ui.row({ w: "full" }, [ui.button({ key: "first-chat", text: t("Open chat"), icon: "comment", variant: "contrast", size: "small", disabled: !!state.busyId, onPress: () => void openChat(agent) })]),
-      ]),
-    ]);
+        buttons([ui.button({ key: "first-chat", text: t("Open chat"), icon: "comment", variant: "contrast", size: "small", disabled: !!state.busyId, onPress: () => void openChat(agent) })]),
+      ],
+      "status",
+    );
   }
 
   function renderAgentsList(): UiNode {
@@ -2123,19 +2108,16 @@ export default plugin.defineWindow((ctx) => {
       if (state.loadError) {
         return loadErrorView();
       }
-      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading agents …"), { size: 12, color: "text-base" })]);
+      return loading(t("Loading agents …"));
     }
     if (state.agents.length === 0) {
       const first = firstTemplate();
-      const step = (text: string) => ui.text(text, { size: 12, color: "text-base", wrap: true });
-      return ui.col({ w: "full", grow: 1, center: true, gap: 10, pad: 24 }, [
+      return emptyState("🧩", t("Your first agent in three steps"), [
         errorBanner(),
-        ui.text("🧩", { size: 32 }),
-        ui.text(t("Your first agent in three steps"), { role: "heading", weight: "semibold", size: 14 }),
         ui.col({ gap: 6 }, [
-          step(t("1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change your files.", { name: first.name })),
-          step(t("2. Save it. You can leave everything as it is and change it later.")),
-          step(t("3. Open its chat and ask it something.")),
+          para(t("1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change your files.", { name: first.name })),
+          para(t("2. Save it. You can leave everything as it is and change it later.")),
+          para(t("3. Open its chat and ask it something.")),
         ]),
         noModelNote(),
         ui.button({ text: t("Start with “{{name}}”", { name: first.name }), icon: "plus", variant: "contrast", onPress: () => startFromTemplate(first) }),
@@ -2150,20 +2132,8 @@ export default plugin.defineWindow((ctx) => {
       if (agent.repairTxId) metaParts.push(t("Repair needed ({{id}})", { id: agent.repairTxId }));
       if (routine) metaParts.push(routine);
       if (skillCount > 0) metaParts.push(t("{{count}} skills", { count: skillCount }));
-      return ui.frame(
-        {
-          key: agent.id,
-          role: "group",
-          label: agent.name,
-          w: "full",
-          fill: "surface-1",
-          border: "border-weak",
-          borderWidth: 1,
-          radius: 10,
-          pad: 10,
-          gap: 8,
-          hover: "surface-hover",
-        },
+      return card(
+        { key: agent.id, name: agent.name, hover: "surface-hover" },
         [
           ui.row({ w: "full", gap: 10, align: "center" }, [
             ui.box({ role: "button", label: t("Open {{name}}", { name: agent.name }), onPress: () => void openChat(agent), shrink: false }, [
@@ -2171,18 +2141,14 @@ export default plugin.defineWindow((ctx) => {
             ]),
             ui.col({ gap: 2, grow: 1, minW: 0 }, [
               ui.row({ gap: 6, align: "center" }, [
-                ui.text(agent.name, { weight: "semibold", size: 14, truncate: true, grow: 1 }),
+                cardTitle(agent.name, { truncate: true, grow: 1 }),
                 statusBadge(status),
               ]),
-              ui.text(safeText(agent.description, t("No description.")), {
-                size: 12,
-                color: "text-base",
-                maxLines: 2,
-              }),
-              ui.text(metaParts.join(" · "), { size: 11, color: "text-base", truncate: true }),
+              para(safeText(agent.description, t("No description.")), { maxLines: 2 }),
+              hint(metaParts.join(" · "), { truncate: true }),
             ]),
           ]),
-          ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+          buttons([
             ui.button({ key: `edit-${agent.id}`, text: "Details", icon: "info", size: "small", variant: "ghost-muted", onPress: () => editAgent(agent) }),
             ui.button({ text: t("New chat"), icon: "new-session", size: "small", variant: "ghost-muted", onPress: () => void newChat(agent) }),
             ui.iconButton({
@@ -2206,7 +2172,7 @@ export default plugin.defineWindow((ctx) => {
         ],
       );
     });
-    return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [errorBanner(), firstChatNote(), ...cards]);
+    return list([errorBanner(), firstChatNote(), ...cards]);
   }
 
   function renderTeamsList(): UiNode {
@@ -2214,17 +2180,11 @@ export default plugin.defineWindow((ctx) => {
       if (state.loadError) {
         return loadErrorView();
       }
-      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading teams …"), { size: 12, color: "text-base" })]);
+      return loading(t("Loading teams …"));
     }
     if (state.teams.length === 0) {
-      return ui.col({ w: "full", grow: 1, center: true, gap: 10, pad: 24 }, [
-        ui.text("👥", { size: 32 }),
-        ui.text(t("No teams yet"), { weight: "semibold", size: 14 }),
-        ui.text(t("Group several agents into a team with a lead, a shared team board and messages."), {
-          size: 12,
-          color: "text-base",
-          textAlign: "center",
-        }),
+      return emptyState("👥", t("No teams yet"), [
+        para(t("Group several agents into a team with a lead, a shared team board and messages."), { textAlign: "center" }),
         ui.button({ text: t("New team"), icon: "plus", variant: "contrast", onPress: () => startNewTeam() }),
       ]);
     }
@@ -2235,39 +2195,24 @@ export default plugin.defineWindow((ctx) => {
       const members = team.memberIDs
         .map((id) => state.agents.find((item) => item.id === id))
         .filter((item): item is AgentView => !!item);
-      return ui.frame(
-        {
-          key: team.id,
-          role: "group",
-          label: team.name,
-          w: "full",
-          fill: "surface-1",
-          border: "border-weak",
-          borderWidth: 1,
-          radius: 10,
-          pad: 10,
-          gap: 8,
-          hover: "surface-hover",
-        },
+      return card(
+        { key: team.id, name: team.name, hover: "surface-hover" },
         [
           ui.row({ w: "full", gap: 10, align: "start" }, [
             ui.box({ role: "button", label: t("Open team {{name}}", { name: team.name }), onPress: () => void openTeamChat(team), shrink: false }, [
-              ui.frame(
-                { w: 44, h: 44, center: true, radius: 10, fill: hexColor(team.color, "24"), border: hexColor(team.color, "55"), borderWidth: 1 },
-                [ui.text(team.emoji || "👥", { size: 21 })],
-              ),
+              avatarNode(team.emoji || "👥", team.color, null, 52),
             ]),
             ui.col({ gap: 4, grow: 1, minW: 0 }, [
-              ui.row({ gap: 6, align: "center" }, [ui.text(team.name, { weight: "semibold", size: 14, truncate: true, grow: 1 }), statusBadge(status)]),
+              ui.row({ gap: 6, align: "center" }, [cardTitle(team.name, { truncate: true, grow: 1 }), statusBadge(status)]),
               ...(team.description || team.goal
-                ? [ui.text(team.description || team.goal, { size: 12, color: "text-base", maxLines: 2 })]
+                ? [para(team.description || team.goal, { maxLines: 2 })]
                 : []),
               ui.row({ gap: 4, wrap: true }, [
                 ...(lead ? [ui.badge({ text: `👑 Lead: ${lead.name}`, variant: "accent" })] : []),
                 ui.badge({ text: t("{{count}} members", { count: members.length }), variant: "neutral" }),
               ]),
-              ...(routine ? [ui.text(routine, { size: 11, color: "text-base", truncate: true })] : []),
-              ui.row({ gap: 8, wrap: true }, members.map((member) => ui.row({ key: member.id, gap: 4, align: "center" }, [avatarNode(member.emoji, member.color, member.avatar, 18), ui.text(member.name, { size: 11, color: "text-base" })]))),
+              ...(routine ? [hint(routine, { truncate: true })] : []),
+              ui.row({ gap: 8, wrap: true }, members.map((member) => ui.row({ key: member.id, gap: 4, align: "center" }, [avatarNode(member.emoji, member.color, member.avatar, 18), hint(member.name)]))),
             ]),
           ]),
           ui.row({ w: "full", gap: 6, align: "center" }, [
@@ -2293,30 +2238,26 @@ export default plugin.defineWindow((ctx) => {
         ],
       );
     });
-    return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [errorBanner(), ...rows]);
+    return list([errorBanner(), ...rows]);
   }
 
   function outdatedNote(): UiNode | null {
     if (!state.outdated || !state.loaded || state.error) return null;
-    return ui.text(t("OpenCode does not answer right now. You see the last known state; it is updated automatically."), { role: "status", size: 12, color: "text-base", wrap: true });
+    return para(t("OpenCode does not answer right now. You see the last known state; it is updated automatically."), { role: "status", wrap: true });
   }
 
   function renderRepairs(): UiNode | null {
     if (state.repairs.length === 0) return null;
-    return ui.box({ w: "full", fill: "status-warning-bg", border: "status-warning", borderWidth: 1, radius: 8, px: 10, py: 8, mb: 8 }, [
-      ui.col({ gap: 4 }, [
-        ui.text(t("Open repair cases"), { size: 12, weight: "semibold" }),
-        ...state.repairs.map((repair) =>
-          ui.text(`• ${repair.label}`, { key: `repair-${repair.kind}-${repair.id}`, size: 11, color: "text-strong", wrap: true }),
-        ),
-      ]),
+    return notice("warning", [
+      cardTitle(t("Open repair cases")),
+      ...state.repairs.map((repair) => strongHint(`• ${repair.label}`, { key: `repair-${repair.kind}-${repair.id}`, wrap: true })),
     ]);
   }
 
   function runDetail(label: string, value: string): UiNode {
     return ui.row({ w: "full", gap: 8 }, [
-      ui.text(label, { size: 11, color: "text-base", w: 110, shrink: false }),
-      ui.text(value, { size: 11, color: "text-base", wrap: true, grow: 1 }),
+      hint(label, { w: 110, shrink: false }),
+      hint(value, { wrap: true, grow: 1 }),
     ]);
   }
 
@@ -2332,9 +2273,9 @@ export default plugin.defineWindow((ctx) => {
       running ? null : runDetail(t("End"), run.ended === null ? t("Not observed") : formatTime(run.ended)),
       run.reason ? runDetail(t("Reason"), reasonLabel(run.reason)) : null,
       run.error ? runDetail(t("Kind of error"), run.error) : null,
-      unreachable ? ui.text(t("OpenCode gives no answer for this chat. Whether the run still goes on is unknown."), { size: 11, color: "text-strong", wrap: true }) : null,
+      unreachable ? strongHint(t("OpenCode gives no answer for this chat. Whether the run still goes on is unknown.")) : null,
       ...(running
-        ? [ui.text(t("Usage is shown after the run ends, if it could be determined."), { size: 11, color: "text-base", wrap: true })]
+        ? [hint(t("Usage is shown after the run ends, if it could be determined."))]
         : [
             runDetail(t("Cost"), costLabel(run)),
             ...(usage
@@ -2344,14 +2285,14 @@ export default plugin.defineWindow((ctx) => {
                   runDetail(t("Reasoning tokens"), formatNumber(usage.reasoning)),
                   runDetail(t("Cache tokens"), t("{{read}} read, {{write}} written", { read: formatNumber(usage.cacheRead), write: formatNumber(usage.cacheWrite) })),
                 ]
-              : [ui.text(t("The usage could not be determined for certain, for example because the connection to OpenCode was interrupted."), { size: 11, color: "text-base", wrap: true })]),
-            run.kind === "team" ? ui.text(t("Without the members' subtasks; they are listed as runs of their own."), { size: 11, color: "text-base", wrap: true }) : null,
+              : [hint(t("The usage could not be determined for certain, for example because the connection to OpenCode was interrupted."))]),
+            run.kind === "team" ? hint(t("Without the members' subtasks; they are listed as runs of their own.")) : null,
           ]),
       hasChat
-        ? ui.row({ w: "full" }, [
+        ? buttons([
             ui.button({ text: t("Open chat"), size: "small", variant: "neutral", disabled: state.busyId === `run:${run.id}`, onPress: () => void openSessionChat(`run:${run.id}`, run.sessionID) }),
           ])
-        : ui.text(t("Subtasks run in a temporary chat that is deleted afterwards."), { size: 11, color: "text-base", wrap: true }),
+        : hint(t("Subtasks run in a temporary chat that is deleted afterwards.")),
     ]);
   }
 
@@ -2373,7 +2314,7 @@ export default plugin.defineWindow((ctx) => {
     const started = formatTime(run.started);
     const duration = running ? null : runDuration(run);
     const emoji = run.kind === "team" ? team?.emoji || "👥" : agent?.emoji || "🤖";
-    return ui.frame({ key: `run-${run.id}`, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 8 }, [
+    return card({ key: `run-${run.id}`, name }, [
       ui.box(
         {
           w: "full",
@@ -2388,9 +2329,9 @@ export default plugin.defineWindow((ctx) => {
           ui.row({ w: "full", gap: 8, align: "center" }, [
             ui.text(emoji, { size: 18 }),
             ui.col({ gap: 2, grow: 1, minW: 0 }, [
-              ui.row({ gap: 6, align: "center" }, [ui.text(name, { weight: "semibold", size: 13, truncate: true, grow: 1 }), statusBadge(status)]),
-              ui.text([triggerLabel(run), ...(run.kind === "member" && team ? [team.name] : []), started, ...(duration ? [duration] : [])].join(" · "), { size: 11, color: "text-base", truncate: true }),
-              running ? null : ui.text(usageSummary(run), { size: 11, color: "text-base", truncate: true }),
+              ui.row({ gap: 6, align: "center" }, [cardTitle(name, { truncate: true, grow: 1 }), statusBadge(status)]),
+              hint([triggerLabel(run), ...(run.kind === "member" && team ? [team.name] : []), started, ...(duration ? [duration] : [])].join(" · "), { truncate: true }),
+              running ? null : hint(usageSummary(run), { truncate: true }),
             ]),
             ui.icon(open ? "chevron-down" : "chevron-right", { size: 14 }),
           ]),
@@ -2408,25 +2349,21 @@ export default plugin.defineWindow((ctx) => {
     const disabled = !!state.busyId;
     // The last answer of the server is outdated; allowing waits until it can be asked again.
     const stale = !!state.requestsError;
-    const code = (text: string) =>
-      ui.box({ w: "full", maxH: 220, scrollY: true, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 8, pad: 8 }, [
-        ui.text(text, { size: 11, mono: true, selectable: true, wrap: true }),
-      ]);
-    return ui.frame({ key: `request-${request.id}`, w: "full", fill: "surface-1", border: "status-warning", borderWidth: 1, radius: 10, pad: 10, gap: 8 }, [
+    return card({ key: `request-${request.id}`, name: request.name || t("Unnamed"), urgent: true }, [
       ui.row({ w: "full", gap: 8, align: "center" }, [
         ui.text(emoji, { size: 18 }),
         ui.col({ gap: 2, grow: 1, minW: 0 }, [
-          ui.text([request.name || t("Unnamed"), ...origin].join(" · "), { weight: "semibold", size: 13, truncate: true }),
-          ui.text(requestTitle(request), { size: 12, color: "text-base", wrap: true }),
+          cardTitle([request.name || t("Unnamed"), ...origin].join(" · "), { truncate: true }),
+          para(requestTitle(request)),
         ]),
       ]),
-      request.directory ? ui.text(t("Folder: {{directory}}", { directory: request.directory }), { size: 11, color: "text-base", wrap: true }) : null,
-      request.type === "permission" && request.message ? ui.text(request.message, { size: 12, color: "text-base", wrap: true }) : null,
-      ...requestDetails(request).flatMap((item) => [ui.text(item.label, { size: 11, color: "text-base", wrap: true }), code(item.text || "–")]),
+      request.directory ? hint(t("Folder: {{directory}}", { directory: request.directory })) : null,
+      request.type === "permission" && request.message ? para(request.message) : null,
+      ...requestDetails(request).flatMap((item) => [hint(item.label), quote(item.text || "–")]),
       request.type === "permission" && !request.reviewable
-        ? ui.text(t("Not everything can be shown here. Open the chat to allow this."), { size: 11, color: "text-strong", wrap: true })
+        ? strongHint(t("Not everything can be shown here. Open the chat to allow this."))
         : null,
-      ui.row({ w: "full", gap: 6, wrap: true, align: "center" }, [
+      buttons([
         ...(request.type === "permission"
           ? [
               request.reviewable ? ui.button({ text: t("Allow once"), size: "small", variant: "contrast", disabled: disabled || stale, onPress: () => void answerRequest(request, "once") }) : null,
@@ -2452,13 +2389,13 @@ export default plugin.defineWindow((ctx) => {
         ? errorBanner(t("Some chats could not be checked. More approvals may be waiting there."))
         : null;
     const empty = !state.requestsLoaded ? (state.requestsError ? null : t("Looking for open approvals …")) : warning ? null : t("Nothing is waiting for you.");
-    return ui.col({ w: "full", gap: 8, px: 12, pt: 10 }, [
+    return list([
       errorBanner(),
-      ui.text(t("Needs you"), { role: "heading", weight: "semibold", size: 13 }),
+      heading(t("Needs you")),
       warning,
       ...state.requests.map(renderRequest),
-      state.requests.length === 0 && empty ? ui.text(empty, { size: 12, color: "text-base", wrap: true }) : null,
-    ]);
+      state.requests.length === 0 && empty ? para(empty) : null,
+    ], { py: undefined, pt: 10 });
   }
 
   function renderControlCenter(): UiNode {
@@ -2473,38 +2410,36 @@ export default plugin.defineWindow((ctx) => {
     const problems = view ? integrationProblems(view) : [];
     const unknown = error ?? view?.serversError ?? view?.servicesError;
     if (problems.length === 0 && !unknown) return null;
-    return ui.col({ w: "full", gap: 8, px: 12, pt: 10 }, [
-      ui.text(t("Integrations with problems"), { role: "heading", weight: "semibold", size: 13 }),
-      unknown ? ui.text(t("Not all integrations could be checked: {{error}}", { error: unknown }), { size: 12, color: "text-base", wrap: true }) : null,
+    return list([
+      heading(t("Integrations with problems")),
+      unknown ? para(t("Not all integrations could be checked: {{error}}", { error: unknown })) : null,
       ...problems.map((item) => connectionCard(item.key, item.name, item.status, [], [item.error], [])),
-      ui.button({ text: t("Open integrations"), size: "small", variant: "neutral", onPress: () => openIntegrations() }),
-    ]);
+      buttons([ui.button({ text: t("Open integrations"), size: "small", variant: "neutral", onPress: () => openIntegrations() })]),
+    ], { py: undefined, pt: 10 });
   }
 
   function renderRuns(): UiNode {
     const failed = state.runsLoadError ? errorBanner(t("The run history could not be loaded: {{error}}", { error: state.runsLoadError })) : null;
     if (!state.runsLoaded) {
-      if (failed) return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [failed]);
-      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading runs …"), { size: 12, color: "text-base" })]);
+      if (failed) return list([failed]);
+      return loading(t("Loading runs …"));
     }
     const running = state.runs.filter((run) => run.outcome === "running");
     const finished = state.runs.filter((run) => run.outcome !== "running");
     const stale = !!state.runsLoadError || state.runsInterrupted;
     const incomplete = stale || !!state.runsFileError;
-    const title = (text: string) => ui.text(text, { role: "heading", weight: "semibold", size: 13 });
-    const empty = (text: string) => ui.text(text, { size: 12, color: "text-base", wrap: true });
-    return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [
+    return list([
       // If nothing can be loaded at all, that says enough.
       failed ?? (state.runsInterrupted ? errorBanner(t("The connection to the events of OpenCode is interrupted. Runs may be missing or outdated, and limits may take effect later. It is being restored automatically.")) : null),
       state.runsFileError ? errorBanner(t("The run history file cannot be used right now: {{error}}", { error: state.runsFileError })) : null,
-      title(stale ? t("Running at the last update") : t("Running now")),
-      ...(running.length ? running.map(renderRun) : [empty(incomplete ? t("No running runs in the available history.") : t("Nothing is running."))]),
-      title(stale ? t("Latest runs at the last update") : t("Latest runs")),
+      heading(stale ? t("Running at the last update") : t("Running now")),
+      ...(running.length ? running.map(renderRun) : [para(incomplete ? t("No running runs in the available history.") : t("Nothing is running."))]),
+      heading(stale ? t("Latest runs at the last update") : t("Latest runs")),
       ...(finished.length
         ? finished.slice(0, state.runsShown).map(renderRun)
-        : [empty(incomplete ? t("No finished runs in the available history.") : t("No finished runs yet. Runs are recorded from now on; earlier ones are not added."))]),
+        : [para(incomplete ? t("No finished runs in the available history.") : t("No finished runs yet. Runs are recorded from now on; earlier ones are not added."))]),
       finished.length > state.runsShown
-        ? ui.button({
+        ? buttons([ui.button({
             text: t("Show more"),
             size: "small",
             variant: "neutral",
@@ -2512,29 +2447,35 @@ export default plugin.defineWindow((ctx) => {
               state.runsShown += RUNS_PER_PAGE;
               notify();
             },
-          })
+          })])
         : null,
     ]);
   }
 
   function connectionCard(key: string, title: string, badge: { kind: string; label: string }, lines: string[], problems: Array<string | null>, actions: UiNode[]): UiNode {
-    return ui.frame({ key, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 4 }, [
-      ui.row({ w: "full", gap: 6, align: "center" }, [ui.text(title, { size: 13, weight: "medium", wrap: true, grow: 1 }), statusBadge(badge)]),
-      ...lines.map((line) => ui.text(line, { size: 11, color: "text-base", wrap: true })),
-      ...problems.map((problem) => (problem ? ui.text(problem, { size: 11, color: "status-danger-strong", wrap: true }) : null)),
-      actions.length > 0 ? ui.row({ w: "full", gap: 6, pt: 4, wrap: true }, actions) : null,
+    return card({ key, name: title, gap: 4 }, [
+      ui.row({ w: "full", gap: 6, align: "center" }, [cardTitle(title, { wrap: true, grow: 1 }), statusBadge(badge)]),
+      ...lines.map((line) => hint(line)),
+      ...problems.map((item) => (item ? problem(item) : null)),
+      actions.length > 0 ? buttons(actions, { pt: 4 }) : null,
     ]);
   }
 
   /** One thing at a time: most of these ask OpenCode or the user something. */
-  function connectButton(key: string, text: string, work: () => Promise<void>): UiNode {
-    return ui.button({ key, text, size: "small", variant: "neutral", disabled: !!state.busyId, onPress: () => void withBusy(key, work) });
+  function connectButton(key: string, text: string, work: () => Promise<void>, back: string | (() => string) = key): UiNode {
+    return ui.button({ key, text, size: "small", variant: "neutral", disabled: !!state.busyId, onPress: () => void continueAfter(withBusy(key, work), back) });
   }
 
-  function disconnectButtons(name: string, accounts: ConnectedAccount[], directory: string): UiNode[] {
+  /** The first button of its card, or the one for connecting when nothing is left to press there. */
+  const serviceKey = (id: string, directory: string) => () => {
+    const item = state.integrations.get(directory)?.view?.services.find((service) => service.id === id);
+    return item && (serviceStatus(item).kind === "needs" || item.accounts.some((account) => account.id)) ? `service:${id}` : "connect";
+  };
+
+  function disconnectButtons(name: string, accounts: ConnectedAccount[], directory: string, back: string | (() => string)): UiNode[] {
     return accounts.flatMap((account) =>
       account.id
-        ? [connectButton(`off:${account.id}`, accounts.length > 1 ? t("Disconnect {{name}}", { name: account.label }) : t("Disconnect"), () => connector.disconnect(name, { id: account.id!, label: account.label }, directory))]
+        ? [connectButton(`off:${account.id}`, accounts.length > 1 ? t("Disconnect {{name}}", { name: account.label }) : t("Disconnect"), () => connector.disconnect(name, { id: account.id!, label: account.label }, directory), back)]
         : [],
     );
   }
@@ -2543,21 +2484,21 @@ export default plugin.defineWindow((ctx) => {
     const { name, status, integrationId } = item;
     const set = (text: string, isOn: boolean) => connectButton(`server:${name}`, text, () => connector.switchServer(name, isOn, directory));
     return [
-      ...(status === "needs_auth" && integrationId ? [connectButton(`sign-in:${name}`, t("Sign in"), () => connector.connect(integrationId, directory))] : []),
+      ...(status === "needs_auth" && integrationId ? [connectButton(`sign-in:${name}`, t("Sign in"), () => connector.connect(integrationId, directory), `mcp:${name}`)] : []),
       ...(status === "failed" || status === "needs_auth" ? [set(t("Try again"), true)] : []),
       ...(status === "disabled" ? [set(t("Switch on"), true)] : []),
       ...(status === "connected" ? [set(t("Switch off"), false)] : []),
-      ...disconnectButtons(name, item.accounts, directory),
+      ...disconnectButtons(name, item.accounts, directory, `mcp:${name}`),
     ];
   }
 
   function renderAttempt(): UiNode | null {
     const attempt = connector.attempt();
     if (!attempt) return null;
-    return ui.frame({ key: "attempt", w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 6 }, [
-      ui.text(t("Connecting {{name}} …", { name: attempt.service.name }), { size: 13, weight: "medium", wrap: true }),
-      ui.text(attempt.instructions || (attempt.kind === "command" ? t("The command is running …") : t("Please finish signing in in your browser.")), { size: 12, color: "text-base", wrap: true }),
-      ui.row({ w: "full", gap: 6, wrap: true }, [
+    return card({ key: "attempt", name: attempt.service.name }, [
+      cardTitle(t("Connecting {{name}} …", { name: attempt.service.name })),
+      para(attempt.instructions || (attempt.kind === "command" ? t("The command is running …") : t("Please finish signing in in your browser."))),
+      buttons([
         attempt.url ? ui.button({ text: t("Open browser again"), size: "small", variant: "neutral", onPress: () => connector.reopen() }) : null,
         attempt.takesCode ? connectButton("code", t("Enter code"), () => connector.enterCode()) : null,
         ui.button({ text: t("Cancel"), size: "small", variant: "ghost-muted", onPress: () => void connector.cancel() }),
@@ -2570,41 +2511,39 @@ export default plugin.defineWindow((ctx) => {
     // The panel has moved to another folder, perhaps back to one that has not been asked for a while.
     if (Date.now() - (state.integrations.get(directory)?.asked ?? 0) > INTEGRATIONS_AGE) void loadIntegrations(directory);
     const { view, error } = state.integrations.get(directory)!;
-    const title = (text: string) => ui.text(text, { role: "heading", weight: "semibold", size: 13 });
-    const note = (text: string) => ui.text(text, { size: 12, color: "text-base", wrap: true });
     const refreshButton = ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => void loadIntegrations(directory) });
-    return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [
+    return page(
       header(t("Integrations"), undefined, [refreshButton], backToList),
-      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, gap: 8, px: 12, pb: 12 }, [
+      [
         errorBanner(),
         renderAttempt(),
         error ? errorBanner(t("The integrations could not be loaded: {{error}}", { error })) : null,
         ...(view
           ? [
-              title(t("MCP servers")),
-              note(t("They give agents additional tools. You set them up in the configuration of OpenCode. Switching one on or off here lasts until OpenCode restarts.")),
+              heading(t("MCP servers")),
+              para(t("They give agents additional tools. You set them up in the configuration of OpenCode. Switching one on or off here lasts until OpenCode restarts.")),
               view.serversError ? errorBanner(t("The MCP servers could not be loaded: {{error}}", { error: view.serversError })) : null,
               ...view.servers.map((item) =>
                 connectionCard(`mcp:${item.name}`, item.name, serverStatus(item.status), [...(item.title && item.title !== item.name ? [item.title] : []), ...item.accounts.map(accountText)], [item.error, ...item.accounts.map((account) => account.problem)], serverActions(item, directory)),
               ),
-              view.servers.length === 0 && !view.serversError ? note(t("No MCP servers are set up in this folder.")) : null,
-              title(t("Connected services")),
+              view.servers.length === 0 && !view.serversError ? para(t("No MCP servers are set up in this folder.")) : null,
+              heading(t("Connected services")),
               view.servicesError ? errorBanner(t("The services could not be loaded: {{error}}", { error: view.servicesError })) : null,
               ...view.services.map((item) =>
                 connectionCard(`service:${item.id}`, item.name, serviceStatus(item), item.accounts.map(accountText), [item.problem, ...item.accounts.map((account) => account.problem)], [
-                  ...(serviceStatus(item).kind === "needs" ? [connectButton(`again:${item.id}`, t("Sign in again"), () => connector.connect(item.id, directory))] : []),
-                  ...disconnectButtons(item.name, item.accounts, directory),
+                  ...(serviceStatus(item).kind === "needs" ? [connectButton(`again:${item.id}`, t("Sign in again"), () => connector.connect(item.id, directory), serviceKey(item.id, directory))] : []),
+                  ...disconnectButtons(item.name, item.accounts, directory, serviceKey(item.id, directory)),
                 ]),
               ),
-              view.services.length === 0 && !view.servicesError ? note(t("No services are connected.")) : null,
-              connectButton("connect", t("Connect a service"), () => connector.connectAny(directory)),
-              view.available > 0 ? note(t("OpenCode knows {{count}} more services that are not connected, most of them model providers.", { count: view.available })) : null,
+              view.services.length === 0 && !view.servicesError ? para(t("No services are connected.")) : null,
+              buttons([connectButton("connect", t("Connect a service"), () => connector.connectAny(directory))]),
+              view.available > 0 ? para(t("OpenCode knows {{count}} more services that are not connected, most of them model providers.", { count: view.available })) : null,
             ]
           : error
             ? []
-            : [note(t("Loading integrations …"))]),
-      ]),
-    ]);
+            : [para(t("Loading integrations …"))]),
+      ],
+    );
   }
 
   function renderListBody(): UiNode {
@@ -2656,7 +2595,7 @@ export default plugin.defineWindow((ctx) => {
     const groups = templateGroups(localeId()).map((group) =>
       ui.col({ key: group.category, w: "full", gap: 6 }, [
         ui.row({ gap: 6, align: "center" }, [
-          ui.text(group.category, { weight: "semibold", size: 12, color: "text-base" }),
+          cardTitle(group.category, { color: "text-base" }),
           ui.badge({ text: String(group.templates.length), variant: "subtle" }),
         ]),
         ...group.templates.map((template) => {
@@ -2666,29 +2605,16 @@ export default plugin.defineWindow((ctx) => {
             ...(customSkills > 0 ? [t("{{count}} custom skills", { count: customSkills })] : []),
             ...(template.agent.routine ? [t("routine prepared")] : []),
           ].join(" · ");
-          return ui.frame(
-            {
-              key: template.id,
-              w: "full",
-              fill: "surface-1",
-              border: "border-weak",
-              borderWidth: 1,
-              radius: 10,
-              pad: 10,
-              gap: 8,
-              hover: "surface-hover",
-              role: "button",
-              label: t("Template {{name}}", { name: template.name }),
-              onPress: () => startFromTemplate(template),
-            },
+          return card(
+            { key: template.id, hover: "surface-hover", role: "button", label: t("Template {{name}}", { name: template.name }), onPress: () => startFromTemplate(template) },
             [
               ui.row({ w: "full", gap: 10, align: "start" }, [
                 avatarNode(template.emoji, template.color, template.agent.avatar, 42),
                 ui.col({ gap: 2, grow: 1, minW: 0 }, [
-                  ui.text(template.name, { weight: "semibold", size: 13 }),
-                  ui.text(template.tagline, { size: 12, color: "text-base" }),
-                  ui.text(template.description, { size: 11, color: "text-base", maxLines: 3 }),
-                  ui.text(meta, { size: 10, color: "text-base", wrap: true }),
+                  cardTitle(template.name),
+                  para(template.tagline),
+                  hint(template.description, { maxLines: 3 }),
+                  hint(meta),
                 ]),
               ]),
             ],
@@ -2696,18 +2622,14 @@ export default plugin.defineWindow((ctx) => {
         }),
       ]),
     );
-    return ui.col({ w: "full", h: "full" }, [
+    return page(
       header(t("Choose a template"), undefined, [], backToList),
-      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 12 }, [
+      [
         errorBanner(),
-        ui.text(t("Every template is a starting point with its own role, matching skills, sensible permissions and an optional routine. You can change everything afterwards."), {
-          size: 12,
-          color: "text-base",
-          wrap: true,
-        }),
+        para(t("Every template is a starting point with its own role, matching skills, sensible permissions and an optional routine. You can change everything afterwards.")),
         ...groups,
-      ]),
-    ]);
+      ],
+    );
   }
 
   // ---------- agent editor ----------
@@ -2726,8 +2648,8 @@ export default plugin.defineWindow((ctx) => {
         field("dayRuns", t("Runs per day")),
         field("runCost", t("Costs per run in US dollars")),
         field("dayCost", t("Costs per day in US dollars")),
-        shown?.view?.used ? ui.text(usedToday(shown.view.used), { size: 11, color: "text-base", wrap: true }) : null,
-        ui.row({ w: "full" }, [
+        shown?.view?.used ? hint(usedToday(shown.view.used)) : null,
+        buttons([
           shown && !shown.view && shown.error
             ? ui.button({ text: t("Reload"), size: "small", variant: "neutral", icon: "refresh", onPress: () => void loadLimits(shown.target) })
             : ui.button({ text: t("Save limits"), size: "small", variant: "neutral", icon: "check", loading: !!shown?.saving, disabled: !shown?.view || shown.saving, onPress: () => void saveLimits() }),
@@ -2738,7 +2660,6 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function serverList(chosen: string[], directory: string): UiNode[] {
-    const note = (text: string) => ui.text(text, { size: 11, color: "text-base", wrap: true });
     if (Date.now() - (state.integrations.get(directory)?.asked ?? 0) > INTEGRATIONS_AGE) void loadIntegrations(directory);
     const { view, error } = state.integrations.get(directory)!;
     const problem = error ?? view?.serversError;
@@ -2747,12 +2668,12 @@ export default plugin.defineWindow((ctx) => {
     const box = (name: string, description?: string) =>
       ui.checkbox({ key: `mcp-${name}`, text: name, description, checked: chosen.includes(name), onChange: (ev: UiEvent) => toggleServer(name, !!ev.checked) });
     return [
-      note(t("Only what you tick here is allowed, without asking each time. Servers that are added later stay blocked.")),
+      hint(t("Only what you tick here is allowed, without asking each time. Servers that are added later stay blocked.")),
       problem ? errorBanner(t("The MCP servers could not be loaded: {{error}}", { error: problem })) : null,
-      !view && !error ? note(t("Loading integrations …")) : null,
+      !view && !error ? hint(t("Loading integrations …")) : null,
       ...found.map((item) => box(item.name, [item.title !== item.name ? item.title : null, serverStatus(item.status).label].filter(Boolean).join(" · "))),
       ...gone.map((name) => box(name, view && !problem ? t("Not set up in this folder") : undefined)),
-      view && !problem && found.length === 0 ? note(t("No MCP servers are set up in this folder.")) : null,
+      view && !problem && found.length === 0 ? hint(t("No MCP servers are set up in this folder.")) : null,
     ].filter((node): node is UiNode => !!node);
   }
 
@@ -2802,25 +2723,25 @@ export default plugin.defineWindow((ctx) => {
               }),
             ),
           )
-        : ui.text(t("No global skills found. You can create custom skills."), { size: 11, color: "text-base" });
+        : hint(t("No global skills found. You can create custom skills."));
 
     const customSkillsNode =
       draft.customSkills.length > 0
         ? ui.col(
             { w: "full", gap: 6 },
             draft.customSkills.map((skill, index) =>
-              ui.frame(
-                { key: `custom-skill-${index}`, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 8, pad: 8, gap: 6 },
+              card(
+                { key: `custom-skill-${index}`, name: skill.name || `Skill ${index + 1}` },
                 [
                   ui.row({ w: "full", gap: 6, align: "center" }, [
                     ui.col({ gap: 1, grow: 1, minW: 0 }, [
-                      ui.text(skill.name || `Skill ${index + 1}`, { size: 12, weight: "semibold", truncate: true }),
-                      ui.text(skill.id || t("(ID is assigned automatically)"), { size: 10, color: "text-base", mono: true, truncate: true }),
+                      cardTitle(skill.name || `Skill ${index + 1}`, { truncate: true }),
+                      hint(skill.id || t("(ID is assigned automatically)"), { mono: true, truncate: true }),
                     ]),
                     ui.iconButton({ icon: "pencil-line", label: t("Edit skill"), variant: "ghost-muted", size: "small", onPress: () => openSkillDialog(index) }),
                     ui.iconButton({ icon: "trash", label: t("Remove skill"), variant: "ghost-muted", size: "small", onPress: () => removeCustomSkill(index) }),
                   ]),
-                  ...(skill.description ? [ui.text(skill.description, { size: 11, color: "text-base", maxLines: 2 })] : []),
+                  ...(skill.description ? [hint(skill.description, { maxLines: 2 })] : []),
                 ],
               ),
             ),
@@ -2836,15 +2757,15 @@ export default plugin.defineWindow((ctx) => {
       onChange: (ev: UiEvent) => updateDraft({ mcpServers: ev.checked ? [] : null }),
     });
 
-    return ui.col({ w: "full", h: "full" }, [
+    return page(
       header(isNew ? t("New agent") : t("Edit agent"), undefined, [], backToList),
-      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
+      [
         errorBanner(),
         boardErrorBanner(),
         section(t("General"), [
           ui.row({ w: "full", gap: 10, align: "center" }, [
             avatarNode(agentEmojiEd.Text(), draft.color, draft.avatar, 52),
-            ui.col({ role: "group", label: "Name", gap: 4, grow: 1, minW: 0 }, [ui.text("Name", { size: 12, color: "text-base" }), ui.field({ label: "Name", editor: agentNameEd, placeholder: t("e.g. Research Scout"), w: "full" })]),
+            labeled("Name", ui.field({ label: "Name", editor: agentNameEd, placeholder: t("e.g. Research Scout"), w: "full" }), undefined, { grow: 1, minW: 0 }),
           ]),
           labeled("Emoji", ui.field({ label: "Emoji", editor: agentEmojiEd, placeholder: "🤖", w: 110 })),
           labeled(t("Color"), colorPalette(draft.color, (color) => updateDraft({ color }))),
@@ -2872,7 +2793,7 @@ export default plugin.defineWindow((ctx) => {
               onChange: (ev: UiEvent) => setModel(ev.value ?? ""),
             }),
           ),
-          draft.model && !selectedModel ? ui.text(t("Currently chosen: {{model}}", { model: `${draft.model.providerID}/${draft.model.id}` }), { size: 11, color: "text-base" }) : null,
+          draft.model && !selectedModel ? hint(t("Currently chosen: {{model}}", { model: `${draft.model.providerID}/${draft.model.id}` })) : null,
           selectedModel && selectedModel.variants.length > 0
             ? labeled(
                 t("Thinking variant"),
@@ -2893,11 +2814,11 @@ export default plugin.defineWindow((ctx) => {
           ),
         ]),
         section(t("Skills"), [
-          ui.text(t("Available OpenCode skills"), { size: 12, weight: "medium", color: "text-base" }),
+          label(t("Available OpenCode skills")),
           skillsNode,
-          ui.text(t("Custom skills for this agent only"), { size: 12, weight: "medium", color: "text-base" }),
+          label(t("Custom skills for this agent only")),
           customSkillsNode,
-          ui.row({ w: "full" }, [
+          buttons([
             ui.button({ text: t("Add custom skill"), icon: "plus", size: "small", variant: "neutral", onPress: () => openSkillDialog(-1) }),
           ]),
         ]),
@@ -2908,7 +2829,7 @@ export default plugin.defineWindow((ctx) => {
             options: PRESETS.map((preset) => ({ value: preset.id, label: `${preset.emoji} ${t(PRESET_NAMES[preset.id])}` })),
             onChange: (ev: UiEvent) => updateDraft({ preset: (ev.value ?? "balanced") as PresetId }),
           }),
-          ui.text(t(PRESET_DESCRIPTIONS[draft.preset]), { size: 11, color: "text-base", wrap: true }),
+          hint(t(PRESET_DESCRIPTIONS[draft.preset])),
           draft.preset === "autonomous"
             ? infoNote(
                 t("🛡️ These still ask first: file access outside the working folder, reading and searching protected files (.env, keys), and known risky shell commands (e.g. rm, sudo, git push, git reset --hard, npm publish). This is not complete protection: other shell commands run without asking, even if they read secrets (e.g. cat .env) or have outside effects."),
@@ -2920,16 +2841,15 @@ export default plugin.defineWindow((ctx) => {
           serverChoice,
           ...(chosenServers
             ? serverList(chosenServers, draft.directory || baseDirectory())
-            : [ui.text(isClosedPreset(draft.preset) ? t("With these permissions the agent uses no MCP server unless you choose some.") : t("With these permissions the agent may use every MCP server unless you choose some."), { size: 11, color: "text-base", wrap: true })]),
+            : [hint(isClosedPreset(draft.preset) ? t("With these permissions the agent uses no MCP server unless you choose some.") : t("With these permissions the agent may use every MCP server unless you choose some."))]),
         ]),
         section("Memory", [
           ui.field({ label: "Memory", editor: agentMemoryEd, multiline: true, mono: true, w: "full" }),
         ], t("This agent's permanent memory (memory/<agent-id>.md). It is loaded automatically on every run. The agent can read and extend it with the agent_sidebar_memory tool.")),
         section(t("Routines"), original ? routineList(original) : isNew ? newRoutineList() : [infoNote(t("This agent no longer exists."))], original ? `${routineHint()} ${t("Changes to routines are saved at once.")}` : routineHint()),
         limitsSection(!state.editingId),
-      ]),
-      ui.divider(),
-      ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
+      ],
+      [
         ui.button({ text: t("Save"), variant: "contrast", loading: state.saving, disabled: state.saving, onPress: () => saveDraft() }),
         ui.button({ key: "cancel", text: t("Cancel"), variant: "neutral", focusReturn: openedCard(), disabled: state.saving, onPress: () => backToList() }),
         ui.spacer(),
@@ -2946,8 +2866,8 @@ export default plugin.defineWindow((ctx) => {
               },
             })
           : null,
-      ]),
-    ]);
+      ],
+    );
   }
 
   // ---------- routines ----------
@@ -2958,19 +2878,19 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function routineCard(key: string, title: string, badge: UiNode, details: string, error: string | null, actions: UiNode[]): UiNode {
-    return ui.frame({ key, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 8, pad: 8, gap: 6 }, [
-      ui.row({ w: "full", gap: 6, align: "center" }, [ui.text(title, { size: 12, weight: "semibold", truncate: true, grow: 1 }), badge]),
-      ...(details ? [ui.text(details, { size: 11, color: "text-base", wrap: true })] : []),
-      ...(error ? [ui.text(error, { size: 11, color: "status-danger-strong", wrap: true })] : []),
-      ui.row({ w: "full", gap: 6, align: "center", wrap: true }, actions),
+    return card({ key, name: title }, [
+      ui.row({ w: "full", gap: 6, align: "center" }, [cardTitle(title, { truncate: true, grow: 1 }), badge]),
+      ...(details ? [hint(details)] : []),
+      ...(error ? [problem(error)] : []),
+      buttons(actions),
     ]);
   }
 
   function addRoutineButton(agent: AgentView | TeamView | null, disabled: boolean): UiNode {
     if ((agent?.routines ?? state.newRoutines).length >= MAX_ROUTINES) {
-      return ui.text(t("There can be no more than {{count}} routines.", { count: MAX_ROUTINES }), { size: 11, color: "text-base", wrap: true });
+      return hint(t("There can be no more than {{count}} routines.", { count: MAX_ROUTINES }));
     }
-    return ui.row({ w: "full" }, [
+    return buttons([
       ui.button({ key: "add-routine", text: t("Add routine"), icon: "plus", size: "small", variant: "neutral", disabled, onPress: () => openRoutine(agent, null) }),
     ]);
   }
@@ -2986,20 +2906,20 @@ export default plugin.defineWindow((ctx) => {
     if (isUnsettled(agent)) return [infoNote(t("The routine of this agent cannot be changed at the moment. Please settle the open repair case first."))];
     const disabled = state.saving || state.busyId === busyKey(agent);
     const cards = agent.routines.map((routine) => {
-      const button = (text: string, icon: "refresh" | "stop" | "bolt" | "pencil-line", onPress: () => void) =>
-        ui.button({ text, icon, size: "small", variant: "ghost-muted", disabled, onPress });
+      const button = (text: string, icon: "refresh" | "stop" | "bolt" | "pencil-line", work: () => Promise<void>) =>
+        ui.button({ text, icon, size: "small", variant: "ghost-muted", disabled, onPress: () => void continueAfter(work(), cardKey(routine.id)) });
       const actions: UiNode[] = [];
       if (routine.trigger.type === "files" && routine.status === "active") {
-        actions.push(button(t("Start now"), "bolt", () => void startFileRoutine(agent, routine)));
-        actions.push(button(t("Switch off"), "stop", () => void setUpRoutine(agent, routine, false)));
+        actions.push(button(t("Start now"), "bolt", () => startFileRoutine(agent, routine)));
+        actions.push(button(t("Switch off"), "stop", () => setUpRoutine(agent, routine, false)));
       } else if (routine.automationId && routine.status === "active") {
-        actions.push(button(t("Start now"), "bolt", () => void controlRoutine(agent, routine, "run")));
-        actions.push(button(t("Pause"), "stop", () => void controlRoutine(agent, routine, "pause")));
+        actions.push(button(t("Start now"), "bolt", () => controlRoutine(agent, routine, "run")));
+        actions.push(button(t("Pause"), "stop", () => controlRoutine(agent, routine, "pause")));
       } else if (routine.automationId && routine.status === "paused") {
-        actions.push(button(t("Resume"), "refresh", () => void controlRoutine(agent, routine, "resume")));
-      } else if (routine.status === "off") actions.push(button(t("Switch on"), "bolt", () => void setUpRoutine(agent, routine)));
+        actions.push(button(t("Resume"), "refresh", () => controlRoutine(agent, routine, "resume")));
+      } else if (routine.status === "off") actions.push(button(t("Switch on"), "bolt", () => setUpRoutine(agent, routine)));
       else if (routine.enabled && (routine.status === "missing" || routine.status === "error")) {
-        actions.push(button(t("Set up again"), "refresh", () => void setUpRoutine(agent, routine)));
+        actions.push(button(t("Set up again"), "refresh", () => setUpRoutine(agent, routine)));
       }
       actions.push(ui.button({ key: `edit-${routine.id}`, text: t("Edit"), icon: "pencil-line", size: "small", variant: "ghost-muted", disabled, onPress: () => openRoutine(agent, routine) }));
       const problem = routine.status === "missing" ? t("Its automation was deleted in OpenCode.")
@@ -3018,7 +2938,7 @@ export default plugin.defineWindow((ctx) => {
         [],
       ),
     );
-    const empty = cards.length + removing.length === 0 ? [ui.text(t("No routines yet."), { size: 12, color: "text-base" })] : [];
+    const empty = cards.length + removing.length === 0 ? [para(t("No routines yet."))] : [];
     return [...cards, ...removing, ...empty, addRoutineButton(agent, disabled)];
   }
 
@@ -3045,15 +2965,15 @@ export default plugin.defineWindow((ctx) => {
   function renderRoutines(target: RoutineTarget): UiNode {
     const agent = routineHost(target);
     if (!agent) return renderListBody();
-    return ui.col({ w: "full", h: "full" }, [
+    return page(
       header(t("Routines – {{name}}", { name: agent.name }), undefined, [], backToList),
-      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
+      [
         errorBanner(),
         outdatedNote(),
-        ui.text("teamId" in target ? teamRoutineHint() : routineHint(), { size: 11, color: "text-base", wrap: true }),
+        hint("teamId" in target ? teamRoutineHint() : routineHint()),
         ...routineList(agent),
-      ]),
-    ]);
+      ],
+    );
   }
 
   function renderRoutineEditor(): UiNode {
@@ -3066,9 +2986,9 @@ export default plugin.defineWindow((ctx) => {
       { value: "custom-every", label: t("Custom interval") },
       { value: "custom-cron", label: t("Custom cron expression") },
     ];
-    return ui.col({ w: "full", h: "full" }, [
+    return page(
       header(draft.base ? t("Edit routine") : t("New routine"), undefined, [], closeRoutine),
-      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
+      [
         errorBanner(),
         section("Routine", [
           ui.row({ w: "full", gap: 8, align: "center" }, [
@@ -3080,34 +3000,33 @@ export default plugin.defineWindow((ctx) => {
           preset === "custom-every"
             ? ui.col({ role: "group", label: t("Custom interval"), w: "full", gap: 4 }, [
                 ui.field({ label: t("Custom interval"), editor: routineEveryEd, placeholder: t("e.g. 2 hours or 30 minutes"), size: "small", w: "full" }),
-                ui.text(t("Interval as number + unit (e.g. “2 hours”, “30 minutes”)."), { size: 11, color: "text-base", wrap: true }),
+                hint(t("Interval as number + unit (e.g. “2 hours”, “30 minutes”).")),
               ])
             : null,
           preset === "files"
             ? ui.col({ role: "group", label: t("When files change"), w: "full", gap: 4 }, [
                 ui.field({ label: t("When files change"), editor: routineFilesEd, placeholder: "docs\n**/*.md", multiline: true, w: "full" }),
-                ui.text(t("One folder or pattern per line, relative to the working folder: “docs” is everything in this folder, “*.md” only files at the top, “**/*.md” also those in subfolders. “.git” and “node_modules” never count."), { size: 11, color: "text-base", wrap: true }),
-                ui.text(t("It starts once nothing has changed for a few seconds, at most once a minute and 12 times an hour. What changes during a run of its own does not count, nor does anything while OpenCode is closed."), { size: 11, color: "text-base", wrap: true }),
+                hint(t("One folder or pattern per line, relative to the working folder: “docs” is everything in this folder, “*.md” only files at the top, “**/*.md” also those in subfolders. “.git” and “node_modules” never count.")),
+                hint(t("It starts once nothing has changed for a few seconds, at most once a minute and 12 times an hour. What changes during a run of its own does not count, nor does anything while OpenCode is closed.")),
               ])
             : null,
           preset === "custom-cron"
             ? ui.col({ role: "group", label: t("Custom cron expression"), w: "full", gap: 4 }, [
                 ui.field({ label: t("Custom cron expression"), editor: routineCronEd, placeholder: t("Cron expression, e.g. 30 8 * * 1-5"), size: "small", w: "full" }),
-                ui.text(t("Format: minute hour day month weekday (e.g. “0 9 * * 1-5” = weekdays at 09:00)."), { size: 11, color: "text-base", wrap: true }),
+                hint(t("Format: minute hour day month weekday (e.g. “0 9 * * 1-5” = weekdays at 09:00).")),
               ])
             : null,
           labeled(t("Task for every run"), ui.field({ label: t("Task for every run"), editor: routinePromptEd, multiline: true, w: "full" })),
-          !draft.target ? ui.text(t("The routine is saved together with the agent."), { size: 11, color: "text-base", wrap: true }) : null,
+          !draft.target ? hint(t("The routine is saved together with the agent.")) : null,
         ]),
-      ]),
-      ui.divider(),
-      ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
+      ],
+      [
         ui.button({ text: !draft.target ? t("Apply") : t("Save"), variant: "contrast", loading: draft.saving, disabled: draft.saving, onPress: () => saveRoutineDraft() }),
         ui.button({ key: "cancel-routine", text: t("Cancel"), variant: "neutral", focusReturn: openedCard(), disabled: draft.saving, onPress: () => closeRoutine() }),
         ui.spacer(),
         draft.base ? ui.button({ text: t("Remove"), variant: "danger", size: "small", icon: "trash", disabled: draft.saving, onPress: () => void removeRoutine() }) : null,
-      ]),
-    ]);
+      ],
+    );
   }
 
   // ---------- team editor ----------
@@ -3138,20 +3057,17 @@ export default plugin.defineWindow((ctx) => {
               }),
             ),
           )
-        : ui.text(t("There are no agents yet. Create some agents first."), { size: 11, color: "text-base" });
+        : hint(t("There are no agents yet. Create some agents first."));
 
-    return ui.col({ w: "full", h: "full" }, [
+    return page(
       header(isNew ? t("New team") : t("Edit team"), undefined, [], backToList),
-      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
+      [
         errorBanner(),
         boardErrorBanner(),
         section(t("General"), [
           ui.row({ w: "full", gap: 10, align: "center" }, [
-            ui.frame(
-              { w: 52, h: 52, center: true, radius: 12, fill: hexColor(draft.color, "24"), border: hexColor(draft.color, "55"), borderWidth: 1, shrink: false },
-              [ui.text(teamEmojiEd.Text() || "👥", { size: 25 })],
-            ),
-            ui.col({ role: "group", label: t("Team name"), gap: 4, grow: 1, minW: 0 }, [ui.text(t("Team name"), { size: 12, color: "text-base" }), ui.field({ label: t("Team name"), editor: teamNameEd, placeholder: t("e.g. Research team"), w: "full" })]),
+            avatarNode(teamEmojiEd.Text() || "👥", draft.color, null, 52),
+            labeled(t("Team name"), ui.field({ label: t("Team name"), editor: teamNameEd, placeholder: t("e.g. Research team"), w: "full" }), undefined, { grow: 1, minW: 0 }),
           ]),
           labeled("Emoji", ui.field({ label: "Emoji", editor: teamEmojiEd, placeholder: "👥", w: 110 })),
           labeled(t("Color"), colorPalette(draft.color, (color) => updateTeamDraft({ color }))),
@@ -3171,11 +3087,7 @@ export default plugin.defineWindow((ctx) => {
           ),
         ]),
         section(t("Members & lead"), [
-          ui.text(t("Choose the agents that should work together. The lead coordinates, hands out subtasks and summarizes the results."), {
-            size: 11,
-            color: "text-base",
-            wrap: true,
-          }),
+          hint(t("Choose the agents that should work together. The lead coordinates, hands out subtasks and summarizes the results.")),
           memberNode,
           labeled(
             t("Team lead"),
@@ -3193,21 +3105,16 @@ export default plugin.defineWindow((ctx) => {
         ]),
         section(
           t("Routines"),
-          !state.editingTeamId ? [ui.text(t("Save the team first, then you can add routines."), { size: 11, color: "text-base", wrap: true })] : original ? routineList(original) : [infoNote(t("This team no longer exists."))],
+          !state.editingTeamId ? [hint(t("Save the team first, then you can add routines."))] : original ? routineList(original) : [infoNote(t("This team no longer exists."))],
           original ? `${teamRoutineHint()} ${t("Changes to routines are saved at once.")}` : teamRoutineHint(),
         ),
         limitsSection(!state.editingTeamId),
         state.editingTeamId
           ? section(t("Team board"), [
-              ui.text(t("Shared progress. The lead and the members read and extend it with their team tools."), { size: 11, color: "text-base", wrap: true }),
+              hint(t("Shared progress. The lead and the members read and extend it with their team tools.")),
               state.boardLoadState === "error"
                 ? ui.row({ w: "full", gap: 8, align: "center" }, [
-                    ui.text(t("The team board could not be loaded. You can edit it once it has loaded."), {
-                      size: 11,
-                      color: "status-danger-strong",
-                      wrap: true,
-                      grow: 1,
-                    }),
+                    problem(t("The team board could not be loaded. You can edit it once it has loaded."), { wrap: true, grow: 1 }),
                     ui.button({ text: t("Reload"), size: "small", variant: "neutral", icon: "refresh", onPress: () => retryTeamBoardLoad() }),
                   ])
                 : null,
@@ -3225,7 +3132,7 @@ export default plugin.defineWindow((ctx) => {
                       ? t("Loading failed – please reload.")
                       : t("The team board is still empty. The lead records progress and results here."),
               }),
-              ui.row({ w: "full" }, [
+              buttons([
                 ui.button({
                   text: t("Save team board"),
                   size: "small",
@@ -3238,17 +3145,14 @@ export default plugin.defineWindow((ctx) => {
               ]),
               state.boardMessages.trim()
                 ? ui.col({ w: "full", gap: 4 }, [
-                    ui.text(t("Team messages"), { size: 12, color: "text-base" }),
-                    ui.box({ w: "full", maxH: 220, scrollY: true, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 8, pad: 8 }, [
-                      ui.text(state.boardMessages, { size: 11, mono: true, selectable: true, wrap: true }),
-                    ]),
+                    para(t("Team messages")),
+                    quote(state.boardMessages),
                   ])
                 : null,
             ])
           : null,
-      ]),
-      ui.divider(),
-      ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
+      ],
+      [
         ui.button({ text: t("Save"), variant: "contrast", loading: state.saving, disabled: state.saving, onPress: () => saveTeamDraft() }),
         ui.button({ key: "cancel", text: t("Cancel"), variant: "neutral", focusReturn: openedCard(), disabled: state.saving, onPress: () => backToList() }),
         ui.spacer(),
@@ -3264,8 +3168,8 @@ export default plugin.defineWindow((ctx) => {
               },
             })
           : null,
-      ]),
-    ]);
+      ],
+    );
   }
 
   function renderPanel(view: View, props: PanelProps): UiNode {

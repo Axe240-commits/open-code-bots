@@ -134,8 +134,10 @@ function makeEditor(initial = "", editors?: FakeEditor[]): FakeEditor {
 
 type FakeRpcHandler = (input: any) => any | Promise<any>;
 type FakeHostOptions = {
-  /** Whether the keyboard is in the side panel. */
-  inPanel?: boolean;
+  /** Whether the user is writing in a field of the panel. */
+  typing?: () => boolean;
+  /** Whether the user is writing in the chat. */
+  writing?: boolean;
   locale?: string;
   agents?: AgentView[];
   teams?: TeamView[];
@@ -245,7 +247,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
       Wait: makeSignal().Wait,
     }),
     FocusChanged: { Connect: (callback: (inFront: boolean) => void) => focusCallbacks.push(callback) },
-    CreateEditor: (initial = "") => makeEditor(initial, editors),
+    CreateEditor: (initial = "") => ({ ...makeEditor(initial, editors), Focused: () => !!options.typing?.() }),
     BindHotState: () => undefined,
     GetService: (name: string) => {
       if (name === "I18n") return i18n;
@@ -293,12 +295,12 @@ function setupFakeHost(options: FakeHostOptions = {}) {
           },
         };
       }
+      if (name === "Composer") return { Focused: () => !!options.writing };
       if (name === "Layout") {
         return {
           PanelState: () => (visible ? "visible" : "closed"),
           TogglePanel: (panelId: string, opts: any) => dialogCalls.push({ method: "TogglePanel", args: [panelId, opts] }),
           OpenPanel: (panelId: string, opts: any) => dialogCalls.push({ method: "OpenPanel", args: [panelId, opts] }),
-          RegionFocused: () => options.inPanel ?? true,
           Focus: (key: string) => dialogCalls.push({ method: "Focus", args: [key] }),
         };
       }
@@ -1296,12 +1298,16 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(await shown({ agents: [agent("a", "a")] })).not.toContain("ist bereit");
   });
 
-  it("uses only colors for text that are easy to read", () => {
+  it("decides sizes, colors and spacing of text and frames in one place (docs/DESIGN.md)", () => {
+    const read = (file: string) => fs.readFileSync(path.resolve(import.meta.dirname, "..", file), "utf8");
+    const views = read("gui/init.ts");
+    // Buttons, avatars and color dots are not frames of this kind.
+    expect(views.match(/fill: "(surface|status)-[^"]*",? border|radius: (8|9)\b|ui\.text\([^\n]*color: "text-/g)).toBeNull();
+    expect(views.match(/ui\.loader\(|ui\.divider\(|scrollY: true/g)).toEqual(["scrollY: true"]);
     // Measured against the backgrounds in use: text-weak 2.7–3.7:1, text-weaker 1.5–2.7:1, status-warning 2.2–2.5:1 in the light scheme. 4.5:1 is needed.
-    const source = fs.readFileSync(path.resolve(import.meta.dirname, "../gui/init.ts"), "utf8");
-    expect(source.match(/color: "(text-weak|text-weaker|text-faint|status-warning|status-danger)"/g)).toBeNull();
+    for (const source of [views, read("gui/parts.ts")]) expect(source.match(/color: "(text-weak|text-weaker|text-faint|status-warning|status-danger)"/g)).toBeNull();
     // text-base only reaches 4.49:1 there.
-    expect(source).not.toContain('fill: "surface-2"');
+    expect(views + read("gui/parts.ts")).not.toContain('fill: "surface-2"');
   });
 
   it("continues with the keyboard at the right entry after saving and deleting", async () => {
@@ -1324,6 +1330,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
       installTaskStub();
       (await loadGui()).setup(host.ctx);
       await flushPromises();
+      host.show("session-a");
       const press = async (label: string, index = 0) => {
         const buttons = collect(host.panels[0].render(host.view, host.props)).filter((node) => node.type === "button" && node.args?.[0]?.text === label);
         buttons[index]!.args[0].onPress();
@@ -1351,7 +1358,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(first.focused()).toEqual(["first-chat"]);
 
     // Whoever writes in the chat in the meantime is not interrupted.
-    const elsewhere = await setup({ inPanel: false });
+    const elsewhere = await setup({ writing: true });
     await elsewhere.press("Details");
     await elsewhere.press("Speichern");
     expect(elsewhere.focused()).toEqual([]);
@@ -1380,6 +1387,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     installTaskStub();
     (await loadGui()).setup(host.ctx);
     await flushPromises();
+    host.show("session-a");
     const press = async (label: string) => {
       findButton(host, label).onPress();
       await flushPromises(8);
@@ -1427,6 +1435,54 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     await press("Team Crew bearbeiten");
     await press("Team löschen");
     expect(target()).toBe("new-entry");
+  });
+
+  it("gives the keyboard back to a button that was disabled in the meantime, and tells equal buttons apart", async () => {
+    const alpha = agent("a", "Anna");
+    alpha.routines = [entry()];
+    const server = (name: string, status: string) => ({ name, title: null, status, error: null, integrationId: null, accounts: [] });
+    let typing = false;
+    let services = [{ id: "openai", name: "OpenAI", problem: null, accounts: [{ id: "cred_1", label: "privat", problem: null }] }];
+    const host = setupFakeHost({
+      agents: [alpha],
+      typing: () => typing,
+      confirm: async () => true,
+      rpc: { get: () => alpha, listIntegrations: () => ({ servers: [server("eins", "connected"), server("zwei", "connected")], serversError: null, services, servicesError: null, available: 0 }) },
+      request: () => ({ ok: true, status: 200, json: {}, text: "" }),
+    } as any);
+    installTaskStub();
+    // Only the short waits end; the others would keep asking.
+    (globalThis as any).task.wait = (seconds = 0) => (seconds < 1 ? Promise.resolve(0) : new Promise(() => undefined));
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.show("session-a");
+    const target = () => host.dialogCalls.filter((call: any) => call.method === "Focus").at(-1)?.args[0];
+    findButton(host, "Integrationen").onPress();
+    await flushPromises();
+    const groups = collect(host.panels[0].render(host.view, host.props)).filter((node) => node.args?.[0]?.role === "group").map((node) => node.args[0].label);
+    expect(groups).toEqual(["eins", "zwei", "OpenAI"]);
+    findButton(host, "Ausschalten").onPress();
+    await flushPromises(8);
+    expect(target()).toBe("server:eins");
+    // The service and its buttons are gone afterwards.
+    const disconnect = findButton(host, "Trennen");
+    services = [];
+    disconnect.onPress();
+    await flushPromises(12);
+    expect(target()).toBe("connect");
+    findButton(host, "Zurück").onPress();
+    await flushPromises();
+    findButton(host, "Details").onPress();
+    await flushPromises();
+    findButton(host, "Pausieren").onPress();
+    await flushPromises(8);
+    expect(target()).toBe("edit-routine-1");
+    // Whoever writes in a field in the meantime stays there (W298).
+    const before = host.dialogCalls.length;
+    typing = true;
+    findButton(host, "Pausieren").onPress();
+    await flushPromises(8);
+    expect(host.dialogCalls.slice(before).filter((call: any) => call.method === "Focus")).toEqual([]);
   });
 
   it("gives every control a name for screen readers", async () => {
