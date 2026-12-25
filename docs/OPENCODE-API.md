@@ -134,7 +134,9 @@ Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem l
 
 Gemessen in der Weboberfläche mit Chromium, 1400×900. OpenCode zeichnet in ein Canvas und legt für Screenreader eigene Elemente daneben. Ein echter Screenreader wurde nicht benutzt.
 
-- **`label` bei `ui.field`** wird nicht zum Namen: Das Textfeld heißt wie sein Platzhalter, ohne Platzhalter hat es keinen Namen. Darum steht jedes Feld in einer Gruppe (`role: "group"`) mit seinem Namen. Bei `ui.select` kommt `label` an.
+- **`label` bei `ui.field`** wird nicht zum Namen: Das Textfeld heißt wie sein Platzhalter, ohne Platzhalter hat es keinen Namen. Darum steht jedes Feld in einer Gruppe (`role: "group"`) mit seinem Namen. Bei `mono` (Memory, Team-Board) legt OpenCode diese Gruppe selbst an. Bei `ui.select` kommt `label` an.
 - **`selected`** kommt bei `role: "button"` nicht an. Die Auswahl steht deshalb im Namen („…, ausgewählt“).
-- **`focusReturn`** wirkt nur, wenn auch der Knopf, der verschwindet, einen `key` hat. Das Ziel ist der `key` eines Knopfs.
+- **`focusReturn`** wirkt nur, wenn auch der Knopf, der verschwindet, einen `key` hat, und zwar einen, den die nächste Ansicht nicht kennt. Bei gesperrten Knöpfen und solchen mit `loading` geht der Fokus vorher verloren.
 - **Überschriften** (`role: "heading"`) kommen an.
+
+Ergebnis: Mit Tab erreichbar sind alle Bedienelemente der Agentenliste, des Agenten- und des Team-Editors. Nach „Zurück“ und „Abbrechen“ geht es beim Knopf weiter, der den Editor geöffnet hat, auch im Routinen-Editor. Nach „Speichern“ und „Löschen“ steht der Fokus vor dem Panel. Nicht gemessen: Zentrale, Integrationen und die Routinenansicht aus dem Menü.

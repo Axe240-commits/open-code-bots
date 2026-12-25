@@ -1920,17 +1920,18 @@ export default plugin.defineWindow((ctx) => {
     return errorBanner(state.boardError);
   }
 
-  /** Where the keyboard continues after leaving a view: the card it was opened from. OpenCode only follows it from a button with a key of its own. */
+  /** Where the keyboard continues after leaving a view: the card it was opened from. OpenCode only follows it from a button whose key the next view does not have, and not from one that is disabled or loading, such as Save. */
   function openedCard(): string | undefined {
     const { view } = state;
     const id = view.mode === "routines" ? ("teamId" in view.target ? view.target.teamId : view.target.agentId) : view.mode === "edit" ? state.editingId : view.mode === "team-edit" ? state.editingTeamId : null;
-    return id ? `edit-${id}` : undefined;
+    const target = view.mode === "routine" ? state.routineDraft?.id : id;
+    return target ? `edit-${target}` : undefined;
   }
 
   function header(title: string, count: number | undefined, actions: UiNode[], back?: () => void): UiNode {
     const left: UiNode[] = [];
     if (back) {
-      left.push(ui.iconButton({ key: "back", icon: "arrow-left", label: t("Back"), focusReturn: openedCard(), variant: "ghost-muted", size: "small", onPress: back }));
+      left.push(ui.iconButton({ key: `back-${state.view.mode}`, icon: "arrow-left", label: t("Back"), focusReturn: openedCard(), variant: "ghost-muted", size: "small", onPress: back }));
     } else {
       left.push(ui.icon(state.tab === "agents" ? "brain" : state.tab === "teams" ? "bullet-list" : "status", { size: 18 }));
     }
@@ -2724,7 +2725,7 @@ export default plugin.defineWindow((ctx) => {
     const original = state.agents.find((item) => item.id === state.editingId);
     const chosenServers = draft.mcpServers ?? null;
     const serverChoice = ui.checkbox({
-      key: "mcp-choice",
+      key: "choose-mcp",
       text: t("Choose the MCP servers"),
       checked: chosenServers !== null,
       onChange: (ev: UiEvent) => updateDraft({ mcpServers: ev.checked ? [] : null }),
@@ -2824,7 +2825,7 @@ export default plugin.defineWindow((ctx) => {
       ]),
       ui.divider(),
       ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
-        ui.button({ key: "save", text: t("Save"), variant: "contrast", focusReturn: openedCard(), loading: state.saving, disabled: state.saving, onPress: () => saveDraft() }),
+        ui.button({ text: t("Save"), variant: "contrast", loading: state.saving, disabled: state.saving, onPress: () => saveDraft() }),
         ui.button({ key: "cancel", text: t("Cancel"), variant: "neutral", focusReturn: openedCard(), disabled: state.saving, onPress: () => backToList() }),
         ui.spacer(),
         !isNew
@@ -2895,7 +2896,7 @@ export default plugin.defineWindow((ctx) => {
       else if (routine.enabled && (routine.status === "missing" || routine.status === "error")) {
         actions.push(button(t("Set up again"), "refresh", () => void setUpRoutine(agent, routine)));
       }
-      actions.push(button(t("Edit"), "pencil-line", () => openRoutine(agent, routine)));
+      actions.push(ui.button({ key: `edit-${routine.id}`, text: t("Edit"), icon: "pencil-line", size: "small", variant: "ghost-muted", disabled, onPress: () => openRoutine(agent, routine) }));
       const problem = routine.status === "missing" ? t("Its automation was deleted in OpenCode.")
           : routine.status === "error" && !routine.enabled
             ? `${t("It is switched off, but may still run. This is tried again automatically.")} ${routine.error ?? ""}`.trim()
@@ -2997,7 +2998,7 @@ export default plugin.defineWindow((ctx) => {
       ui.divider(),
       ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
         ui.button({ text: !draft.target ? t("Apply") : t("Save"), variant: "contrast", loading: draft.saving, disabled: draft.saving, onPress: () => saveRoutineDraft() }),
-        ui.button({ text: t("Cancel"), variant: "neutral", disabled: draft.saving, onPress: () => closeRoutine() }),
+        ui.button({ key: "cancel-routine", text: t("Cancel"), variant: "neutral", focusReturn: openedCard(), disabled: draft.saving, onPress: () => closeRoutine() }),
         ui.spacer(),
         draft.base ? ui.button({ text: t("Remove"), variant: "danger", size: "small", icon: "trash", disabled: draft.saving, onPress: () => void removeRoutine() }) : null,
       ]),
@@ -3143,7 +3144,7 @@ export default plugin.defineWindow((ctx) => {
       ]),
       ui.divider(),
       ui.row({ w: "full", px: 12, py: 10, gap: 8, align: "center" }, [
-        ui.button({ key: "save", text: t("Save"), variant: "contrast", focusReturn: openedCard(), loading: state.saving, disabled: state.saving, onPress: () => saveTeamDraft() }),
+        ui.button({ text: t("Save"), variant: "contrast", loading: state.saving, disabled: state.saving, onPress: () => saveTeamDraft() }),
         ui.button({ key: "cancel", text: t("Cancel"), variant: "neutral", focusReturn: openedCard(), disabled: state.saving, onPress: () => backToList() }),
         ui.spacer(),
         !isNew

@@ -1167,9 +1167,9 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     check("agent");
     const names = nodes().map((node) => node.args?.[0]?.label ?? "");
     expect(names.filter((name) => /^(Farbe|Avatar|Emoji).*, ausgewählt$/.test(name))).toHaveLength(2);
-    // The host names a text field after its placeholder, so each one needs a group with its name.
+    // The host names a text field after its placeholder, so each one needs a group with its name. It makes that group itself for `mono`.
     const groups = nodes().filter((node) => node.args?.[0]?.role === "group");
-    for (const field of nodes().filter((node) => node.type === "field" && !node.args[0].mono && node.args[0].label !== "Memory")) {
+    for (const field of nodes().filter((node) => node.type === "field" && !node.args[0].mono)) {
       expect(groups.some((group) => group.args[0].label === field.args[0].label && collect(group.args[1]).some((node) => node.args[0].editor === field.args[0].editor)), field.args[0].label).toBe(true);
     }
     check("skill", collect(host.dialogs.find((item: any) => item.id === "skill-editor").render()));
@@ -1205,13 +1205,31 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
         findButton(host, open).onPress();
         await flushPromises();
         // Without a key of its own the host ignores where the button points.
-        for (const label of ["Zurück", "Abbrechen", "Speichern"]) expect(findButton(host, label)).toMatchObject({ key: expect.any(String), focusReturn: expect.any(String) });
+        for (const label of ["Zurück", "Abbrechen"]) expect(findButton(host, label)).toMatchObject({ key: expect.any(String), focusReturn: expect.any(String) });
         const { focusReturn, onPress } = findButton(host, leave);
         onPress();
         await flushPromises();
         expect(keys()).toContain(focusReturn);
         expect(findButton(host, open).key).toBe(focusReturn);
       }
+    }
+  });
+
+  it("does not leave the keyboard on the Cancel button of the agent after canceling a routine", async () => {
+    const alpha = agent("agent-alpha", "Alpha");
+    alpha.routines = [entry()];
+    const host = setupFakeHost({ agents: [alpha], rpc: { get: () => alpha } });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    findButton(host, "Details").onPress();
+    await flushPromises();
+    const editor = ["Zurück", "Abbrechen"].map((label) => findButton(host, label).key);
+    const { key, onPress } = findButton(host, "Bearbeiten");
+    onPress();
+    for (const [index, label] of ["Zurück", "Abbrechen"].entries()) {
+      expect(findButton(host, label).focusReturn).toBe(key);
+      expect(findButton(host, label).key).not.toBe(editor[index]);
     }
   });
 
