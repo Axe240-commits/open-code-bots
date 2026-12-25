@@ -142,6 +142,7 @@ type FakeHostOptions = {
   rpc?: Record<string, FakeRpcHandler>;
   confirm?: () => Promise<boolean>;
   select?: (opts: any) => Promise<string | null>;
+  prompt?: (opts: any) => any;
   menu?: (opts: any) => Promise<string | null>;
   workspace?: Partial<{ pickFile: () => Promise<string[] | null>; pickDirectory: () => Promise<string | null>; saveFile: (name: string, content: any) => Promise<boolean> }>;
   sessionGet?: (sessionID: string, server?: string) => any;
@@ -176,6 +177,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
   const opened: string[] = [];
   const openSpecs: any[] = [];
   const calls: string[] = [];
+  const externalUrls: string[] = [];
   const rpcCalls: Array<{ method: string; input: any }> = [];
   const panels: any[] = [];
   const dialogs: any[] = [];
@@ -310,6 +312,10 @@ function setupFakeHost(options: FakeHostOptions = {}) {
             dialogCalls.push({ method: "SelectAsync", args: [opts] });
             return options.select ? options.select(opts) : null;
           },
+          PromptAsync: async (opts: any) => {
+            dialogCalls.push({ method: "PromptAsync", args: [opts] });
+            return options.prompt ? options.prompt(opts) : null;
+          },
         };
       }
       if (name === "Toast") {
@@ -335,6 +341,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
           },
         };
       }
+      if (name === "System") return { OpenExternal: (url: string) => void externalUrls.push(url) };
       if (name === "Workspace") {
         return {
           PickFileAsync: async (...args: any[]) => {
@@ -419,6 +426,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     workspaceCalls,
     sessionLookups,
     eventSubscriptions,
+    externalUrls,
     requestCalls,
     focus(inFront: boolean) {
       for (const callback of focusCallbacks) callback(inFront);
@@ -2390,11 +2398,11 @@ describe("integrations", () => {
     collect(host.panels[0].render(host.view, host.props)).flatMap((node) => (node.type === "text" ? [node.args[0]] : node.type === "badge" ? [node.args[0].text] : []));
   const view = {
     servers: [
-      { name: "wetter", title: "Wetterdienst", status: "connected", error: null, accounts: [] },
-      { name: "defekt", title: null, status: "failed", error: "Verbindung geschlossen", accounts: [] },
+      { name: "wetter", title: "Wetterdienst", status: "connected", error: null, integrationId: null, accounts: [] },
+      { name: "defekt", title: null, status: "failed", error: "Verbindung geschlossen", integrationId: null, accounts: [] },
     ],
     serversError: null,
-    services: [{ id: "openai", name: "OpenAI", accounts: [{ label: "Privat", kind: "oauth", problem: "abgelaufen" }], problem: null }],
+    services: [{ id: "openai", name: "OpenAI", accounts: [{ id: "cred_1", label: "Privat", kind: "oauth", problem: "abgelaufen" }], problem: null }],
     servicesError: null,
     available: 340,
   };
@@ -2519,5 +2527,52 @@ describe("integrations", () => {
     findButton(host, "Speichern").onPress();
     await flushPromises();
     expect(saved[0].mcpServers).toEqual(["wetter"]);
+  });
+
+  it("offers what fits the state of a server or service, and passes it on to OpenCode", async () => {
+    installTaskStub();
+    const gui = await loadGui();
+    const login = { name: "tor", title: null, status: "needs_auth", error: "Unauthorized", integrationId: "mcp_1", accounts: [] };
+    let isCommand = false;
+    const env = { id: "e", name: "Umgebung", accounts: [{ id: null, label: "X_KEY", kind: "env", problem: null }], problem: null };
+    const host = setupFakeHost({
+      rpc: { listIntegrations: () => ({ ...view, servers: [...view.servers, login], services: [...view.services, env] }) },
+      confirm: async () => true,
+      request: (method: string, path: string) => {
+        if (path === "/api/integration/mcp_1") return { ok: true, status: 200, json: { data: { id: "mcp_1", name: "tor", methods: [isCommand ? { id: "c", type: "command", label: "tor", command: ["x"] } : { id: "o", type: "oauth", label: "tor" }] } }, text: "" };
+        if (path.endsWith("/connect/command")) return { ok: true, status: 200, json: { data: { attemptID: "con_2", time: { expires: Date.now() + 60_000 } } }, text: "" };
+        if (method === "POST" && path.endsWith("/connect/oauth")) return { ok: true, status: 200, json: { data: { attemptID: "con_1", url: "https://x.test/", instructions: "", mode: "auto", paste: true, time: { expires: Date.now() + 60_000 } } }, text: "" };
+        return undefined;
+      },
+    } as any);
+    gui.setup(host.ctx);
+    await flushPromises();
+    findButton(host, "Integrationen").onPress();
+    await flushPromises();
+    const all = () => collect(host.panels[0].render(host.view, host.props)).filter((node) => node.type === "button").map((node) => node.args[0].text);
+    expect(all()).toEqual(["Ausschalten", "Erneut versuchen", "Anmelden", "Erneut versuchen", "Neu anmelden", "Trennen", "Dienst verbinden"]);
+    const sent = () => host.requestCalls.filter((call: any) => call.method !== "GET").map((call: any) => [call.method, call.path, call.options.server]);
+    findButton(host, "Ausschalten").onPress();
+    await flushPromises();
+    findButton(host, "Trennen").onPress();
+    await flushPromises();
+    expect(sent()).toEqual([["POST", "/api/experimental/mcp/wetter/disconnect", "local"], ["DELETE", "/api/credential/cred_1", "local"]]);
+    expect(host.requestCalls.every((call: any) => call.options.directory === "/tmp/work" && call.options.timeout === 30)).toBe(true);
+    expect(host.toasts.map((toast: any) => [toast.title, toast.description])).toEqual([["Ausgeschaltet", "wetter"], ["Getrennt", "OpenAI"]]);
+    findButton(host, "Anmelden").onPress();
+    await flushPromises();
+    expect(host.externalUrls).toEqual(["https://x.test/"]);
+    expect(texts(host)).toContain("tor wird verbunden …");
+    expect(all().slice(0, 3)).toEqual(["Browser erneut öffnen", "Code eingeben", "Abbrechen"]);
+    findButton(host, "Abbrechen").onPress();
+    await flushPromises();
+    expect(texts(host)).not.toContain("tor wird verbunden …");
+    expect(sent().at(-1)).toEqual(["DELETE", "/api/integration/mcp_1/connect/oauth/con_1", "local"]);
+    // A command has nothing to do with the browser (W272).
+    isCommand = true;
+    findButton(host, "Anmelden").onPress();
+    await flushPromises();
+    expect(texts(host)).toContain("Der Befehl läuft …");
+    expect(texts(host)).not.toContain("Bitte schließe die Anmeldung im Browser ab.");
   });
 });

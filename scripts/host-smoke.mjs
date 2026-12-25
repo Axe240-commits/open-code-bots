@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
+import { registerHooks } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,6 +102,49 @@ await fs.writeFile(
     },
   }),
 );
+
+// Attrappen zum Verbinden: ein Dienst mit Schlüssel, Code und Befehl sowie ein MCP-Server mit Browser-Anmeldung.
+await fs.mkdir(path.join(dir("config"), "opencode/plugins/attrappe"));
+await fs.writeFile(
+  path.join(dir("config"), "opencode/plugins/attrappe/index.js"),
+  `export default { id: "attrappe", setup: (ctx) => ctx.integration.transform((editor) => {
+  const integrationID = "attrappe";
+  editor.update(integrationID, (item) => { item.name = "Attrappe"; });
+  editor.method.update({ integrationID, method: { type: "key" } });
+  editor.method.update({ integrationID, method: { id: "code", type: "oauth", label: "Code" }, authorize: async () => ({
+    url: "https://example.invalid/anmelden", instructions: "Code holen", mode: "code",
+    callback: async (code) => { if (code !== "RICHTIG") throw new Error("falscher Code " + code); return { type: "oauth", methodID: "code", access: "ATTRAPPE-CODE", refresh: "ATTRAPPE-R", expires: Date.now() + 3600000 }; },
+  }) });
+  editor.method.update({ integrationID, method: { id: "befehl", type: "command", label: "Befehl", command: ["sh", "-c", "echo hallo; sleep 1; echo ATTRAPPE-BEFEHL"] } });
+}) };`,
+);
+const gate = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (chunk) => (body += chunk));
+  req.on("end", () => {
+    const origin = `http://127.0.0.1:${gate.address().port}`;
+    const { pathname, searchParams } = new URL(req.url, origin);
+    const json = (data, status = 200, headers = {}) => res.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(data));
+    if (pathname.startsWith("/.well-known/oauth-protected-resource")) return json({ resource: `${origin}/mcp`, authorization_servers: [origin] });
+    if (pathname.startsWith("/.well-known/")) {
+      return json({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ["code"], grant_types_supported: ["authorization_code"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"] });
+    }
+    if (pathname === "/register") return json({ ...JSON.parse(body), client_id: "smoke" }, 201);
+    if (pathname === "/authorize") {
+      const back = new URL(searchParams.get("redirect_uri"));
+      for (const [name, value] of [["code", "K"], ["state", searchParams.get("state") ?? ""], ["iss", origin]]) back.searchParams.set(name, value);
+      return res.writeHead(302, { location: back.href }).end();
+    }
+    if (pathname === "/token") return json({ access_token: "ATTRAPPE-TOKEN", token_type: "Bearer", expires_in: 3600 });
+    if (req.headers.authorization !== "Bearer ATTRAPPE-TOKEN") return json({ error: "unauthorized" }, 401, { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` });
+    if (req.method !== "POST") return res.writeHead(405).end();
+    const { id, method } = JSON.parse(body);
+    if (id === undefined) return res.writeHead(202).end();
+    const result = { initialize: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "tor", version: "1" } }, "tools/list": { tools: [] } }[method];
+    return json({ jsonrpc: "2.0", id, ...(result ? { result } : { error: { code: -32601, message: "unbekannt" } }) });
+  });
+});
+await new Promise((resolve) => gate.listen(0, "127.0.0.1", resolve));
 
 let server = null;
 let base = "";
@@ -463,6 +507,91 @@ try {
     assert.match(await use(there, "return await tools.fern.ping({})"), /PONG/);
     for (const bot of [away, there]) await rpc("remove", { id: bot.id });
     for (const bot of [chosen, none, free, usual]) await rpc("remove", { id: bot.id });
+  });
+
+  await step("Dienste verbinden und trennen, MCP-Server an- und abschalten (Code der Oberfläche)", async () => {
+    // Der echte Verbindungscode aus gui/, nur Fenster und Browser sind ersetzt.
+    registerHooks({ resolve: (name, context, next) => next(name.startsWith(".") && context.parentURL?.includes("/src/") ? name.replace(/\.js$/, ".ts") : name, context) });
+    const { createConnector } = await import("../src/gui/connect.ts");
+    const { useI18n } = await import("../src/gui/i18n.ts");
+    useI18n({ T: (key, args) => key.replace(/\{\{(\w+)\}\}/g, (_, name) => args?.[name]), Locale: () => "en" });
+    const log = [];
+    const answers = {};
+    const connector = createConnector({
+      request: async (method, route, body, directory) => {
+        const { status, data } = await request(method, route, body, directory);
+        return { ok: status < 300, status, json: data };
+      },
+      openExternal: (url) => void (url.startsWith("http://127.0.0.1") ? fetch(url) : log.push(["Browser", url])),
+      select: async ({ options }) => options.find((item) => item.label === answers.select)?.value ?? null,
+      prompt: async () => answers.prompt,
+      confirm: async () => true,
+      wait: () => new Promise((resolve) => setTimeout(resolve, 100)),
+      changed: () => undefined,
+      done: (_, title, name) => log.push([title, name]),
+      failed: (message) => log.push(["Fehler", message]),
+    });
+    const view = () => rpc("listIntegrations");
+    const fake = async () => (await view()).services.find((item) => item.id === "attrappe")?.accounts ?? [];
+    const settled = async (count) => {
+      for (const until = Date.now() + 15_000; log.length < count; await new Promise((resolve) => setTimeout(resolve, 50))) assert.ok(Date.now() < until, JSON.stringify([log, connector.attempt()]));
+    };
+    const way = (select, prompt) => Object.assign(answers, { select, prompt });
+    way("API key", "  ");
+    await connector.connect("attrappe", work);
+    assert.deepEqual(await fake(), []);
+    way("API key", "sk-ATTRAPPE");
+    await connector.connect("attrappe", work);
+    assert.deepEqual((await fake()).map((item) => item.kind), ["key"]);
+    const drop = async () => {
+      for (const account of await fake()) await connector.disconnect("Attrappe", account, work);
+      assert.deepEqual(await fake(), []);
+      log.length = 0;
+    };
+    await drop();
+    way("Code", "FALSCH");
+    await connector.connect("attrappe", work);
+    assert.deepEqual(log, [["Browser", "https://example.invalid/anmelden"]]);
+    await connector.enterCode().catch((error) => log.push(["abgelehnt", error.message]));
+    await settled(2);
+    console.log("  Falscher Code:", JSON.stringify(log[1]), "Versuch offen:", !!connector.attempt());
+    assert.ok(!log[1][1].includes("FALSCH"));
+    await connector.cancel();
+    log.length = 0;
+    way("Code", "RICHTIG");
+    await connector.connect("attrappe", work);
+    await connector.enterCode();
+    await settled(2);
+    assert.deepEqual(log[1], ["Connected", "Attrappe"]);
+    assert.deepEqual((await fake()).map((item) => item.kind), ["oauth"]);
+    await drop();
+    way("Befehl");
+    await connector.connect("attrappe", work);
+    await settled(1);
+    assert.deepEqual(log, [["Connected", "Attrappe"]]);
+    await drop();
+
+    const status = async (name) => (await view()).servers.find((item) => item.name === name);
+    const becomes = async (name, wanted) => {
+      for (const until = Date.now() + 10_000; (await status(name))?.status !== wanted; await new Promise((resolve) => setTimeout(resolve, 100))) assert.ok(Date.now() < until, JSON.stringify(await status(name)));
+    };
+    await request("PUT", "/api/experimental/mcp/tor", { config: { type: "remote", url: `http://127.0.0.1:${gate.address().port}/mcp` } });
+    await becomes("tor", "needs_auth");
+    await connector.connect((await status("tor")).integrationId, work);
+    await becomes("tor", "connected");
+    await settled(1);
+    const [account] = (await status("tor")).accounts;
+    await connector.disconnect("tor", account, work);
+    await becomes("tor", "needs_auth");
+    await request("DELETE", "/api/experimental/mcp/tor");
+    await connector.switchServer("probe", false, work);
+    await becomes("probe", "disabled");
+    await connector.switchServer("probe", true, work);
+    await becomes("probe", "connected");
+    // Kein Zugangsdatum darf beim Plugin landen.
+    for (const file of await fs.readdir(pluginData, { recursive: true, withFileTypes: true })) {
+      if (file.isFile()) assert.ok(!(await fs.readFile(path.join(file.parentPath, file.name))).includes("ATTRAPPE"), file.name);
+    }
   });
 
   const runsOf = async (agentId) => {
@@ -884,6 +1013,8 @@ try {
 } finally {
   await stop();
   llm.closeAllConnections();
+  gate.closeAllConnections();
+  gate.close();
   llm.close();
   await fs.rm(root, { recursive: true, force: true });
 }
