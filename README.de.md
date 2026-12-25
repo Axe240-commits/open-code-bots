@@ -162,7 +162,7 @@ tailscale serve --bg 49374                                      # Port aus "open
 opencode pair --url https://<rechner>.<dein-tailnet>.ts.net     # Link und QR-Code, einmal und 5 Minuten gültig
 ```
 
-Öffne den Link auf dem Handy, schalte das Plugin ein, wenn OpenCode danach fragt, öffne einen Chat und wähle **More... → Agents**. Freigaben findest du in der Zentrale.
+Öffne den Link auf dem Handy, schalte das Plugin ein, wenn OpenCode danach fragt, öffne einen Chat und wähle **More... → Agents**. Nachrichten schickst du mit dem Knopf **Send** ab. Zeigt `opencode service status` einen anderen Port, nimm oben diesen. Freigaben findest du in der Zentrale.
 
 - Ein gekoppeltes Handy darf alles, was OpenCode auf deinem Rechner darf. Geht es verloren, ändere das Passwort mit `opencode service set password` und starte den Dienst wieder; das meldet alle Geräte ab.
 - Wiederholte falsche Passwörter hat OpenCode in unserem Test weder gebremst noch gesperrt. Behalte das lange erzeugte Passwort und stelle den Port nicht offen ins Internet.

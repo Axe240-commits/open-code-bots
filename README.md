@@ -125,7 +125,7 @@ tailscale serve --bg 49374                                    # port of "opencod
 opencode pair --url https://<computer>.<your-tailnet>.ts.net  # link and QR code, valid once for 5 minutes
 ```
 
-Open the link on the phone, enable the plugin when OpenCode asks, open a chat and choose **More... → Agents**. Approvals are in the control center.
+Open the link on the phone, enable the plugin when OpenCode asks, open a chat and choose **More... → Agents**. Messages are sent with the **Send** button. If `opencode service status` shows another port, use that one above. Approvals are in the control center.
 
 - A paired phone can do everything OpenCode can do on your computer. If you lose it, change the password with `opencode service set password` and start the service again; that signs out every device.
 - OpenCode did not slow down or block repeated wrong passwords in our test. Keep the long generated password and do not put the port on the open internet.

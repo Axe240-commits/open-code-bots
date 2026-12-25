@@ -22,6 +22,9 @@ const xml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&
 /** One quoted word for systemd, where `%` and `$` have a meaning of their own. */
 const word = (value) => `"${String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
 
+/** The same for a command line, where `$` would insert a variable. */
+const argument = (value) => word(value).replaceAll("$", () => "$$");
+
 /** For launchd. Without `AbandonProcessGroup` it would end OpenCode together with this script. */
 export function launchAgent({ node, script, env, log }) {
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -50,7 +53,7 @@ Description=Start OpenCode and wake its agents
 Type=oneshot
 KillMode=process
 ${Object.entries(env).map(([key, value]) => `Environment=${word(`${key}=${value}`)}`).join("\n")}
-ExecStart=${word(node)} ${word(script).replaceAll("$", "$$$$")}
+ExecStart=${argument(node)} ${argument(script)}
 `,
     [`${NAME}.timer`]: `[Unit]
 Description=Keep OpenCode and its agents running
@@ -65,14 +68,15 @@ WantedBy=timers.target
   };
 }
 
-/** `call` runs `opencode` with the given arguments. */
-export async function startAndWake(call, { attempts = 60, pause = 500 } = {}) {
-  await call(["service", "start"]);
+/** `call` runs `opencode` with the given arguments and gives up after the given time. */
+export async function startAndWake(call, { patience = 60_000, pause = 500 } = {}) {
+  await call(["service", "start"], 60_000);
+  const deadline = Date.now() + patience;
   let reason;
-  for (let attempt = 0; attempt < attempts; attempt++) {
+  while (Date.now() < deadline) {
     try {
       // Fails until OpenCode has loaded the plugin, which this very request makes it do.
-      await call(["api", "post", "/api/rpc/agent-sidebar/list", "--data", '{"input":{}}']);
+      await call(["api", "post", "/api/rpc/agent-sidebar/list", "--data", '{"input":{}}'], 10_000);
       return;
     } catch (error) {
       reason = error;
@@ -81,6 +85,30 @@ export async function startAndWake(call, { attempts = 60, pause = 500 } = {}) {
   }
   throw new Error(`OpenCode runs, but the plugin does not answer: ${String(reason?.stdout || reason?.message).trim().slice(0, 300)}`);
 }
+
+/** Ends what is installed and makes sure of it: a job that is still loaded would go on without its files. */
+export async function switchOff({ off, isGone }, call, { attempts = 20, pause = 250 } = {}) {
+  // Fails as well when nothing is installed, so only the state afterwards counts.
+  const reason = await call(off).then(() => undefined, (error) => error);
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (await isGone(call)) return;
+    await new Promise((resolve) => setTimeout(resolve, pause));
+  }
+  throw new Error(`It could not be stopped, so nothing was changed. ${String(reason?.stderr || reason?.message || "").trim()}`.trim());
+}
+
+/** launchctl ends with 113 for a job it does not know. Anything else but success says nothing about the job. */
+export const isJobGone = (target) => (call) =>
+  call(["launchctl", "print", target]).then(
+    () => false,
+    (error) => {
+      if (error.code === 113) return true;
+      throw error;
+    },
+  );
+
+/** Also "inactive" for a timer that does not exist, but an error when systemd cannot be asked. */
+export const isTimerGone = (call) => call(["systemctl", "--user", "show", "--property=ActiveState", "--value", `${NAME}.timer`]).then(({ stdout }) => stdout.trim() === "inactive");
 
 async function place() {
   const script = fileURLToPath(import.meta.url);
@@ -92,7 +120,9 @@ async function place() {
     return {
       files: { [file]: launchAgent({ ...given, log: path.join(os.homedir(), "Library/Logs", `${NAME}.log`) }) },
       on: [["launchctl", "bootstrap", `gui/${uid}`, file]],
-      off: [["launchctl", "bootout", `gui/${uid}/${LABEL}`]],
+      off: ["launchctl", "bootout", `gui/${uid}/${LABEL}`],
+      isGone: isJobGone(`gui/${uid}/${LABEL}`),
+      after: [],
     };
   }
   if (process.platform === "linux") {
@@ -100,7 +130,9 @@ async function place() {
     return {
       files: Object.fromEntries(Object.entries(systemdUnits(given)).map(([name, text]) => [path.join(folder, name), text])),
       on: [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", `${NAME}.timer`]],
-      off: [["systemctl", "--user", "disable", "--now", `${NAME}.timer`]],
+      off: ["systemctl", "--user", "disable", "--now", `${NAME}.timer`],
+      isGone: isTimerGone,
+      after: [["systemctl", "--user", "daemon-reload"]],
     };
   }
   throw new Error("This works on macOS and Linux only. On Windows, let the task scheduler run this script without arguments.");
@@ -108,19 +140,22 @@ async function place() {
 
 async function main([action, ...rest]) {
   if (rest.length > 0 || ![undefined, "install", "remove"].includes(action)) throw new Error("Usage: node scripts/always-on.mjs [install|remove]");
-  if (action === undefined) return startAndWake((args) => run("opencode", args, { cwd: os.homedir(), timeout: 60_000 }));
-  const { files, on, off } = await place();
+  if (action === undefined) return startAndWake((args, timeout) => run("opencode", args, { cwd: os.homedir(), timeout }));
+  const call = ([command, ...args]) => run(command, args, { timeout: 30_000 });
+  const service = await place();
+  const { files, on, after } = service;
   // Also before installing, so that a newer version replaces an older one.
-  for (const [command, ...args] of off) await run(command, args).catch(() => undefined);
+  await switchOff(service, call);
   if (action === "remove") {
     for (const file of Object.keys(files)) await fs.rm(file, { force: true });
+    for (const command of after) await call(command);
     return console.log("Removed. OpenCode keeps running until you stop it or restart the computer.");
   }
   for (const [file, text] of Object.entries(files)) {
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, text);
   }
-  for (const [command, ...args] of on) await run(command, args);
+  for (const command of on) await call(command);
   console.log(`Installed:\n${Object.keys(files).join("\n")}`);
 }
 
