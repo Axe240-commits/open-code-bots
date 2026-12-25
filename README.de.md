@@ -14,9 +14,25 @@ Dieses Repository enthält das Plugin (`agent-sidebar`) sowie Projektplan, Statu
 - **Review-Berichte:** [docs/reviews/](docs/reviews/)
 - **GitHub:** <https://github.com/Axe240-commits/open-code-bots>
 
+## Was fertig ist und was Beta
+
+Eine nummerierte Version gibt es noch nicht. **Beta** heißt: gebaut und automatisch oder im Browser getestet, aber noch nicht im echten Einsatz bewährt.
+
+| Bereich | Stand |
+| --- | --- |
+| Agenten mit Chat, Memory und Skills auf macOS | in Benutzung |
+| Teams, Zentrale, Limits, mehrere Routinen, Dateiauslöser, Integrationen, Gesamtsicherung | **Beta:** noch kein vollständiger Durchgang in der Desktop-App |
+| Bedienung vom Handy und Fernzugriff | **Beta:** nur in einem Browser dieser Größe auf demselben Rechner |
+| Dauerbetrieb | **Beta:** macOS ohne echten Neustart des Rechners, unter Linux nur die Konfiguration geprüft |
+| Linux | **Beta:** Die automatischen Tests bestehen, von Hand wurde nichts ausprobiert |
+| Tastatur und Screenreader | **Beta:** kein Test mit einem echten Screenreader |
+| Windows | **Nicht unterstützt:** Viele Tests scheitern dort, und die Regeln für Rechte sind für macOS und Linux geschrieben |
+
+Einzelheiten stehen im [Testplan](docs/TESTPLAN.md).
+
 ## Installation & Entwicklung
 
-**Voraussetzungen:** Node.js 22 LTS **ab 22.19.0** (empfohlen; getestet mit 22.23.5) oder eine von Vitest ausdrücklich unterstützte aktuelle LTS-Version (lokal getestet mit 26.13.1), npm und – für den lokalen Secret-Scan – [gitleaks](https://github.com/gitleaks/gitleaks) (getestet mit 8.30.1). Ohne gitleaks blockiert der pre-commit-Hook bewusst jeden Commit. Für die GUI wird OpenCode Desktop mit Psychoscript-Unterstützung benötigt (getestet mit **OpenCode 2.6.7**, Vertrag `1.23`, `@opencode/plugin` 2.6.7); das frühere Electron-`.cjs`-Bundle wird von OpenCode Desktop nicht mehr geladen.
+**Voraussetzungen:** macOS oder Linux, Node.js 22 LTS **ab 22.19.0** (empfohlen; getestet mit 22.23.5) oder eine von Vitest ausdrücklich unterstützte aktuelle LTS-Version (lokal getestet mit 26.13.1), npm und – für den lokalen Secret-Scan – [gitleaks](https://github.com/gitleaks/gitleaks) (getestet mit 8.30.1). Ohne gitleaks blockiert der pre-commit-Hook bewusst jeden Commit. Für die GUI wird OpenCode Desktop mit Psychoscript-Unterstützung benötigt (getestet mit **OpenCode 2.6.7**, Vertrag `1.23`, `@opencode/plugin` 2.6.7); das frühere Electron-`.cjs`-Bundle wird von OpenCode Desktop nicht mehr geladen.
 
 Das Plugin liegt standardmäßig unter `~/.config/opencode/plugins/agent-sidebar`. Dort findet OpenCode es von selbst; ein Eintrag unter `plugins` in `opencode.jsonc` war im Test mit Server und Weboberfläche nicht nötig. Fehlt das Plugin in der Desktop-App, hilft die [Fehlerhilfe](docs/TROUBLESHOOTING.de.md#das-plugin-erscheint-nicht). Der lokale Entwicklungsstand wird per Symlink eingebunden:
 

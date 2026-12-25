@@ -6,10 +6,27 @@ A local agents and teams sidebar for OpenCode Desktop. Create bots with their ow
 
 This repository contains the plugin (`agent-sidebar`), its tests and CI. The project notes are in German: [roadmap](PLAN.md), [status](STATUS.md), [contributor rules](AGENTS.md), [deployment](docs/DEPLOYMENT.md) and [review reports](docs/reviews/).
 
+## What is ready, and what is beta
+
+There is no numbered release yet. **Beta** means: built and tested automatically or in a browser, but not yet proven in real use.
+
+| Area | State |
+| --- | --- |
+| Agents with chat, memory and skills on macOS | in use |
+| Teams, control center, limits, several routines, file triggers, integrations, full backup | **beta:** no complete check in the desktop app yet |
+| Use from a phone, and remote access | **beta:** only in a browser of that size, on the same computer |
+| Always on | **beta:** macOS without a real restart of the computer; on Linux only the configuration was checked |
+| Linux | **beta:** the automatic tests pass, nothing was tried by hand |
+| Keyboard and screen readers | **beta:** no test with a real screen reader |
+| Windows | **not supported:** many tests fail there, and the permission rules are written for macOS and Linux |
+
+The [test plan](docs/TESTPLAN.md) (German) has the details.
+
 ## Installation
 
 **You need:**
 
+- macOS or Linux
 - OpenCode Desktop with GUI plugin support (tested with **2.6.7**, contract `1.23`)
 - Node.js **22.19.0 or later** in the 22 LTS line (tested with 22.23.5), or 26 (tested with 26.13.1), and npm
 - [gitleaks](https://github.com/gitleaks/gitleaks), only if you want to commit with the repository's hook

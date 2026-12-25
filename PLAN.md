@@ -373,11 +373,11 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [x] Leere, ladende, fehlerhafte und Offline-Zustände für alle Kernansichten. Am Code durchgesehen: Agenten, Teams, Zentrale, Integrationen, Routinen und Team-Board. Ergänzt wurde der Hinweis auf veraltete Listen, wenn OpenCode nicht antwortet, und die Meldung bei unlesbarer `routines.json`. Editoren und Team-Board zeigen eine fehlende Verbindung erst beim Laden oder Speichern.
 - [ ] Tastaturbedienung und Barrierefreiheit der Kernabläufe. In der Weboberfläche gemessen (`docs/OPENCODE-API.md`): Agentenliste, Agenten- und Team-Editor sind mit Tab vollständig erreichbar, Felder und Knöpfe haben Namen, nach „Zurück“ und „Abbrechen“ kehrt der Fokus bei bestehenden Einträgen zurück. Offen: Fokus bei neuen Einträgen, nach „Speichern“ und „Löschen“, Probe mit einem echten Screenreader und in der Desktop-App, Kontraste.
 - [x] Performance-Budgets: Startzeit, Polling, große Listen, Speicherverbrauch (`docs/PERFORMANCE.md`). Start und Abfragen prüft der Host-Test, der Rest ist einmal gemessen, nicht in der Desktop-App.
-- [ ] E2E-/Praxis-Testplan für macOS, Windows und Linux.
+- [x] E2E-/Praxis-Testplan für macOS, Windows und Linux (`docs/TESTPLAN.md`). Der vollständige Durchgang in der Desktop-App steht noch aus. Windows ist vorerst nicht unterstützt: 155 Tests scheitern, die Rechte sind dort nicht gesichert.
 - [ ] Installer/Paketierung, Auto-Update, Rollback; Code-Signing/Notarisierung prüfen.
 - [x] Nutzerhandbuch, Troubleshooting, FAQ, Changelog, Beispiel-Setups: `docs/GUIDE.md` und `docs/TROUBLESHOOTING.md` (auch deutsch), `CHANGELOG.md`; alle Funktionen beschreibt die README.
 - [x] Lizenz und Haftung (MIT, `LICENSE`), Datenschutz (README) und Drittanbieter-Lizenzen (`docs/THIRD-PARTY.md`) klären. Bei einem Installer müssen die Lizenztexte der Pakete mit hinein.
-- [ ] Beta-Kennzeichnung für nicht vollständig polierte Bereiche.
+- [x] Beta-Kennzeichnung für nicht vollständig polierte Bereiche (README, beide Sprachen).
 
 **Fertig, wenn:** Ein neuer Nutzer das Produkt ohne Hilfe installiert, den Kern-Workflow durchläuft und bei einem Fehler eine verständliche Lösung findet.
 
