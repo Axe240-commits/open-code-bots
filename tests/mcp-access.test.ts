@@ -72,6 +72,8 @@ describe("last word", () => {
     expect(isRefused("wetter_extra_ping", ["*"], ["wetter"], null, ["wetter_extra"])).toBe(true);
     expect(isRefused("browser_ping", ["*"], ["wetter"], null, ["browser"])).toBe(true);
     expect(isRefused("wetter_heute", ["*"], ["wetter"], null, ["wetter"])).toBe(false);
+    // Seen empty is as good as never seen (W270).
+    expect(isRefused("wetter_extra_ping", ["*"], ["wetter"], null, [])).toBe(true);
     // A server that has gone since does not count when OpenCode does say.
     expect(isRefused("wetter_extra_ping", ["*"], ["wetter"], ["wetter"], ["wetter_extra"])).toBe(false);
   });
@@ -136,6 +138,21 @@ describe("a bot with a choice", () => {
     const denied = (agents: Map<string, any>) => agents.get(id).permissions.some((rule: any) => rule.action === "github_*");
     await expect.poll(() => denied(other.agents as any)).toBe(true);
     expect(denied(h.transformedAgents)).toBe(false);
+  });
+
+  it("asks again after a failure, and forgets a server that has gone (W269, W271)", async () => {
+    h = await createHarness();
+    let answer: () => string[] = () => {
+      throw new Error("noch nicht");
+    };
+    h.ctx.mcp = { list: async () => ({ data: answer().map((name) => ({ name, status: {} })) }) };
+    const { id } = await save({ mcpServers: ["a_b"] });
+    answer = () => ["a", "a_b"];
+    const isHidden = () => (h!.transformedAgents.get(id).permissions as Array<{ action: string }>).some((rule) => rule.action === "a_*");
+    await expect.poll(isHidden, { timeout: 4_000 }).toBe(true);
+    answer = () => ["a_b"];
+    expect((await evaluate(id, "a_b_ping")).effect).toBe("allow");
+    expect(isHidden()).toBe(false);
   });
 
   it("hides the other servers before the first call (W264)", async () => {

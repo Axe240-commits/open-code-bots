@@ -53,7 +53,7 @@ export const mayBeServer = (action: string): boolean => RESOURCE_TOOLS.test(acti
  */
 export function isRefused(action: string, resources: readonly string[], chosen: string[], listed: string[] | null, known: string[] | null = null): boolean {
   if (!mayBeServer(action)) return false;
-  if (!listed && !known) return RESOURCE_TOOLS.test(action) || !OWN_TOOLS.test(action);
+  if (!listed && !known?.length) return RESOURCE_TOOLS.test(action) || !OWN_TOOLS.test(action);
   const servers = [...new Set([...(listed ?? known ?? []), ...chosen])];
   if (RESOURCE_TOOLS.test(action)) {
     // Without a server it is about all of them.

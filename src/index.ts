@@ -10871,10 +10871,11 @@ Regeln:
     const knownServers = new Map<string, string[]>();
 
     function learnServers(directory: string, names: string[]): void {
-      const before = knownServers.get(directory);
+      const before = knownServers.get(directory) ?? [];
       knownServers.set(directory, names);
-      const isNew = names.some((name) => !before?.includes(name));
-      if (isNew && records.some((record) => record.mcpServers)) void ctx.agent.reload().catch(() => undefined);
+      // One that has gone may have hidden another one with a similar name.
+      const isChanged = names.length !== before.length || names.some((name) => !before.includes(name));
+      if (isChanged && records.some((record) => record.mcpServers)) void ctx.agent.reload().catch(() => undefined);
     }
 
     async function lookUpServers(directory: string): Promise<string[] | null> {
@@ -10885,8 +10886,8 @@ Regeln:
 
     /** For the rules only; nothing waits for it. */
     async function lookAhead(directory: string): Promise<void> {
-      if ((await lookUpServers(directory))?.length !== 0) return;
-      // A folder that has only just been opened has no servers at first.
+      if ((await lookUpServers(directory))?.length) return;
+      // A folder that has only just been opened has no servers at first, or OpenCode is still busy.
       await new Promise((resolve) => setTimeout(resolve, 1_500).unref?.());
       if (!closed.aborted) await lookUpServers(directory);
     }
