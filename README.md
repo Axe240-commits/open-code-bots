@@ -144,6 +144,10 @@ The plugin needs no external service or account of its own. Your agents use the 
 
 Only one OpenCode process manages the bots at a time; in a second process they are locked until the first one quits. The recovery files are described in detail in the [German README](README.de.md#daten--datenschutz).
 
+## Help
+
+[Troubleshooting](docs/TROUBLESHOOTING.md) explains the most common messages and problems. What has changed is in the [changelog](CHANGELOG.md).
+
 ## Development
 
 ```bash
@@ -166,4 +170,4 @@ This only removes the link. The cloned repository stays, and your data in `~/.co
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) Packages of others: [third-party software](docs/THIRD-PARTY.md).

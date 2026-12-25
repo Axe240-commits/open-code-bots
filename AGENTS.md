@@ -40,7 +40,7 @@ Zusätzlich vor Push: `gitleaks git --redact --config .gitleaks.toml` (der pre-c
 ## Review- und Push-Gate
 
 1. Änderungen auf einem Feature-/Fix-Branch (`feat/...`, `fix/...`, `docs/...`) committen.
-2. **Reviewer-Bot** `bot-repo-reviewer-0sxab` (Modell `openai/gpt-6.3-astra`, Variante `high`, Preset `review`, Arbeitsordner dieses Repo) um Review bitten. Er ändert nichts; er prüft Diff/Arbeitsstand, führt `npm run check` aus und meldet Findings nach Schweregrad.
+2. **Reviewer-Bot** `bot-repo-reviewer-0sxab` (Modell `opencode-go/deepseek-v4.1-flash`, Variante `max`, Preset `review`, Arbeitsordner dieses Repo) um Review bitten. Er ändert nichts; er prüft Diff/Arbeitsstand, führt `npm run check` aus und meldet Findings nach Schweregrad.
 3. Kritische/wichtige Findings beheben und erneut reviewen lassen. Das Review-Ergebnis (Datum, geprüfter Stand/Commit, Findings, Ergebnis) unter `docs/reviews/` ablegen. Der Reviewer-Bot ist der Nicht-Autor-Reviewer mit anderer Modellfamilie.
 4. Erst danach pushen. Auf GitHub: PR gegen `main`, CI-Job `quality` muss grün sein, Review-Bericht verlinken. Merge erst nach grünem CI und Review.
 5. `main` bleibt geschützt (Ruleset: PR, Status-Check `quality`, Force-Push-Schutz). Kein Force-Push auf gemeinsame Branches.

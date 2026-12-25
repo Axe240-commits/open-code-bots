@@ -246,9 +246,13 @@ PLAN.md / STATUS.md      Roadmap und Fortschritt
 
 ## Review- und Merge-Regeln
 
-- Vor jedem Push: `npm run check` + Review durch den Reviewer-Bot `bot-repo-reviewer-0sxab` (Modell `openai/gpt-6.3-astra`, Variante `high`, Preset `review`), Bericht unter `docs/reviews/`.
+- Vor jedem Push: `npm run check` + Review durch den Reviewer-Bot `bot-repo-reviewer-0sxab` (Modell `opencode-go/deepseek-v4.1-flash`, Variante `max`, Preset `review`), Bericht unter `docs/reviews/`.
 - Der allgemeine Whitespace-Check `git diff --staged --check` und pfadbezogene Varianten sind in den restriktiven Presets nicht automatisch erlaubt, weil Diff-Zeilen ausgegeben werden können. Stattdessen prüft der erlaubte, inhaltsfreie Projektbefehl `npm run check:whitespace` alle gestagten Textdateien – einschließlich versteckter Dateien (`.github/...`, `.gitignore`, `.gitleaks.toml`) und des endungslosen `scripts/githooks/pre-commit` – und meldet nur Datei/Zeile/Problem; Lesefehler gestagter Blobs brechen den Check mit Exit-Code 1 ab, Binärdateien werden separat gezählt. Der Hauptagent führt zusätzlich vor jedem Review `git diff --staged --check` mit vollständiger Ausgabe aus und dokumentiert das Ergebnis; der Reviewer kann diesen Check mit ausdrücklicher Freigabe ausführen.
 - Details: [AGENTS.md](AGENTS.md) und [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+## Hilfe
+
+Die [Fehlerhilfe](docs/TROUBLESHOOTING.de.md) erklärt die häufigsten Meldungen und Probleme. Was sich geändert hat, steht im [Changelog](CHANGELOG.md) (englisch).
 
 ## Plugin deaktivieren
 
@@ -256,4 +260,4 @@ In `~/.config/opencode/opencode.jsonc` den Plugin-Eintrag entfernen, den Symlink
 
 ## Lizenz
 
-[MIT](LICENSE)
+[MIT](LICENSE). Fremde Pakete: [Third-party software](docs/THIRD-PARTY.md) (englisch).
