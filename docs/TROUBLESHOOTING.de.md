@@ -11,7 +11,7 @@ Meldungen des Plugins stehen hier so, wie sie in einer deutschen Oberfläche ers
 In der Titelleiste fehlt der Knopf **Agents**.
 
 1. Öffne in OpenCode **Einstellungen → Extensions → Plugins**. Das Plugin muss dort stehen und eingeschaltet sein. Nach einem Update fragt OpenCode eventuell erneut um Erlaubnis.
-2. Steht es nicht dort, prüfe: `~/.config/opencode/plugins/agent-sidebar` zeigt auf den Ordner dieses Repos, dort wurde `npm ci` ausgeführt, und das Plugin ist unter `plugins` in `~/.config/opencode/opencode.jsonc` eingetragen.
+2. Steht es nicht dort, prüfe: `~/.config/opencode/plugins/agent-sidebar` zeigt auf den Ordner dieses Repos, und dort wurde `npm ci` ausgeführt.
 3. Starte vollständig neu.
 
 ## Die Agenten sind gesperrt

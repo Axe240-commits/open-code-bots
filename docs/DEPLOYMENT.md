@@ -8,7 +8,7 @@ Das Plugin ist **lokal-first** und wird nicht als Server oder npm-Paket ausgelie
 
 - **Code:** `~/Projekte/open-code-bots` (Git-Repo), erreichbar über den Symlink `~/.config/opencode/plugins/agent-sidebar`
 - **Daten:** `~/.config/opencode/agent-sidebar/` (bleiben bei Updates/Rollbacks erhalten)
-- **OpenCode-Konfiguration:** `~/.config/opencode/opencode.jsonc` trägt den Plugin-Pfad ein
+- **OpenCode-Konfiguration:** kein Eintrag nötig; OpenCode findet das Plugin im Ordner `plugins`
 - **GUI:** Psychoscript-GUI unter `gui/` (Manifest `plugin.toml`, `entry = "gui/init.ts"`) mit eigenen Icons unter `icons/`; OpenCode Desktop lädt die Quellen direkt (Zero-Build, kein `.cjs`-Bundle). `package.json` exportiert `./gui-experimental` → `./plugin.toml` und `.` → `./src/index.ts`.
 
 ## Voraussetzungen
@@ -69,8 +69,7 @@ npm ci
 npm run check
 mkdir -p ~/.config/opencode/plugins
 ln -s ~/Projekte/open-code-bots ~/.config/opencode/plugins/agent-sidebar
-# In ~/.config/opencode/opencode.jsonc unter "plugins" eintragen:
-#   "/Users/<user>/.config/opencode/plugins/agent-sidebar"
+# Ein Eintrag in opencode.jsonc ist nicht nötig: OpenCode findet das Plugin in diesem Ordner.
 ```
 
 Plugin neu laden; der Tab **Agents** erscheint in der Seitenleiste.
