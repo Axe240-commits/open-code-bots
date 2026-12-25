@@ -86,6 +86,6 @@ npm run check
 
 Plugin in OpenCode Desktop unter **Einstellungen → Extensions → Plugins → Reload** neu laden. Daten bleiben unberührt; bei Schema-Änderungen später (Phase 0) vorher Backup von `~/.config/opencode/agent-sidebar/` machen.
 
-## Später (Phase 5)
+## Dauerbetrieb und Handy
 
-Always-on-Server und mobile Oberfläche bekommen einen eigenen Deploy-Weg (Dienst auf VPS/Home-Server, Token-Auth, TLS via Reverse Proxy/Tunnel). Auch dort gilt: erst `npm run check` + Review + CI grün, dann deployen. Bis dahin gibt es keinen Server-Deploy und kein npm-Publishing.
+Eine eigene mobile Oberfläche oder ein eigener Server sind nicht nötig, siehe „Dauerbetrieb und Handy“ in der README. `scripts/always-on.mjs install` richtet auf macOS einen LaunchAgent und auf Linux einen systemd-Timer für den angemeldeten Nutzer ein, `remove` entfernt ihn wieder.

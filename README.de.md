@@ -145,6 +145,29 @@ Im Editor eines Agenten oder Teams kannst du unter **Limits** festlegen, wie vie
 - Erneut aus dem Cache gelesene Tokens zählen nicht. Viele Modelle melden keinen Preis; dort wirken nur die Limits für Tokens und Läufe.
 - Gezählt wird ab dem ersten Limit; der Tag beginnt um Mitternacht. Solange OpenCode oder das Plugin nicht läuft, wird nichts überwacht. Reißt die Verbindung zu den Ereignissen von OpenCode kurz ab, fehlen Läufe, die ganz in dieser Lücke liegen.
 
+## Dauerbetrieb und Handy
+
+**Dauerbetrieb.** Routinen laufen, solange der Hintergrunddienst von OpenCode läuft, auch ohne offene App. Nach einem Neustart des Rechners oder einem Absturz muss er wieder gestartet werden, und Routinen, die auf geänderte Dateien reagieren, warten, bis etwas das Plugin weckt. Beides erledigt dieses Skript, bei jeder Anmeldung und dann alle fünf Minuten:
+
+```bash
+node scripts/always-on.mjs install   # macOS (launchd) und Linux (systemd); "remove" macht es rückgängig
+```
+
+Es startet OpenCode auch dann wieder, wenn du es von Hand beendet hast. Ein schlafender Rechner führt nichts aus. Auf einem Linux-Server sorgt `loginctl enable-linger` dafür, dass es ohne Anmeldung läuft.
+
+**Handy.** Die Weboberfläche von OpenCode zeigt auch dieses Plugin, eine eigene App braucht es nicht. Mit [Tailscale](https://tailscale.com) auf Rechner und Handy erreichen sie nur deine eigenen Geräte:
+
+```bash
+tailscale serve --bg 49374                                      # Port aus "opencode service status"
+opencode pair --url https://<rechner>.<dein-tailnet>.ts.net     # Link und QR-Code, einmal und 5 Minuten gültig
+```
+
+Öffne den Link auf dem Handy, schalte das Plugin ein, wenn OpenCode danach fragt, öffne einen Chat und wähle **More... → Agents**. Nachrichten schickst du mit dem Knopf **Send** ab. Zeigt `opencode service status` einen anderen Port, nimm oben diesen. Freigaben findest du in der Zentrale.
+
+- Ein gekoppeltes Handy darf alles, was OpenCode auf deinem Rechner darf. Geht es verloren, ändere das Passwort mit `opencode service set password` und starte den Dienst wieder; das meldet alle Geräte ab.
+- Wiederholte falsche Passwörter hat OpenCode in unserem Test weder gebremst noch gesperrt. Behalte das lange erzeugte Passwort und stelle den Port nicht offen ins Internet.
+- Bisher getestet: Nachricht senden, Befehl freigeben und den Lauf sehen, in einem Browser in Handygröße auf demselben Rechner. Der Weg über Tailscale, ein echtes Handy, systemd und ein echter Neustart des Rechners sind noch nicht getestet.
+
 ## Daten & Datenschutz
 
 Plugin-Datenhaltung bleibt lokal im Plugin-Datenordner:
