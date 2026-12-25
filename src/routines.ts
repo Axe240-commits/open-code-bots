@@ -192,8 +192,8 @@ export function createRoutines(options: RoutineOptions) {
   const states = new Map<string, RoutineState>();
   /** Why the automations of deleted routines are still there. */
   const removals = new Map<string, string>();
-  /** Why OpenCode does not accept a routine as it is. */
-  const refused = new Map<string, string>();
+  /** Why OpenCode does not accept a routine as it is, and whether one that was running had to go for it. */
+  const refused = new Map<string, { reason: string; wasRunning: boolean }>();
   /** The chat each routine was last set up for. */
   const targets = new Map<string, string>();
   let queue: Promise<unknown> = Promise.resolve();
@@ -477,7 +477,7 @@ export function createRoutines(options: RoutineOptions) {
       }).catch((error: unknown) => void (failure = error));
       // The list decides: an answer may get lost although the automation was created.
       kept = (await survey(id, target.directory)).own.find((item) => matches(item, get(), target.sessionID));
-      if (!kept && failure instanceof RefusedError) refused.set(id, failure.message);
+      if (!kept && failure instanceof RefusedError) refused.set(id, { reason: failure.message, wasRunning: [...taken.values()].includes("active") });
       if (!kept) throw failure ?? new Error(say("The automation was not created."));
     }
     const { id: automationID } = kept;
@@ -625,13 +625,14 @@ export function createRoutines(options: RoutineOptions) {
         await store({ routines: data.routines.map((item) => (item === known ? next : item)) });
         refused.delete(id);
         await reconcile(owner);
-        const reason = refused.get(id);
-        if (reason && known.enabled && status === "active") {
+        const refusal = refused.get(id);
+        // An error does not mean that nothing was running.
+        if (refusal && known.enabled && (status === "active" || refusal.wasRunning)) {
           // The one that worked had to go first, so it is set up again.
           const { name, trigger, prompt } = known;
           await store({ routines: data.routines.map((item) => (item.id === id ? { ...item, name, trigger, prompt, enabled: true, pending: true } : item)) });
           await reconcile(owner);
-          throw new Error(say("OpenCode does not accept this routine, so nothing was changed: {{error}}", { error: reason }));
+          throw new Error(say("OpenCode does not accept this routine, so nothing was changed: {{error}}", { error: refusal.reason }));
         }
       }),
     /** Starts a routine that waits for changed files, because of `files` or, without any, because the user wants it. */

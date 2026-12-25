@@ -7533,8 +7533,8 @@ export default Plugin.define({
         const at = new Date(toIso(lastRunAt) ?? NaN).getTime();
         if (Number.isNaN(at) || (lastOutcome !== null && lastOutcome !== "fired" && lastOutcome !== "late")) return lastOutcome ?? undefined;
         const run = runs.find((item) => item.routineId === id);
-        // If its task has joined a run of something else, there is none of its own since then.
-        const isLast = run && run.started >= at - 1_000;
+        // Its task may have joined a run of its own that was going on. If it was one of something else, there is none.
+        const isLast = run && (run.started >= at - 1_000 || (run.ended !== null && run.ended >= at));
         return isLast && (run.outcome === "failed" || run.outcome === "interrupted") ? run.outcome : (lastOutcome ?? undefined);
       };
       return routines.list(owner).map((item) => ({

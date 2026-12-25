@@ -681,3 +681,31 @@ it.each(["failed", "interrupted", "succeeded"])("shows at exactly the right rout
   await vi.waitFor(async () => expect((await shown())[0]!.lastRunAt).toBe(new Date(at + 60_000).toISOString()), 5_000);
   expect((await shown())[0]!.lastOutcome).toBe("fired");
 });
+
+it("shows how the run ended that a second start of the same routine has joined (W257)", async () => {
+  await start();
+  const { id, agent } = await add("Prüfe", { trigger: { type: "files", patterns: ["docs"] } });
+  const began = Date.now() - 5_000;
+  const session = h!.sessions.get("ses-eins")! as any;
+  session.messages.push({ type: "synthetic", time: { created: began + 1 }, metadata: { source: "automation", routine: id } });
+  h!.emitHostEvent("session.execution.started", { sessionID: "ses-eins" }, began);
+  await vi.waitFor(async () => expect((await h!.rpc("listRuns", { agentId: BOT })) as any).toMatchObject({ runs: [{ routineId: id, outcome: "running" }] }));
+  await h!.rpc("startRoutine", { agentId: BOT, routineId: id, base: agent.routines[0] });
+  expect((await view()).routines[0]!.lastOutcome).toBeUndefined();
+  h!.emitHostEvent("session.execution.failed", { sessionID: "ses-eins" }, Date.now() + 10);
+  await vi.waitFor(async () => expect((await view()).routines[0]!.lastOutcome).toBe("failed"));
+});
+
+it("goes back when the host refuses a changed routine", async () => {
+  await start();
+  const { id, agent } = await add("Alt");
+  const { automation } = h!.ctx.experimental;
+  const original = automation.create;
+  automation.create = async (input: any) => {
+    if (input.action.prompt === "Neu") throw Object.assign(new Error("nie"), { _tag: "Automation.InvalidError" });
+    return original(input);
+  };
+  await expect(add("Neu", {}, id, agent.routines[0])).rejects.toThrow("nie");
+  expect((await view()).routines).toMatchObject([{ prompt: "Alt", status: "active" }]);
+  expect(live()).toEqual([["Alt", "ses-eins"]]);
+});

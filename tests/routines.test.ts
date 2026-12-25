@@ -1201,6 +1201,20 @@ it("sets up the old one again when OpenCode refuses what looked right (K201, K20
   expect(r.list(TEAM)).toMatchObject([{ status: "error", error: "nie", trigger: odd.trigger }]);
 });
 
+it("goes back as well when the routine showed an error although it was running (K204)", async () => {
+  const w = world();
+  const r = await w.start();
+  const id = await r.put(BOT, daily);
+  w.chat = null;
+  await r.reconcile();
+  expect([r.list()[0]!.status, w.items.length]).toEqual(["error", 1]);
+  w.chat = "ses-1";
+  w.refuses = "0 9 * FOO *";
+  await expect(r.put(BOT, { ...daily, trigger: { type: "cron", cron: w.refuses } }, id)).rejects.toThrow("nie");
+  expect(r.list()[0]).toMatchObject({ ...daily, status: "active" });
+  expect(w.items).toMatchObject([{ trigger: daily.trigger }]);
+});
+
 it("does not go back when OpenCode is only out of reach", async () => {
   const w = world();
   const r = await w.start();
