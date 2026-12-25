@@ -1391,7 +1391,11 @@ export default Plugin.define({
         } catch {
           continue;
         }
-        if (!checked.exists) continue;
+        if (!checked.exists) {
+          // Without its chat there is nothing left to switch, and this would lock the team for ever (W283).
+          if (team.memberIDs.includes(team.leadID ?? "")) await clearTeamLeadJournal(entry.txId);
+          continue;
+        }
         if (!isTeamOwnSession(entry.teamId, entry.sessionID, checked.info)) continue;
         const currentAgent = String(checked.info.agent ?? "");
         if (legacyNoMembers) {

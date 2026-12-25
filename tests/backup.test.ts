@@ -153,3 +153,22 @@ it("saves no backup while a repair case is open (K213)", async () => {
   expect((await rpc("list")).repairs).toHaveLength(1);
   await expect(rpc("exportAll")).rejects.toThrow(/Reparaturfall|repair case/);
 });
+
+it.each([
+  ["the chat is gone", true],
+  ["the host gives no answer", false],
+])("settles a change of the lead only when it is certain: %s (W283)", async (_, isGone) => {
+  const { lead, helper, team } = await fill();
+  const sessionID = "ses-team-weg";
+  const files: Record<string, string> = {};
+  for (const name of ["agents.json", "teams.json"]) files[name] = await fs.readFile(path.join(h!.dataDir, name), "utf8");
+  const stored = JSON.parse(files["teams.json"]!);
+  Object.assign(stored.teams[0], { sessionID, sessionDirectory: stored.teams[0].directory });
+  files["teams.json"] = JSON.stringify(stored);
+  const { memberIDs } = stored.teams[0];
+  files["team-lead-journals.json"] = JSON.stringify({ version: 1, items: [{ txId: "lead-1", teamId: team.id, sessionID, fromLeadId: helper.id, toLeadId: lead.id, oldMemberIDs: memberIDs, newMemberIDs: memberIDs, createdAt: 1, state: "planned" }] });
+  await h!.cleanup();
+  h = await createHarness({ files, sessionGetFailures: isGone ? [] : Array.from({ length: 10 }, () => ({ sessionID, error: new Error("HTTP 500") })) });
+  if (isGone) expect(JSON.parse((await rpc("exportAll")).data).teams).toHaveLength(1);
+  else await expect(rpc("exportAll")).rejects.toThrow(/Reparaturfall|repair case/);
+});
