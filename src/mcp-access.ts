@@ -49,11 +49,12 @@ export const mayBeServer = (action: string): boolean => RESOURCE_TOOLS.test(acti
 
 /**
  * Whether a bot with this choice must not do this. `listed` are the servers there are now, `null` if OpenCode does not
- * say; then those `known` from earlier count. If two servers cannot be told apart by the name of the tool, the bot needs both.
+ * say; then those `known` from earlier count, and without them nothing is certain enough. If two servers cannot be told apart by the name of the tool, the bot needs both.
  */
-export function isRefused(action: string, resources: readonly string[], chosen: string[], listed: string[] | null, known: Iterable<string> = []): boolean {
+export function isRefused(action: string, resources: readonly string[], chosen: string[], listed: string[] | null, known: string[] | null = null): boolean {
   if (!mayBeServer(action)) return false;
-  const servers = [...new Set([...(listed ?? known), ...chosen])];
+  if (!listed && !known) return RESOURCE_TOOLS.test(action) || !OWN_TOOLS.test(action);
+  const servers = [...new Set([...(listed ?? known ?? []), ...chosen])];
   if (RESOURCE_TOOLS.test(action)) {
     // Without a server it is about all of them.
     if (resources.length === 0) return servers.some((server) => !chosen.includes(server));

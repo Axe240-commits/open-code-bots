@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { isRefused, normalizeServers, sendingEffect, serverRules } from "../src/mcp-access.js";
 import type { AgentView } from "../src/types.js";
@@ -45,7 +46,9 @@ describe("last word", () => {
     ["shell", ["ls"], [], null, false],
     // OpenCode does not say which servers there are.
     ["neu_ping", ["*"], ["wetter"], null, true],
-    ["wetter_heute", ["*"], ["wetter"], null, false],
+    ["wetter_extra_ping", ["*"], ["wetter"], null, true],
+    ["opencode_list_mcp_resources", [], ["wetter"], null, true],
+    ["browser_open", ["*"], ["wetter"], null, false],
     ["external_directory", ["/x"], [], null, false],
     ["agent_sidebar_memory", ["*"], [], ["agent"], false],
     ["agent_sidebar_ping", ["*"], [], ["agent"], true],
@@ -68,6 +71,7 @@ describe("last word", () => {
   it("falls back on the servers known from earlier when OpenCode does not say (K211)", () => {
     expect(isRefused("wetter_extra_ping", ["*"], ["wetter"], null, ["wetter_extra"])).toBe(true);
     expect(isRefused("browser_ping", ["*"], ["wetter"], null, ["browser"])).toBe(true);
+    expect(isRefused("wetter_heute", ["*"], ["wetter"], null, ["wetter"])).toBe(false);
     // A server that has gone since does not count when OpenCode does say.
     expect(isRefused("wetter_extra_ping", ["*"], ["wetter"], ["wetter"], ["wetter_extra"])).toBe(false);
   });
@@ -117,6 +121,21 @@ describe("a bot with a choice", () => {
     const event = { sessionID: "", agent: id, action: "neu_ping", resources: ["*"], effect: "allow" };
     expect(await other.permission(event)).toBe("deny");
     expect(await h.permission(event)).toBe("allow");
+  });
+
+  it("keeps the servers of two folders apart, also those of a bot saved from another one (W267, W268)", async () => {
+    h = await createHarness();
+    const work = h.ctx.location.directory;
+    const own = `${h.root}/eigen`;
+    await fs.mkdir(own);
+    const asked: string[] = [];
+    h.ctx.mcp = { list: async ({ location }: any) => (asked.push(location.directory), { data: [{ name: location.directory === own ? "github" : "github_enterprise", status: {} }] }) };
+    const { id } = await save({ mcpServers: ["github_enterprise"], directory: own });
+    await expect.poll(() => asked.includes(own) && asked.includes(work)).toBe(true);
+    const other = await h.joinLocation(own);
+    const denied = (agents: Map<string, any>) => agents.get(id).permissions.some((rule: any) => rule.action === "github_*");
+    await expect.poll(() => denied(other.agents as any)).toBe(true);
+    expect(denied(h.transformedAgents)).toBe(false);
   });
 
   it("hides the other servers before the first call (W264)", async () => {
