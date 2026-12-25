@@ -224,6 +224,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     getLimits: () => ({ limits: {}, used: null, error: null }),
     exportAgent: () => ({ filename: "agent.json", data: "{}" }),
     importAgent: () => ({ id: "agent-imported", name: "Importiert" }),
+    previewImport: () => ({ isBackup: false, agents: [], teams: [], known: [], doubled: [] }),
     importFile: () => ({ id: "agent-imported", name: "Importiert" }),
   };
 
@@ -1190,7 +1191,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(host.toasts.some((toast: any) => toast.title === "Die Datei wurde nicht gespeichert")).toBe(true);
     // Nothing can be created or imported, and there are no tabs to leave the view by.
     expect(collect(host.panels[0].render(host.view, host.props)).some((item) => item.type === "tabs")).toBe(false);
-    for (const name of ["Agent importieren", "Neuer Agent", "Neues Team"]) expect(() => findButton(host, name), name).toThrow("control not found");
+    for (const name of ["Importieren und exportieren", "Neuer Agent", "Neues Team"]) expect(() => findButton(host, name), name).toThrow("control not found");
     // A lost connection does not lift the confirmed block.
     offline = true;
     findButton(host, "Erneut laden").onPress();
@@ -1206,7 +1207,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(view()).not.toContain("Sichere eine Kopie");
     expect(view()).not.toContain("kein gültiges JSON");
     expect(view()).toContain("Alpha");
-    findButton(host, "Agent importieren");
+    findButton(host, "Importieren und exportieren");
   });
 
   it("replaces a loaded list when the bots are blocked later, but not after a connection problem", async () => {
@@ -1430,20 +1431,21 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
       "Workspace-Speichern verweigert",
     );
 
-    findButton(host, "Agent importieren").onPress();
+    host.setMenuHandler(async () => "import");
+    findButton(host, "Importieren und exportieren").onPress();
     await flushPromises();
     expect(host.rpcCalls.some((call: any) => call.method === "importFile" && call.input.path === "/tmp/agent.json")).toBe(true);
     expect(host.toasts.some((toast: any) => toast.title === "Agent importiert")).toBe(true);
 
     // Cancelled picker and RPC failures surface cleanly.
     pick = null;
-    await findButton(host, "Agent importieren").onPress();
+    await findButton(host, "Importieren und exportieren").onPress();
     await flushPromises();
     const before = host.rpcCalls.filter((call: any) => call.method === "importFile").length;
     expect(before).toBe(1);
     pick = ["/tmp/kaputt.json"];
     importFail = true;
-    await findButton(host, "Agent importieren").onPress();
+    await findButton(host, "Importieren und exportieren").onPress();
     await flushPromises();
     expect(JSON.stringify(host.panels[0].render(host.view, host.props))).toContain("Import kaputt");
   });
@@ -1510,7 +1512,8 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     installTaskStub();
     gui2.setup(workspaceHost.ctx);
     await flushPromises();
-    await findButton(workspaceHost, "Agent importieren").onPress();
+    workspaceHost.setMenuHandler(async () => "import");
+    await findButton(workspaceHost, "Importieren und exportieren").onPress();
     await flushPromises();
     expect(JSON.stringify(workspaceHost.panels[0].render(workspaceHost.view, workspaceHost.props))).toContain(
       "Capability workspace-write verweigert",
@@ -2635,5 +2638,57 @@ describe("integrations", () => {
     findButton(host, "Integrationen öffnen").onPress();
     await flushPromises();
     expect(texts(host)).toContain("MCP-Server");
+  });
+});
+
+describe("backup", () => {
+  async function open(preview: object, result: object, confirm = true) {
+    installTaskStub();
+    const gui = await loadGui();
+    const host = setupFakeHost({
+      agents: [agent("agent-alpha", "Alpha")],
+      workspace: { pickFile: async () => ["/tmp/b.json"], saveFile: async () => true },
+      confirm: async () => confirm,
+      rpc: { previewImport: () => ({ isBackup: true, agents: [], teams: [], known: [], doubled: [], ...preview }), importAll: () => result, exportAll: () => ({ filename: "x.backup.json", data: "{}" }) },
+    } as any);
+    gui.setup(host.ctx);
+    await flushPromises();
+    const choose = async (id: string) => {
+      host.setMenuHandler(async () => id);
+      findButton(host, "Importieren und exportieren").onPress();
+      await flushPromises();
+    };
+    return { host, choose, calls: (method: string) => host.rpcCalls.filter((call: any) => call.method === method) };
+  }
+
+  it("saves everything as one file", async () => {
+    const { host, choose } = await open({}, {});
+    await choose("export");
+    expect(host.workspaceCalls.at(-1)).toEqual({ method: "SaveFile", args: ["x.backup.json", "{}"] });
+    expect(host.toasts.at(-1)!.title).toBe("Sicherung gespeichert");
+  });
+
+  it("shows what a backup adds before it does so", async () => {
+    const preview = { agents: ["Beta"], teams: ["Crew"], known: ["Alpha"], doubled: ["Beta"] };
+    const no = await open(preview, {}, false);
+    await no.choose("import");
+    const { body } = no.host.dialogCalls.find((call: any) => call.method === "ConfirmAsync")!.args[0];
+    for (const text of ["Neue Agenten: Beta.", "Neue Teams: Crew.", "Schon da und unverändert: Alpha.", "danach doppelt: Beta.", "ausgeschaltet"]) expect(body).toContain(text);
+    expect(no.calls("importAll")).toEqual([]);
+    const yes = await open(preview, { agents: 1, teams: 1, problems: [] });
+    await yes.choose("import");
+    expect(yes.calls("importAll")[0].input.path).toBe("/tmp/b.json");
+    expect(yes.calls("importFile")).toEqual([]);
+    expect(yes.host.toasts.at(-1)).toMatchObject({ title: "Sicherung importiert", description: "Agenten: 1, Teams: 1" });
+  });
+
+  it("names what went wrong, and asks nothing when there is nothing new", async () => {
+    const bad = await open({ agents: ["Beta"] }, { agents: 0, teams: 0, problems: ["Beta: kaputt"] });
+    await bad.choose("import");
+    expect(JSON.stringify(bad.host.panels[0].render(bad.host.view, bad.host.props))).toContain("Beta: kaputt");
+    const none = await open({ known: ["Alpha"] }, {});
+    await none.choose("import");
+    expect(none.host.dialogCalls.some((call: any) => call.method === "ConfirmAsync")).toBe(false);
+    expect(none.host.toasts.at(-1)!.title).toBe("Nichts zu importieren");
   });
 });

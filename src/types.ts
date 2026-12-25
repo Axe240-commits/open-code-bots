@@ -316,3 +316,7 @@ export type ExportPayload = {
   exportedAt: string;
   agent: AgentInput;
 };
+
+/** Names in a file: what it would add, what is here already, and which new ones share a name with something here. */
+export type BackupPreview = { isBackup: boolean; agents: string[]; teams: string[]; known: string[]; doubled: string[] };
+export type RestoreResult = { agents: number; teams: number; problems: string[] };

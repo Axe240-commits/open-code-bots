@@ -67,6 +67,15 @@ Alle Routinen der Agenten (`src/routines.ts`). Beim Start übernimmt das Plugin 
 - Läufe, die während einer Unterbrechung des Event-Stroms beginnen und enden, werden nicht gezählt.
 - Ist die Datei nicht lesbar, startet das Plugin keine Läufe mehr und ändert sie nicht. Läufe, die OpenCode selbst startet, sind dann nicht begrenzt. Zum Neuanfang OpenCode beenden und die Datei verschieben.
 
+## Gesamtsicherung `*.backup.json`
+
+`{ "format": "opencode-agent-sidebar-backup", "version": 1, "exportedAt": …, "agents": [...], "teams": [...] }`. Umsetzung: `src/backup.ts`.
+
+- `agents` hat die Felder des Einzelexports, dazu `id` und `limits`; `teams` dazu `board`, `routines` und `limits`. Session- und Automations-IDs stehen nicht darin.
+- `id` dient nur dem Abgleich: Gleiche ID heißt „schon da“ und wird übersprungen. Neue Einträge bekommen eine neue ID, Mitglieder und Leitung der Teams werden umgerechnet.
+- Jeder Eintrag wird über denselben Weg wie in der Oberfläche angelegt und geprüft. Scheitert einer, laufen die übrigen weiter, und das Ergebnis nennt ihn.
+- Lässt sich beim Export etwas nicht lesen oder ist ein Reparaturfall offen, entsteht keine Datei.
+
 ## Beschädigte Datei reparieren
 
 Lässt sich der Bestand nicht laden, zeigt die Oberfläche den Grund und bietet `agents.json` und `teams.json` zum Speichern an. Die Kopie ist bytegleich mit der Datei; sie enthält Aufgaben, Ordnerpfade und Session-IDs, also vor dem Weitergeben prüfen. Andere Dateien des Datenordners werden nicht angeboten, ebenso wenig Verknüpfungen (Symlinks, Hardlinks) und Dateien über 20 MB; solche Fälle von Hand kopieren.

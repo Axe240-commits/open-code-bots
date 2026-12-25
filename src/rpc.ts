@@ -28,6 +28,12 @@ export const Agents = Rpc.define({
     exportAgent: method,
     importAgent: method,
     importFile: method,
+    /** All agents and teams with memory, routines, boards and limits, as one file. */
+    exportAll: method,
+    /** What a file would add. `isBackup` is false for the file of a single agent. */
+    previewImport: method,
+    /** Adds what is in a backup and not here yet; never changes anything that is. */
+    importAll: method,
     saveTeam: method,
     removeTeam: method,
     getTeamBoard: method,

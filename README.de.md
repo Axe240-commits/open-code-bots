@@ -63,6 +63,7 @@ Die Oberfläche folgt automatisch der Spracheinstellung von OpenCode: Deutsch be
 ### Agenten
 
 - Agenten anlegen, bearbeiten, duplizieren, löschen, exportieren und importieren (JSON)
+- Eine Sicherung für alles: siehe [Daten & Datenschutz](#daten--datenschutz)
 - **Vorlagen** beim Erstellen, nach Gruppen sortiert (14 Stück):
   - **Allgemein:** Leerer Agent
   - **Entwicklung:** Repo-Reviewer (prüft Code/Änderungen, ändert nichts), Test-Schreiber (ergänzt fehlende Tests und führt sie aus), Bug-Jäger (reproduziert Fehler, findet Ursache und behebt sie), Code-Aufräumer (refaktoriert in kleinen, sicheren Schritten), Sicherheitsprüfer (prüft auf Secrets/Injection/unsichere Konfiguration)
@@ -169,6 +170,10 @@ opencode pair --url https://<rechner>.<dein-tailnet>.ts.net     # Link und QR-Co
 - Bisher getestet: Nachricht senden, Befehl freigeben und den Lauf sehen, in einem Browser in Handygröße auf demselben Rechner. Der Weg über Tailscale, ein echtes Handy, systemd und ein echter Neustart des Rechners sind noch nicht getestet.
 
 ## Daten & Datenschutz
+
+**Sicherung oder Umzug auf einen anderen Rechner.** Der Knopf zum Importieren und Exportieren über der Liste speichert alle Agenten und Teams in einer Datei, mit Aufgaben, Memory, eigenen Skills, Routinen, Team-Boards und Limits. Nicht enthalten sind Chats, Laufhistorie, der heutige Verbrauch, Nachrichten zwischen Teammitgliedern und Zugangsdaten von Diensten. Die Datei ist nicht verschlüsselt, und Memory und Aufgaben können Privates enthalten.
+
+Der Import fügt nur hinzu: Was schon da ist, bleibt, wie es ist, und du siehst vorher, was dazukommt. Auf einem anderen Rechner legt ein zweiter Import derselben Datei alles doppelt an. Routinen starten ausgeschaltet. Fehlt ein Arbeitsordner, nennt der Import den Ordner, der stattdessen gilt; im Editor kannst du ihn ändern. Solange ein Reparaturfall offen ist, entsteht keine Sicherung, weil sie unvollständig wäre.
 
 Plugin-Datenhaltung bleibt lokal im Plugin-Datenordner:
 

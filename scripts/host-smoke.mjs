@@ -1016,6 +1016,31 @@ try {
     await rpc("remove", { id: fresh.id });
     await rpc("remove", { id: runner.id });
   });
+  await step("Gesamtsicherung holt Gelöschtes zurück, mit ausgeschalteten Routinen", async () => {
+    const lead = await rpc("save", { input: agentInput("Gesichert", { memory: "Merksatz", routine: routine("Los"), directory: work }) });
+    const group = await rpc("saveTeam", { input: { name: "Gesichertes Team", emoji: "👥", color: "#7aa2ff", description: "", goal: "Ziel", memberIDs: [lead.id], leadID: lead.id, directory: work } });
+    await rpc("saveRoutine", { teamId: group.id, routine: { ...routine("Team"), name: "T" } });
+    await rpc("setLimits", { agentId: lead.id, limits: { dayRuns: 5 } });
+    const file = path.join(root, "sicherung.json");
+    await fs.writeFile(file, (await rpc("exportAll")).data);
+    await rpc("removeTeam", { id: group.id });
+    await rpc("remove", { id: lead.id });
+    const rest = (await automations()).length;
+    const { known, ...added } = await rpc("previewImport", { path: file });
+    assert.deepEqual(added, { isBackup: true, agents: ["Gesichert"], teams: ["Gesichertes Team"], doubled: [] });
+    assert.deepEqual(await rpc("importAll", { path: file }), { agents: 1, teams: 1, problems: [] });
+    const { agents, teams } = await rpc("list");
+    assert.equal(agents.length + teams.length, known.length + 2);
+    const back = agents.find((item) => item.name === "Gesichert");
+    const crew = teams.find((item) => item.name === "Gesichertes Team");
+    assert.deepEqual([back.routines[0].status, crew.routines[0].status, crew.leadID], ["off", "off", back.id]);
+    assert.equal((await automations()).length, rest);
+    assert.deepEqual((await rpc("getLimits", { agentId: back.id })).limits, { dayRuns: 5 });
+    await rpc("run", { id: back.id });
+    await waitForRun(back.id, 1, "succeeded");
+    await rpc("removeTeam", { id: crew.id });
+    await rpc("remove", { id: back.id });
+  });
   console.log("Host-Smoke-Test bestanden.");
 } catch (error) {
   console.error(`✗ ${error instanceof Error ? error.message : String(error)}`);
