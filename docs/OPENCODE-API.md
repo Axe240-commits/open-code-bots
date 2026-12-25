@@ -30,7 +30,7 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 | Dateiänderung als Auslöser | Event `filesystem.changed` nur für angemeldete Dateien | – | eigene Beobachtung |
 | MCP-Server | `ctx.mcp.list`, `.transform`, `.reload` | `GET /api/mcp`, verbinden/trennen unter `/api/experimental/mcp/{server}` | möglich |
 | Integrationen | `ctx.integration` | `GET /api/integration`, verbinden per OAuth, Schlüssel oder Befehl | möglich |
-| Fernzugriff | – | Server verlangt Anmeldung; Kopplungscode über `Server.PairAsync` | für Goal 6 gesondert prüfen |
+| Fernzugriff | – | Server verlangt Anmeldung; Kopplungscode über `Server.PairAsync` | siehe „Dauerbetrieb und Handy“ |
 
 ## Freigaben und Formulare (Goal 2)
 
@@ -121,3 +121,11 @@ Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem l
 - **Subagenten laufen im Hintergrund:** Der Lauf des Bots kann zu Ende sein, während sein Subagent noch arbeitet. Endet dieser, meldet OpenCode das dem Bot und löst damit einen weiteren Lauf aus. `src/limits.ts` zählt deshalb weiter, solange noch ein Subagent aktiv ist.
 - **Verbrauch je Schritt:** Er kommt erst, wenn auch die Werkzeuge des Schritts fertig sind. Ein Lead, der auf ein Mitglied wartet, steht so lange noch beim alten Stand.
 - **`ctx.session.interrupt`** stoppt auch einen Subagenten, dessen Bot nicht mehr läuft.
+
+## Dauerbetrieb und Handy (Goal 6, gemessen mit 2.6.7 am isolierten Host)
+
+- **Weboberfläche:** Der Server liefert sie selbst aus. Sie bietet dieses Plugin zum Einschalten an und führt es aus, auch bei 390 × 844 Punkten mit Touch; das Panel steht dort unter „More...“. Die Doku sagt für die Web-Fassung noch das Gegenteil. Nachricht senden, Freigabe in der Zentrale und Läufe funktionierten. Die Eingabetaste schickte dort nichts ab, der Knopf „Send“ schon.
+- **Kopplung:** `POST /api/pair` oder `opencode pair` liefert einen Code für `/auth/connect/{code}`, der einmal gilt. Das so erhaltene Token überlebt einen Neustart des Dienstes und wird mit einem neuen Passwort ungültig. Im Log stand es nicht.
+- **Ohne Anmeldung** antworten `/api/*` und `/openapi.json` mit 401, nur die leere Weboberfläche lädt. 30 falsche Passwörter hintereinander wurden weder gebremst noch gesperrt.
+- **Dienst:** `opencode service start` ist wiederholbar. Nach einem Absturz startet er nicht von selbst wieder.
+- **Das Plugin lädt erst, wenn jemand es braucht.** Nach einem Neustart ohne verbundene App bleiben Datei-Auslöser stumm, und die Änderung wird nicht nachgeholt. Ein RPC-Aufruf (oder ein Lauf nach Zeitplan) lädt es; danach blieb es auch nach 6 Minuten ohne Client wach. Läufe nach Zeitplan starten ohne App, landen im Verlauf und werden durch Limits aufgehalten.

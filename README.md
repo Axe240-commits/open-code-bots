@@ -108,6 +108,29 @@ In the editor of an agent or team, **Limits** sets how many tokens and how much 
 - Tokens read again from the cache do not count. Many models report no price; only the limits for tokens and runs work for them.
 - Counting starts with the first limit you set, and a day starts at midnight. Nothing is watched while OpenCode or the plugin is not running. If the connection to the events of OpenCode breaks for a moment, runs that lie entirely within this gap are missing.
 
+## Always on, and on your phone
+
+**Always on.** Routines run while the background service of OpenCode runs, even without an open app. After a restart of the computer or a crash it has to be started again, and routines that react to changed files wait until something wakes the plugin. This script does both, at every login and then every five minutes:
+
+```bash
+node scripts/always-on.mjs install   # macOS (launchd) and Linux (systemd); "remove" undoes it
+```
+
+It also starts OpenCode again after you stopped it by hand. A sleeping computer runs nothing. On a Linux server, `loginctl enable-linger` keeps it running without a login.
+
+**On your phone.** The web interface of OpenCode shows this plugin too, so there is no separate app. With [Tailscale](https://tailscale.com) on the computer and the phone, only your own devices reach it:
+
+```bash
+tailscale serve --bg 49374                                    # port of "opencode service status"
+opencode pair --url https://<computer>.<your-tailnet>.ts.net  # link and QR code, valid once for 5 minutes
+```
+
+Open the link on the phone, enable the plugin when OpenCode asks, open a chat and choose **More... → Agents**. Approvals are in the control center.
+
+- A paired phone can do everything OpenCode can do on your computer. If you lose it, change the password with `opencode service set password` and start the service again; that signs out every device.
+- OpenCode did not slow down or block repeated wrong passwords in our test. Keep the long generated password and do not put the port on the open internet.
+- Tested so far: sending a message, approving a command and seeing the run, in a browser with the size of a phone on the same computer. The way through Tailscale, a real phone, systemd and a real restart of the computer are not tested yet.
+
 ## Data & privacy
 
 The plugin keeps its data in `~/.config/opencode/agent-sidebar/`: agents, teams, run history, memory, custom skills, team boards, and journals used to recover after a crash. Chats are stored by OpenCode itself; the plugin only keeps references to them, so a backup of this folder does not include chat contents.

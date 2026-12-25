@@ -351,10 +351,10 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 **Ziel:** Das System läuft dauerhaft und ist sicher von unterwegs erreichbar.
 
-- [ ] Headless-/Server-Betrieb: Setup-Anleitung und Skript für dauerhaften Betrieb.
+- [x] Headless-/Server-Betrieb: Setup-Anleitung (README) und Skript `scripts/always-on.mjs` für dauerhaften Betrieb.
 - [ ] Gesamt-Export/Import für Agenten, Teams, Memory und Einstellungen.
-- [ ] Responsive Web-/PWA-Oberfläche: Agentenliste, Chat öffnen, Nachricht senden, Freigaben erteilen, Läufe/Status sehen, Routinen pausieren.
-- [ ] Zugriffsschutz per Token, standardmäßig nur lokal gebunden; Fernzugriff über Tailscale/Cloudflare Tunnel/Reverse Proxy mit TLS.
+- [ ] Bedienung vom Handy: Agentenliste, Chat öffnen, Nachricht senden, Freigaben erteilen, Läufe/Status sehen, Routinen pausieren. **Keine eigene PWA:** Die Weboberfläche von OpenCode lädt dieses Plugin auch in Handygröße. Dort gemessen: Agentenliste, Chat, Nachricht senden, Freigabe in der Zentrale, Läufe. Offen: Routinen pausieren und ein echtes Handy.
+- [ ] Zugriffsschutz per Token, standardmäßig nur lokal gebunden; Fernzugriff über Tailscale/Cloudflare Tunnel/Reverse Proxy mit TLS. Anmeldung, lokale Bindung und Kopplung bringt OpenCode mit; der Weg über Tailscale ist beschrieben, aber noch nicht ausprobiert.
 - [ ] Optional: Telegram-/Discord-Bridge für Chat und Freigaben.
 - [ ] Sicherheitscheck: Auth, Rate-Limits, keine offenen Endpunkte, keine Secrets in Logs.
 
