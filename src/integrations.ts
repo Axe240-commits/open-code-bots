@@ -32,14 +32,14 @@ const withoutSecrets = (value: string | null) =>
     .replace(/\b([\w-]*(?:token|secret|password|api[_-]?key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|["']?[^\s"',;&]+)/gi, "$1…") ?? null;
 
 /** One list that never comes must not hold back the other one. */
-async function inTime<T>(work: (isLate: () => boolean) => Promise<T>): Promise<T> {
+async function inTime<T>(work: (isLate: () => boolean) => Promise<T>, patience = PATIENCE): Promise<T> {
   let isLate = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       isLate = true;
       reject(new Error(say("OpenCode does not answer.")));
-    }, PATIENCE);
+    }, patience);
   });
   try {
     return await Promise.race([work(() => isLate), late]);
@@ -104,4 +104,14 @@ export async function listIntegrations(host: Host, directory: string): Promise<I
     servicesError: integrations.status === "rejected" ? withoutSecrets(errorMessage(integrations.reason)) : null,
     available: services.filter((item) => accountsOf(item).length === 0 && item.metadata?.source !== "mcp").length,
   };
+}
+
+/** Names of the MCP servers in a folder, for decisions that cannot wait long. `null` when OpenCode does not say. */
+export async function serverNames(host: Pick<Host, "mcp">, directory: string, patience = 3_000): Promise<string[] | null> {
+  try {
+    const found = await inTime(() => items(host.mcp.list({ location: { directory } })), patience);
+    return found.map((item) => item.name).filter((name): name is string => !!text(name));
+  } catch {
+    return null;
+  }
 }

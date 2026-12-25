@@ -26,6 +26,7 @@ import { createNotices } from "../src/gui/notifications.js";
 import { costLabel, formatTime, limitText, outcomeStatus, readLimit, reasonLabel, runDuration, triggerLabel, usageSummary, usedToday } from "../src/gui/runs.js";
 import { requestDetails, requestTitle } from "../src/gui/requests.js";
 import { EMPTY_META, refreshAgents } from "../src/gui/state.js";
+import { isClosedPreset } from "../src/mcp-access.js";
 import { PRESETS } from "../src/permissions.js";
 import { MAX_ROUTINES } from "../src/types.js";
 import { templateGroups, type AgentTemplate } from "../src/templates.js";
@@ -129,6 +130,7 @@ function agentToInput(agent: AgentView): AgentInput {
     directory: agent.directory,
     preset: agent.preset,
     customPermissions: clone(agent.customPermissions),
+    mcpServers: agent.mcpServers ? [...agent.mcpServers] : null,
     skills: [...agent.skills],
     customSkills: clone(agent.customSkills),
     memory: agent.memory,
@@ -667,6 +669,11 @@ export default plugin.defineWindow((ctx) => {
   function updateCustomPermissions(key: keyof CustomPermissions, effect: Effect) {
     if (!state.draft) return;
     updateDraft({ customPermissions: { ...state.draft.customPermissions, [key]: effect } });
+  }
+
+  function toggleServer(name: string, checked: boolean) {
+    const others = (state.draft?.mcpServers ?? []).filter((item) => item !== name);
+    updateDraft({ mcpServers: checked ? [...others, name].sort() : others });
   }
 
   function setModel(value: string) {
@@ -2447,6 +2454,25 @@ export default plugin.defineWindow((ctx) => {
     );
   }
 
+  function serverList(chosen: string[], directory: string): UiNode[] {
+    const note = (text: string) => ui.text(text, { size: 11, color: "text-weaker", wrap: true });
+    if (Date.now() - (state.integrations.get(directory)?.asked ?? 0) > INTEGRATIONS_AGE) void loadIntegrations(directory);
+    const { view, error } = state.integrations.get(directory)!;
+    const problem = error ?? view?.serversError;
+    const found = view?.servers ?? [];
+    const gone = chosen.filter((name) => !found.some((item) => item.name === name));
+    const box = (name: string, description?: string) =>
+      ui.checkbox({ key: `mcp-${name}`, text: name, description, checked: chosen.includes(name), onChange: (ev: UiEvent) => toggleServer(name, !!ev.checked) });
+    return [
+      note(t("Only what you tick here is allowed, without asking each time. Servers that are added later stay blocked.")),
+      problem ? errorBanner(t("The MCP servers could not be loaded: {{error}}", { error: problem })) : null,
+      !view && !error ? note(t("Loading integrations …")) : null,
+      ...found.map((item) => box(item.name, [item.title !== item.name ? item.title : null, serverStatus(item.status).label].filter(Boolean).join(" · "))),
+      ...gone.map((name) => box(name, view && !problem ? t("Not set up in this folder") : undefined)),
+      view && !problem && found.length === 0 ? note(t("No MCP servers are set up in this folder.")) : null,
+    ].filter((node): node is UiNode => !!node);
+  }
+
   function renderAgentEditor(): UiNode {
     const draft = state.draft;
     if (!draft) return renderListBody();
@@ -2518,6 +2544,13 @@ export default plugin.defineWindow((ctx) => {
         : null;
 
     const original = state.agents.find((item) => item.id === state.editingId);
+    const chosenServers = draft.mcpServers ?? null;
+    const serverChoice = ui.checkbox({
+      key: "mcp-choice",
+      text: t("Choose the MCP servers"),
+      checked: chosenServers !== null,
+      onChange: (ev: UiEvent) => updateDraft({ mcpServers: ev.checked ? [] : null }),
+    });
 
     return ui.col({ w: "full", h: "full" }, [
       header(isNew ? t("New agent") : t("Edit agent"), undefined, [], backToList),
@@ -2597,6 +2630,12 @@ export default plugin.defineWindow((ctx) => {
               )
             : null,
           customPermissionsNode,
+        ]),
+        section(t("MCP servers"), [
+          serverChoice,
+          ...(chosenServers
+            ? serverList(chosenServers, draft.directory || baseDirectory())
+            : [ui.text(isClosedPreset(draft.preset) ? t("With these permissions the agent uses no MCP server unless you choose some.") : t("With these permissions the agent may use every MCP server unless you choose some."), { size: 11, color: "text-weaker", wrap: true })]),
         ]),
         section("Memory", [
           ui.field({ editor: agentMemoryEd, multiline: true, mono: true, w: "full" }),

@@ -2482,4 +2482,35 @@ describe("integrations", () => {
     expect(inputs).toHaveLength(4);
     now.mockRestore();
   });
+
+  it("lets the user choose the servers of a bot", async () => {
+    installTaskStub();
+    const gui = await loadGui();
+    const saved: any[] = [];
+    const inputs: any[] = [];
+    const host = setupFakeHost({
+      agents: [agent("agent-alpha", "Alpha")],
+      rpc: {
+        listIntegrations: (input: any) => (inputs.push(input), view),
+        save: (input: any) => (saved.push(input.input), { ...agent("agent-alpha", "Alpha"), ...input.input }),
+      },
+    });
+    gui.setup(host.ctx);
+    await flushPromises();
+    findButton(host, "Details").onPress();
+    const box = (text: string) => collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "checkbox" && node.args[0].text === text)?.args[0];
+    expect(box("MCP-Server selbst auswählen").checked).toBe(false);
+    expect(box("wetter")).toBeUndefined();
+    expect(inputs).toEqual([]);
+    box("MCP-Server selbst auswählen").onChange({ checked: true });
+    texts(host);
+    await flushPromises();
+    expect([box("wetter").checked, box("defekt").checked]).toEqual([false, false]);
+    expect(box("wetter").description).toBe("Wetterdienst · Verbunden");
+    box("wetter").onChange({ checked: true });
+    expect(box("wetter").checked).toBe(true);
+    findButton(host, "Speichern").onPress();
+    await flushPromises();
+    expect(saved[0].mcpServers).toEqual(["wetter"]);
+  });
 });

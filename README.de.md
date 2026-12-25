@@ -123,7 +123,9 @@ Presets:
 
 ### Integrationen
 
-Das MCP-Symbol über der Liste öffnet **Integrationen**. Dort stehen die MCP-Server des aktuellen Ordners und die verbundenen Dienste, jeweils mit Status und bei Problemen mit der Fehlermeldung. Das Plugin liest nur Namen und Zustände, Zugangsdaten bleiben in OpenCode. Von nicht verbundenen Diensten steht dort nur die Anzahl, weil OpenCode auch alle Modellanbieter dazu zählt. Verbinden und pro Agent auswählen geht hier noch nicht.
+Das MCP-Symbol über der Liste öffnet **Integrationen**. Dort stehen die MCP-Server des aktuellen Ordners und die verbundenen Dienste, jeweils mit Status und bei Problemen mit der Fehlermeldung. Das Plugin liest nur Namen und Zustände, Zugangsdaten bleiben in OpenCode. Von nicht verbundenen Diensten steht dort nur die Anzahl, weil OpenCode auch alle Modellanbieter dazu zählt. Verbinden geht hier noch nicht.
+
+Im Editor eines Agenten legst du unter **MCP-Server** fest, welche Server er nutzen darf. Ohne Auswahl entscheiden seine Rechte: „Autonom“ und „Benutzerdefiniert“ dürfen jeden Server nutzen, alle anderen keinen. Mit Auswahl sind nur die angekreuzten Server erlaubt, und zwar ohne Nachfrage. Die übrigen sieht der Agent nicht, und später hinzugefügte bleiben gesperrt. Das gilt auch für Subagenten, die er startet. Lassen sich zwei Server am Namen ihrer Werkzeuge nicht unterscheiden, etwa `a b` und `a_b`, braucht der Agent beide.
 
 ### Zentrale
 

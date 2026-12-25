@@ -626,6 +626,7 @@ export async function createHarness(options: HarnessOptions = {}) {
       if (!permissionHook) throw new Error("Kein Permission-Hook registriert");
       const evaluation = { resources: [] as string[], effect: "ask", ...event };
       await permissionHook(evaluation);
+      if (evaluation.message) event.message = evaluation.message;
       return evaluation.effect as "allow" | "ask" | "deny";
     },
     toolAfter: async (event: any) => {

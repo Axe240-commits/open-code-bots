@@ -86,7 +86,9 @@ Teams can have routines as well: the lead gets the task on schedule, delegates s
 
 ### Integrations
 
-The MCP icon above the list opens **Integrations**. It shows the MCP servers of the current folder and the connected services, each with its state and, if something is wrong, the error. The plugin only reads names and states; credentials stay in OpenCode. For services that are not connected it only shows how many there are, because OpenCode lists every model provider among them. Connecting and choosing per agent is not possible here yet.
+The MCP icon above the list opens **Integrations**. It shows the MCP servers of the current folder and the connected services, each with its state and, if something is wrong, the error. The plugin only reads names and states; credentials stay in OpenCode. For services that are not connected it only shows how many there are, because OpenCode lists every model provider among them. Connecting is not possible here yet.
+
+In the editor of an agent, **MCP servers** lets you choose which servers it may use. Without a choice it depends on its permissions: "Autonomous" and "Custom" may use every server, all others none. With a choice only the ticked servers are allowed, without asking each time; the others are hidden, and servers that are added later stay blocked. The choice also applies to subagents the agent starts. If the names of two servers cannot be told apart in the names of their tools, for example `a b` and `a_b`, the agent needs both.
 
 ### Control center
 
