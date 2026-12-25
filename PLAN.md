@@ -341,7 +341,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [x] Verbinden über vorhandene OpenCode-Flows (OAuth, API-Key, CLI), Trennen, Status neu prüfen.
 - [x] Pro Agent wählbar, welche Integrationen/MCP-Server er nutzen darf.
 - [x] Keine Secrets im Plugin speichern.
-- [ ] Fehler/Freigaben von Integrationen in der Zentrale anzeigen.
+- [x] Fehler/Freigaben von Integrationen in der Zentrale anzeigen.
 
 **Fertig, wenn:** Eine Integration ist verbunden, pro Bot freigegeben, und ein nicht freigegebener Bot kann sie nachweislich nicht nutzen.
 

@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import type { ConnectedAccount, McpServerView } from "../types.js";
+import type { ConnectedAccount, IntegrationsView, McpServerView } from "../types.js";
 
 export function serverStatus(status: McpServerView["status"]): { kind: string; label: string } {
   switch (status) {
@@ -36,4 +36,22 @@ export function accountText(account: ConnectedAccount): string {
             ? t("External credentials")
             : t("Credentials");
   return account.label ? `${kind} · ${account.label}` : kind;
+}
+
+/** What does not work and needs the user; a server that is switched off is meant to be. */
+export function integrationProblems(view: IntegrationsView): Array<{ key: string; name: string; status: { kind: string; label: string }; error: string | null }> {
+  return [
+    ...view.servers
+      .filter((item) => item.status === "failed" || item.status === "needs_auth" || item.accounts.some((account) => account.problem !== null))
+      .map((item) => ({
+        key: `mcp:${item.name}`,
+        name: item.name,
+        status: serverStatus(item.status === "failed" ? "failed" : "needs_auth"),
+        error: item.error || item.accounts.find((account) => account.problem)?.problem || null,
+      })),
+    ...view.services
+      .map((item) => ({ item, status: serviceStatus(item) }))
+      .filter(({ status }) => status.kind === "needs")
+      .map(({ item, status }) => ({ key: `service:${item.id}`, name: item.name, status, error: item.problem || item.accounts.find((account) => account.problem)?.problem || null })),
+  ];
 }

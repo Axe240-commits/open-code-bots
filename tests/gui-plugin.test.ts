@@ -210,6 +210,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
   };
 
   const defaultRpc: Record<string, FakeRpcHandler> = {
+    listIntegrations: () => ({ servers: [], serversError: null, services: [], servicesError: null, available: 0 }),
     save: (input) => ({ id: input?.id ?? "agent-new", ...input?.input }),
     saveTeam: (input) => ({ id: input?.id ?? "team-new", ...input?.input }),
     newChat: () => ({ sessionID: "session-new", directory: "/tmp/work" }),
@@ -2574,5 +2575,43 @@ describe("integrations", () => {
     await flushPromises();
     expect(texts(host)).toContain("Der Befehl läuft …");
     expect(texts(host)).not.toContain("Bitte schließe die Anmeldung im Browser ab.");
+  });
+
+  it("shows in the control center only what does not work, without a notice or a number", async () => {
+    installTaskStub();
+    const gui = await loadGui();
+    const off = { name: "aus", title: null, status: "disabled", error: null, integrationId: null, accounts: [] };
+    let answer: any = { ...view, servers: [...view.servers, off] };
+    let asked = 0;
+    const host = setupFakeHost({ rpc: { listIntegrations: () => (asked++, answer) } });
+    gui.setup(host.ctx);
+    await flushPromises();
+    const tabsOf = () => collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0];
+    texts(host);
+    expect(asked).toBe(0);
+    tabsOf().onChange({ value: "control" });
+    texts(host);
+    await flushPromises();
+    const shown = texts(host);
+    for (const text of ["Integrationen mit Problemen", "defekt", "Verbindung geschlossen", "OpenAI", "abgelaufen", "Anmeldung nötig"]) expect(shown).toContain(text);
+    for (const text of ["wetter", "aus"]) expect(shown).not.toContain(text);
+    expect(tabsOf().items.find((item: any) => item.id === "control").badge).toBeFalsy();
+    expect(host.notifications).toEqual([]);
+    // Repaired meanwhile.
+    answer = { ...view, servers: [view.servers[0], off], services: [] };
+    const waits: Array<() => void> = [];
+    (globalThis as any).task.wait = () => new Promise<void>((resolve) => waits.push(resolve));
+    host.emitEvent("mcp.status.changed", { type: "mcp.status.changed", serverId: "local", data: { server: "defekt" } });
+    for (const go of waits.splice(0)) go();
+    await flushPromises();
+    expect(texts(host)).not.toContain("Integrationen mit Problemen");
+    answer = { ...view, servers: [], services: [], serversError: "weg" };
+    host.emitEvent("mcp.status.changed", { type: "mcp.status.changed", serverId: "local", data: { server: "defekt" } });
+    for (const go of waits.splice(0)) go();
+    await flushPromises();
+    expect(texts(host)).toContain("Nicht alle Integrationen konnten geprüft werden: weg");
+    findButton(host, "Integrationen öffnen").onPress();
+    await flushPromises();
+    expect(texts(host)).toContain("MCP-Server");
   });
 });
