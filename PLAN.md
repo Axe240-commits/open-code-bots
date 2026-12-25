@@ -358,7 +358,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [ ] Bedienung vom Handy: Agentenliste, Chat öffnen, Nachricht senden, Freigaben erteilen, Läufe/Status sehen, Routinen pausieren. **Keine eigene PWA:** Die Weboberfläche von OpenCode lädt dieses Plugin auch in Handygröße. Dort gemessen: Agentenliste, Chat, Nachricht senden, Freigabe in der Zentrale, Läufe, Routinen pausieren und fortsetzen. Offen: ein echtes Handy.
 - [ ] Zugriffsschutz per Token, standardmäßig nur lokal gebunden; Fernzugriff über Tailscale/Cloudflare Tunnel/Reverse Proxy mit TLS. Anmeldung, lokale Bindung und Kopplung bringt OpenCode mit; der Weg über Tailscale ist beschrieben, aber noch nicht ausprobiert.
 - [ ] Optional: Telegram-/Discord-Bridge für Chat und Freigaben.
-- [ ] Sicherheitscheck: Auth, Rate-Limits, keine offenen Endpunkte, keine Secrets in Logs. Lokal geprüft (`docs/OPENCODE-API.md`): keine offenen Endpunkte, Zugang nicht in Logs. Offen: OpenCode bremst falsche Passwörter nicht; Prüfung über den echten Fernzugriff.
+- [ ] Sicherheitscheck: Auth, Rate-Limits, keine offenen Endpunkte, keine Secrets in Logs. Lokal geprüft (`docs/OPENCODE-API.md`): keine offene Methode laut `/openapi.json`; weder Passwort noch Kopplungscode in den Ordnern des Hosts, auch nicht im Log. Offen: OpenCode bremst falsche Passwörter nicht; Prüfung über den echten Fernzugriff.
 
 **Fertig, wenn:** Ein Lauf vom Handy aus gestartet und eine Freigabe erteilt werden kann, ohne die lokale Sicherheitsgrenze zu verletzen.
 

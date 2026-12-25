@@ -130,7 +130,7 @@ Open the link on the phone, enable the plugin when OpenCode asks, open a chat an
 
 - A paired phone can do everything OpenCode can do on your computer. If you lose it, change the password with `opencode service set password` and start the service again; that signs out every device.
 - OpenCode did not slow down or block repeated wrong passwords in our test. Keep the long generated password and do not put the port on the open internet.
-- Tested so far: sending a message, approving a command, seeing the run and pausing a routine, in a browser with the size of a phone on the same computer. The way through Tailscale, a real phone, systemd and a real restart of the computer are not tested yet.
+- Tested so far: sending a message, approving a command, seeing the run, and pausing and resuming a routine, in a browser with the size of a phone on the same computer. The way through Tailscale, a real phone, systemd and a real restart of the computer are not tested yet.
 
 ## Data & privacy
 
