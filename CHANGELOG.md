@@ -22,12 +22,15 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Changed
 
+- Cards, headings, hints and buttons look the same in every view
 - Notifications are sparing: one per agent or team instead of one per approval
 - Subagents stay within the permissions of the agent that starts them
 - Data files carry a version. Older ones are converted after a backup, and those of a newer version are left alone
 
 ### Fixed
 
+- A long hint in the team editor was cut off at the right edge
+- After switching an integration or a routine on or off, the keyboard no longer jumps away
 - Damaged routines are reported instead of silently disappearing from the list
 - The lists of agents and teams say when OpenCode does not answer and they may be outdated
 - Damaged data files can be saved from the interface before they are repaired
