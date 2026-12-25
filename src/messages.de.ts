@@ -960,6 +960,7 @@ export const MESSAGES_DE: Record<string, string> = {
   "The interval “{{interval}}” is not understood. Please write it like “30 minutes”, “2 hours” or “1 day”.": "Das Intervall „{{interval}}“ ist nicht verständlich. Bitte schreibe eine Zahl mit englischer Einheit, etwa „30 minutes“, „2 hours“ oder „1 day“.",
   "“{{part}}” in the cron expression “{{cron}}” is not understood.": "„{{part}}“ im Cron-Ausdruck „{{cron}}“ ist nicht verständlich.",
   "OpenCode does not accept this routine, so nothing was changed: {{error}}": "OpenCode nimmt diese Routine so nicht an, deshalb wurde nichts geändert: {{error}}",
+  "OpenCode does not answer.": "OpenCode antwortet nicht.",
   "The interval must be at least 1 minute.": "Das Intervall muss mindestens 1 Minute betragen.",
   "The cron expression “{{cron}}” needs exactly 5 parts: minute, hour, day, month and weekday.": "Der Cron-Ausdruck „{{cron}}“ braucht genau 5 Teile: Minute, Stunde, Tag, Monat und Wochentag.",
   "The cron expression “{{cron}}” contains {{value}}, but only {{min}} to {{max}} is possible there.": "Der Cron-Ausdruck „{{cron}}“ enthält {{value}}, dort ist aber nur {{min}} bis {{max}} möglich.",

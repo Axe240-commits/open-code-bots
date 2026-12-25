@@ -2441,4 +2441,23 @@ describe("integrations", () => {
     expect(texts(host)).toContain("OpenAI");
     expect(texts(host)).toContain("Die Integrationen konnten nicht geladen werden: kaputt");
   });
+
+  it("never shows another folder than the one of the panel (K206)", async () => {
+    const answers: Record<string, (value: any) => void> = {};
+    const order = ["eins", "zwei"];
+    const { host, inputs } = await open(() => new Promise((resolve) => (answers[order.shift()!] = resolve)));
+    await flushPromises();
+    host.props.directory = "/zwei";
+    expect(texts(host)).toContain("Integrationen werden geladen …");
+    await flushPromises();
+    expect(inputs.map((input) => input.directory).at(-1)).toBe("/zwei");
+    answers.eins!(view);
+    await flushPromises();
+    expect(texts(host)).not.toContain("wetter");
+    answers.zwei!({ ...view, servers: [{ ...view.servers[0], name: "anderer" }] });
+    await flushPromises();
+    expect(texts(host)).toContain("anderer");
+    expect(texts(host)).not.toContain("wetter");
+    expect(inputs).toHaveLength(2);
+  });
 });

@@ -1,9 +1,10 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { listIntegrations } from "../src/integrations.js";
 import { createHarness, type Harness } from "./harness.js";
 
 let h: Harness | null = null;
 afterEach(async () => {
+  vi.useRealTimers();
   await h?.cleanup();
   h = null;
 });
@@ -66,4 +67,33 @@ it("asks for the folder of the panel, or else for its own", async () => {
   expect(await h.rpc("listIntegrations", { directory: "/anderswo" })).toMatchObject({ servers: [{}, {}, {}, {}] });
   await h.rpc("listIntegrations", { directory: 5 });
   expect(asked).toEqual(["/anderswo", h.ctx.location.directory]);
+});
+
+it("shows one list when the other one never comes (K205)", async () => {
+  vi.useFakeTimers();
+  const never = () => new Promise(() => undefined);
+  const views = Promise.all([listIntegrations(host(never, () => INTEGRATIONS), "/tmp"), listIntegrations(host(() => SERVERS, never), "/tmp")]);
+  await vi.advanceTimersByTimeAsync(10_000);
+  const [first, second] = await views;
+  expect(first).toMatchObject({ servers: [], serversError: "OpenCode antwortet nicht.", services: [{}, {}, {}], servicesError: null });
+  expect(second).toMatchObject({ servers: [{}, {}, {}, {}], serversError: null, services: [], servicesError: "OpenCode antwortet nicht." });
+});
+
+it.each([
+  ["Authorization: Bearer sk-abcdefgh123 refused", "Authorization: Bearer … refused"],
+  ["user:geheim@host.test/mcp?token=abc failed", "host.test/mcp failed"],
+  ["https://host.test/a)/mcp?token=abc&x=1 failed", "https://host.test/a)/mcp failed"],
+  ["//u:geheim@host.test/mcp#key=abc", "//host.test/mcp"],
+  ['{"api_key":"abc","code":401}', '{"api_key":"…","code":401}'],
+  ["ECONNREFUSED: Unable to connect. Is the computer able to access the url?", "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"],
+  ["connect ECONNREFUSED http://127.0.0.1:9/mcp", "connect ECONNREFUSED http://127.0.0.1:9/mcp"],
+])("keeps secrets out of errors: %s (K207)", async (error, expected) => {
+  const view = await listIntegrations(host(() => [{ name: "a", status: { status: "failed", error } }], () => []), "/tmp");
+  expect(view.servers[0]!.error).toBe(expected);
+});
+
+it("sees a problem only where OpenCode names one (W258)", async () => {
+  const item = { id: "a", name: "A", experimental: { status: { status: "connected" } }, connections: [{ ...account, status: { status: "connected" } }] };
+  const view = await listIntegrations(host(() => SERVERS, () => [item, { ...item, id: "b", connections: [] }]), "/tmp");
+  expect(view).toMatchObject({ services: [{ id: "a", problem: null, accounts: [{ problem: null }] }], available: 1 });
 });

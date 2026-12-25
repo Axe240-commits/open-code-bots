@@ -219,9 +219,8 @@ export default plugin.defineWindow((ctx) => {
     /** Some chats could not be asked; more may be waiting there. */
     requestsIncomplete: false,
     requestsError: null as string | null,
-    integrations: null as IntegrationsView | null,
-    /** They could not be fetched; what is shown may be out of date. */
-    integrationsError: null as string | null,
+    /** By folder, since the view was opened. With an `error`, what is shown may be out of date. */
+    integrations: new Map<string, { view: IntegrationsView | null; error: string | null; loads: number }>(),
     view: { mode: "list" } as Screen,
     error: null as string | null,
     busyId: null as string | null,
@@ -433,36 +432,36 @@ export default plugin.defineWindow((ctx) => {
     void loadRequests();
   }
 
-  let integrationLoads = 0;
-
   /** Only while they are on screen: asking costs OpenCode a look at every service. */
-  async function loadIntegrations() {
-    if (state.view.mode !== "integrations") return;
-    const current = ++integrationLoads;
-    const shown = () => JSON.stringify([state.integrations, state.integrationsError]);
-    const before = shown();
+  async function loadIntegrations(directory: string) {
+    const entry = state.integrations.get(directory) ?? { view: null, error: null, loads: 0 };
+    state.integrations.set(directory, entry);
+    const current = ++entry.loads;
+    const before = JSON.stringify(entry);
+    let change: { view?: IntegrationsView; error: string | null };
     try {
-      const result = await rpcCall<IntegrationsView>("listIntegrations", { directory: baseDirectory() });
-      if (current !== integrationLoads) return;
-      state.integrations = result;
-      state.integrationsError = null;
+      change = { view: await rpcCall<IntegrationsView>("listIntegrations", { directory }), error: null };
     } catch (err) {
-      if (current !== integrationLoads) return;
-      state.integrationsError = errorMessage(err);
+      change = { error: errorMessage(err) };
     }
-    if (shown() !== before) notify();
+    if (current !== entry.loads) return;
+    Object.assign(entry, change);
+    if (JSON.stringify(entry) !== before) notify();
+  }
+
+  function reloadIntegrations() {
+    if (state.view.mode !== "integrations") return;
+    for (const directory of state.integrations.keys()) void loadIntegrations(directory);
   }
 
   function openIntegrations() {
     invalidateBoardLoad();
     bumpEditorGeneration();
     state.error = null;
-    // They may belong to another folder.
-    state.integrations = null;
-    state.integrationsError = null;
+    state.integrations.clear();
     state.view = { mode: "integrations" };
     notify();
-    void loadIntegrations();
+    void loadIntegrations(baseDirectory());
   }
 
   function baseDirectory(): string {
@@ -1669,7 +1668,7 @@ export default plugin.defineWindow((ctx) => {
       void (async () => {
         await task.wait(0.3);
         isAskingAgain = false;
-        await loadIntegrations();
+        reloadIntegrations();
       })();
     });
   }
@@ -1689,7 +1688,7 @@ export default plugin.defineWindow((ctx) => {
     if (connected) {
       void refresh(false);
       loadControl();
-      void loadIntegrations();
+      reloadIntegrations();
     }
     notify();
   });
@@ -2281,14 +2280,17 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function renderIntegrations(): UiNode {
-    const view = state.integrations;
+    const directory = baseDirectory();
+    // The panel has moved to another folder.
+    if (!state.integrations.has(directory)) void loadIntegrations(directory);
+    const { view, error } = state.integrations.get(directory)!;
     const title = (text: string) => ui.text(text, { weight: "semibold", size: 13 });
     const note = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
-    const refreshButton = ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => void loadIntegrations() });
+    const refreshButton = ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => void loadIntegrations(directory) });
     return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [
       header(t("Integrations"), undefined, [refreshButton], backToList),
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, gap: 8, px: 12, pb: 12 }, [
-        state.integrationsError ? errorBanner(t("The integrations could not be loaded: {{error}}", { error: state.integrationsError })) : null,
+        error ? errorBanner(t("The integrations could not be loaded: {{error}}", { error })) : null,
         ...(view
           ? [
               title(t("MCP servers")),
@@ -2306,7 +2308,7 @@ export default plugin.defineWindow((ctx) => {
               view.services.length === 0 && !view.servicesError ? note(t("No services are connected.")) : null,
               view.available > 0 ? note(t("OpenCode knows {{count}} more services that are not connected, most of them model providers.", { count: view.available })) : null,
             ]
-          : state.integrationsError
+          : error
             ? []
             : [note(t("Loading integrations …"))]),
       ]),
@@ -3029,7 +3031,7 @@ export default plugin.defineWindow((ctx) => {
   async function pollLoop() {
     await task.wait(30);
     loadControl();
-    void loadIntegrations();
+    reloadIntegrations();
     if (!state.saving && !state.boardSaving && !state.busyId) await refresh(false);
     void pollLoop();
   }
