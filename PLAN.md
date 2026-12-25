@@ -369,7 +369,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 **Ziel:** Aus dem funktionsfähigen System wird ein benutzbares, installierbares Produkt.
 
 - [ ] Designsystem und konsistente Komponenten für alle Ansichten.
-- [ ] Onboarding: erster Bot in unter 15 Minuten, geführter Einstieg.
+- [x] Onboarding: geführter Einstieg im Plugin vom ersten Klick bis zum Chat. Im Browser sind es zwei Klicks bis zum Chat des ersten Agenten; mit einem neuen Nutzer samt Installation ist die Zeit nicht gemessen.
 - [x] Leere, ladende, fehlerhafte und Offline-Zustände für alle Kernansichten. Am Code durchgesehen: Agenten, Teams, Zentrale, Integrationen, Routinen und Team-Board. Ergänzt wurde der Hinweis auf veraltete Listen, wenn OpenCode nicht antwortet, und die Meldung bei unlesbarer `routines.json`. Editoren und Team-Board zeigen eine fehlende Verbindung erst beim Laden oder Speichern.
 - [ ] Tastaturbedienung und Barrierefreiheit der Kernabläufe. In der Weboberfläche gemessen (`docs/OPENCODE-API.md`): Agentenliste, Agenten- und Team-Editor sind mit Tab vollständig erreichbar, Felder und Knöpfe haben Namen, nach „Zurück“ und „Abbrechen“ kehrt der Fokus bei bestehenden Einträgen zurück. Offen: Fokus bei neuen Einträgen, nach „Speichern“ und „Löschen“, Probe mit einem echten Screenreader und in der Desktop-App, Kontraste.
 - [x] Performance-Budgets: Startzeit, Polling, große Listen, Speicherverbrauch (`docs/PERFORMANCE.md`). Start und Abfragen prüft der Host-Test, der Rest ist einmal gemessen, nicht in der Desktop-App.

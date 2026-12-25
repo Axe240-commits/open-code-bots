@@ -6,13 +6,12 @@ You need OpenCode with a model that answers in a normal chat, and the [installed
 
 ## Your first agent
 
-An agent that answers questions with sources from the web. It cannot change any files.
+An agent that answers questions with sources from the web. It cannot change your files.
 
-1. Open a chat in OpenCode and click **Agents** in the title bar.
-2. Press **New agent** and choose the template **Research Scout**.
-3. Leave everything as it is and press **Save**.
-4. Click the picture of the agent. Its own chat opens.
-5. Ask it something, for example: "Which Node.js version is the current LTS, and until when is it supported?"
+1. Click **Agents** in the title bar. If no chat is open, the plugin offers to create this agent: press **Create and open chat** and go on with step 4. If you already have agents, first choose whose chat to open; the panel then appears next to it.
+2. Press **Start with “Research Scout”**. If you already have agents, press **New agent** and choose the template **Research Scout**.
+3. Leave everything as it is, press **Save**, then **Open chat**. With several agents, click the picture of the agent instead.
+4. Ask it something, for example: "Which Node.js version is the current LTS, and until when is it supported?"
 
 The chat stays with the agent, so you can go on there tomorrow. **New chat** starts afresh and keeps the old one.
 

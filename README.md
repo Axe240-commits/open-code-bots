@@ -55,6 +55,8 @@ Messages from the server part of the plugin follow the same setting; their Germa
 - **Command palette:** "Open agents panel" (default shortcut `Cmd/Ctrl+Alt+A`)
 - **Side panel `+` menu:** **Agents**
 
+OpenCode shows the panel next to a chat. If none is open, the button lets you choose whose chat to open, or create your first agent.
+
 ## Features
 
 ### Agents

@@ -79,6 +79,8 @@ Die Oberfläche folgt automatisch der Spracheinstellung von OpenCode: Deutsch be
 - **Side-Panel `+`-Menü:** Eintrag **Agents** (als primäre Aktion)
 - Der Shortcut lässt sich in OpenCode unter Einstellungen → Tastenkürzel ändern.
 
+OpenCode zeigt das Panel neben einem Chat. Ist keiner offen, wählst du über den Knopf, wessen Chat sich öffnen soll, oder legst den ersten Agenten an.
+
 ## Funktionen
 
 ### Agenten

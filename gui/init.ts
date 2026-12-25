@@ -1031,6 +1031,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function saveDraft() {
+    if (state.saving) return;
     void (async () => {
       const current = readAgentDraft();
       if (!current) return;
@@ -1279,6 +1280,53 @@ export default plugin.defineWindow((ctx) => {
       clearMark(agent.id);
       await refresh(false);
     });
+  }
+
+  /** OpenCode only shows the panel beside a chat, so without one a chat has to be opened first. */
+  async function openWithoutChat() {
+    if (!state.loaded) {
+      toast("Agents", state.loadError ?? t("Loading agents …"), state.loadError ? "error" : "default");
+      return;
+    }
+    if (state.busyId) return;
+    if (state.agents.length === 0) {
+      const first = firstTemplate();
+      const confirmed = await Dialog.ConfirmAsync({
+        title: t("Create your first agent?"),
+        body: [t("“{{name}}” answers questions with sources from the web and cannot change your files. Its chat opens right away, with all agents next to it.", { name: first.name }), noModel()].filter(Boolean).join("\n\n"),
+        confirmLabel: t("Create and open chat"),
+      });
+      if (!confirmed) return;
+      // Another window may have created one in the meantime, or an earlier answer got lost.
+      await refresh(false);
+      if (!state.loaded || state.agents.length > 0) return openWithoutChat();
+      await withBusy("first-agent", async () => {
+        const saved = await rpcCall<AgentView>("save", { input: { ...clone(first.agent), directory: baseDirectory() || null }, routines: [] });
+        // Known before its chat opens: if that fails, the next click must not create a second one.
+        await refresh(false);
+        await openBeside("ensureSession", saved.id);
+      });
+      return;
+    }
+    const picked = await Dialog.SelectAsync({
+      title: t("Whose chat do you want to open?"),
+      placeholder: t("Choose an agent or team …"),
+      options: [
+        ...state.agents.map((item) => ({ value: `ensureSession:${item.id}`, label: `${item.emoji} ${item.name}` })),
+        ...state.teams.map((item) => ({ value: `teamSession:${item.id}`, label: `${item.emoji} ${item.name}` })),
+      ],
+    });
+    if (!picked) return;
+    const [method, id] = [picked.slice(0, picked.indexOf(":")), picked.slice(picked.indexOf(":") + 1)];
+    await withBusy(id, () => openBeside(method as "ensureSession" | "teamSession", id));
+  }
+
+  async function openBeside(method: "ensureSession" | "teamSession", id: string) {
+    const { sessionID } = await rpcCall<{ sessionID: string }>(method, { id });
+    openTab(sessionID);
+    clearMark(method === "teamSession" ? `team:${id}` : id);
+    await refresh(false);
+    Layout.OpenPanel("agents", { sessionId: sessionID });
   }
 
   async function newChat(agent: AgentView) {
@@ -2018,6 +2066,29 @@ export default plugin.defineWindow((ctx) => {
 
   // ---------- list views ----------
 
+  const firstTemplate = (): AgentTemplate => templateGroups(localeId()).flatMap((group) => group.templates).find((item) => item.id === "research")!;
+
+  const noModel = () => (state.meta.models.length > 0 ? null : t("No model was found. Connect one in the settings of OpenCode, otherwise the agent cannot answer."));
+
+  function noModelNote(): UiNode | null {
+    const text = noModel();
+    return text ? infoNote(text) : null;
+  }
+
+  /** The last step of the first agent; gone as soon as it has a chat or there is a second one. */
+  function firstChatNote(): UiNode | null {
+    const [agent] = state.agents;
+    if (!agent || state.agents.length > 1 || state.teams.length > 0 || agent.sessionID || agent.repairTxId) return null;
+    return ui.box({ role: "status", w: "full", fill: "surface-1", border: "accent", borderWidth: 1, radius: 10, pad: 12 }, [
+      ui.col({ w: "full", gap: 8 }, [
+        ui.text(t("{{name}} is ready", { name: agent.name }), { weight: "semibold", size: 13 }),
+        ui.text(t("Open its chat and write what you want to know or what it should do. Later you get there with a click on its picture."), { size: 12, color: "text-base", wrap: true }),
+        noModelNote(),
+        ui.row({ w: "full" }, [ui.button({ key: "first-chat", text: t("Open chat"), icon: "comment", variant: "contrast", size: "small", disabled: !!state.busyId, onPress: () => void openChat(agent) })]),
+      ]),
+    ]);
+  }
+
   function renderAgentsList(): UiNode {
     if (!state.loaded) {
       if (state.loadError) {
@@ -2026,15 +2097,20 @@ export default plugin.defineWindow((ctx) => {
       return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading agents …"), { size: 12, color: "text-weak" })]);
     }
     if (state.agents.length === 0) {
+      const first = firstTemplate();
+      const step = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
       return ui.col({ w: "full", grow: 1, center: true, gap: 10, pad: 24 }, [
+        errorBanner(),
         ui.text("🧩", { size: 32 }),
-        ui.text(t("No agents yet"), { weight: "semibold", size: 14 }),
-        ui.text(t("Create your first agent from a ready-made template or from scratch."), {
-          size: 12,
-          color: "text-weak",
-          textAlign: "center",
-        }),
-        ui.button({ text: t("New agent"), icon: "plus", variant: "contrast", onPress: () => startNew() }),
+        ui.text(t("Your first agent in three steps"), { role: "heading", weight: "semibold", size: 14 }),
+        ui.col({ gap: 6 }, [
+          step(t("1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change your files.", { name: first.name })),
+          step(t("2. Save it. You can leave everything as it is and change it later.")),
+          step(t("3. Open its chat and ask it something.")),
+        ]),
+        noModelNote(),
+        ui.button({ text: t("Start with “{{name}}”", { name: first.name }), icon: "plus", variant: "contrast", onPress: () => startFromTemplate(first) }),
+        ui.button({ text: t("Choose another template"), variant: "neutral", onPress: () => startNew() }),
       ]);
     }
     const cards = state.agents.map((agent) => {
@@ -2101,7 +2177,7 @@ export default plugin.defineWindow((ctx) => {
         ],
       );
     });
-    return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [errorBanner(), ...cards]);
+    return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [errorBanner(), firstChatNote(), ...cards]);
   }
 
   function renderTeamsList(): UiNode {
@@ -3197,9 +3273,9 @@ export default plugin.defineWindow((ctx) => {
     keywords: "agents bots agenten panel",
     group: "Agents",
     bind: "mod+alt+a",
-    enabled: () => !!Sessions.Routed(),
     run: () => {
       const session = Sessions.Routed();
+      if (!session) void openWithoutChat();
       if (session) {
         Layout.TogglePanel("agents", { sessionId: session.id });
         notify();
@@ -3248,7 +3324,7 @@ export default plugin.defineWindow((ctx) => {
     run: () => {
       const session = Sessions.Routed();
       if (!session) {
-        Toast.Show({ title: "Agents", description: t("Open a session first to show the agents panel."), variant: "default" });
+        void openWithoutChat();
         return;
       }
       Layout.TogglePanel("agents", { sessionId: session.id });
