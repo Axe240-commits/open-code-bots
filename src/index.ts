@@ -7313,11 +7313,15 @@ export default Plugin.define({
         await withLock(() => routines.start(id, files));
         await followChats().catch(() => undefined);
       },
-      idleSince: (id) => {
+      runs: (id) => {
         const owner = ownerOfRoutine(id);
-        if (!owner) return 0;
+        if (!owner) return { isBusy: false, known: [] };
         const { runs } = runHistory.list(owner.teamId === null ? { agentId: owner.agentId } : { teamId: owner.teamId });
-        return runs.some((run) => run.outcome === "running") ? null : Math.max(0, ...runs.map((run) => run.ended ?? 0));
+        const chat = chatOf(owner)?.sessionID;
+        return {
+          isBusy: runs.some((run) => run.outcome === "running") || (!!chat && runHistory.isActive(chat)),
+          known: runs.map((run) => ({ started: run.started, ended: run.outcome === "running" ? null : (run.ended ?? run.started) })),
+        };
       },
       failed: (id) => {
         const owner = ownerOfRoutine(id);

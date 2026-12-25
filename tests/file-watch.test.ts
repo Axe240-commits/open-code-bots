@@ -31,8 +31,15 @@ describe("file patterns", () => {
     expect([".git/HEAD", "x/node_modules/a.js", "docs/.DS_Store"].filter(fileMatcher(["**"]))).toEqual([]);
   });
 
-  it.each(["/etc", "../x", "a/../../b", "C:\\x", "{a", "a}", "{a,{b}}", "*a".repeat(11), "x".repeat(201)])("rejects %s", (pattern) => {
+  it.each(["/etc", "../x", "a/../../b", "C:\\x", "{a", "a}", "{a,{b}}", "{a,b}".repeat(6), "x{,/..}", "{/etc,a}", "x".repeat(201)])("rejects %s", (pattern) => {
     expect(() => fileMatcher([pattern])).toThrow(/file pattern|Dateimuster/);
+  });
+
+  it.each(["{a,a}{a,a}{a,a}{a,a}{a,a}x", `${"*a".repeat(90)}x`, `${"**/".repeat(60)}x`, `${"**a".repeat(60)}x`])("takes no time for %s (K198)", (pattern) => {
+    const matches = fileMatcher([pattern]);
+    const began = performance.now();
+    for (const name of ["a".repeat(255), "a/".repeat(500)]) expect(matches(name)).toBe(false);
+    expect(performance.now() - began).toBeLessThan(500);
   });
 
   it("rejects none and too many", () => {
@@ -48,7 +55,8 @@ describe("file triggers", () => {
       directory,
       fired: [] as string[][],
       failed: [] as string[],
-      idle: 0 as number | null,
+      isBusy: false,
+      runs: [] as Array<{ started: number; ended: number | null }>,
       error: null as Error | null,
       opened: 0,
       closed: 0,
@@ -67,7 +75,7 @@ describe("file triggers", () => {
         w.fired.push(files);
         if (w.error) throw w.error;
       },
-      idleSince: () => w.idle,
+      runs: () => ({ isBusy: w.isBusy, known: w.runs }),
       failed: (id) => void w.failed.push(id),
       changed: () => undefined,
       watch: (_, changed, failed) => {
@@ -109,10 +117,10 @@ describe("file triggers", () => {
     w.report("neu");
     await fs.writeFile(path.join(w.directory, "alt"), "x");
     await fs.utimes(path.join(w.directory, "alt"), 1, 1);
-    w.idle = null;
+    w.runs = [{ started: Date.now() - 1, ended: null }];
     await w.write("selbst");
     // The run is over, but the system reports the change only now.
-    w.idle = Date.now();
+    w.runs = [{ started: w.runs[0]!.started, ended: Date.now() }];
     w.report("selbst");
     w.report("alt");
     await sleep(80);
@@ -130,12 +138,28 @@ describe("file triggers", () => {
   it("keeps changes from before a run until it is over", async () => {
     const { w } = await setUp();
     await w.write("a");
-    w.idle = null;
+    await w.write("beide");
+    await sleep(5);
+    const started = Date.now();
+    w.isBusy = true;
+    // Noticed before the run is recorded, as when the chat is slow to read (K199).
+    await w.write("selbst");
+    await w.write("beide");
     await sleep(80);
     expect(w.fired).toEqual([]);
-    w.idle = 0;
+    w.runs = [{ started, ended: Date.now() }];
+    w.isBusy = false;
     await sleep(60);
-    expect(w.fired).toEqual([["a"]]);
+    expect(w.fired).toEqual([["a", "beide"]]);
+  });
+
+  it("does not start for its own changes alone, even if the run was recorded late (K199)", async () => {
+    const { w } = await setUp();
+    const started = Date.now() - 1;
+    await w.write("selbst");
+    w.runs = [{ started, ended: Date.now() }];
+    await sleep(80);
+    expect(w.fired).toEqual([]);
   });
 
   it("keeps a distance between two starts", async () => {
@@ -149,10 +173,14 @@ describe("file triggers", () => {
     expect(w.fired).toEqual([["a"], ["b"]]);
   });
 
-  it("stops after too many starts within an hour and says so, also when it is set up anew", async () => {
-    const { w, problem, set } = await setUp({ quiet: 1 });
+  it("stops after too many starts within an hour and says so, also when it is set up anew or switched off and on (W254)", async () => {
+    const { w, problem, set, keep } = await setUp({ quiet: 1 });
     for (let i = 0; i <= MAX_STARTS_PER_HOUR; i++) {
       if (i === 5) await set("r", w.directory, ["*"]);
+      if (i === 8) {
+        keep(new Set());
+        await set("r", w.directory, ["*"]);
+      }
       await sleep(3);
       await w.write("a", String(i));
       await sleep(10);
@@ -171,6 +199,17 @@ describe("file triggers", () => {
     await w.write("b");
     await sleep(60);
     expect([problem("r"), w.fired]).toEqual([null, [["a"], ["b"]]]);
+  });
+
+  it("does not count a run that was not started (W253)", async () => {
+    const { w, problem } = await setUp({ quiet: 1 });
+    w.error = new Error("Limit erreicht");
+    for (let i = 0; i <= MAX_STARTS_PER_HOUR + 1; i++) {
+      await w.write("a", String(i));
+      await sleep(10);
+    }
+    expect(w.fired.length).toBeGreaterThan(MAX_STARTS_PER_HOUR);
+    expect(problem("r")).toContain("Limit erreicht");
   });
 
   it("tells when the folder is gone or cannot be watched any more", async () => {
@@ -197,20 +236,29 @@ describe("file triggers", () => {
 
   it("refuses the home folder and everything above it", async () => {
     const { set } = await setUp();
-    for (const folder of [os.homedir(), path.parse(os.homedir()).root]) await expect(set("x", folder, ["**"])).rejects.toThrow(/home folder|Benutzerordner/);
+    const link = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "file-watch-")), "link");
+    await fs.symlink(os.homedir(), link);
+    cleanups.push(() => fs.rm(path.dirname(link), { recursive: true, force: true }));
+    for (const folder of [os.homedir(), path.parse(os.homedir()).root, link]) await expect(set("x", folder, ["**"])).rejects.toThrow(/home folder|Benutzerordner/);
   });
 
   it("leaves out the data of the plugin", async () => {
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "file-watch-")));
     cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
-    const { w, set } = await setUp({ ignored: path.join(root, "daten") });
-    await set("r", root, ["**"]);
-    await sleep(5);
     await fs.mkdir(path.join(root, "daten"));
+    await fs.symlink(root, `${root}-link`);
+    cleanups.push(() => fs.rm(`${root}-link`, { force: true }));
+    const { w, set } = await setUp({ ignored: path.join(root, "daten") });
+    await set("r", `${root}-link`, ["**"]);
+    await sleep(5);
     await fs.writeFile(path.join(root, "daten/runs.json"), "x");
     w.report("daten/runs.json");
     await sleep(60);
     expect(w.fired).toEqual([]);
+    await fs.writeFile(path.join(root, "..entwurf"), "x");
+    w.report("..entwurf");
+    await sleep(60);
+    expect(w.fired).toEqual([["..entwurf"]]);
   });
 
   it("notices real changes, also in new subfolders", async () => {

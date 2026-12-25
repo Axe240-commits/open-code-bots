@@ -595,6 +595,51 @@ describe("routines for changed files", () => {
     await fs.rm(directory, { recursive: true });
   }, 20_000);
 
+  it("does not start again for what the bot changes while its run is not recorded yet (K199)", async () => {
+    const directory = await folder();
+    await fs.mkdir(path.join(directory, "docs"));
+    await start({ agents: [bot({ directory, sessionDirectory: directory })] });
+    const { id, agent } = await add("Prüfe", onChange);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    let release = () => {};
+    const { session } = h!.ctx;
+    const original = session.context;
+    session.context = async (input: unknown) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return original(input);
+    };
+    await h!.rpc("startRoutine", { agentId: BOT, routineId: id, base: agent.routines[0] });
+    h!.emitHostEvent("session.execution.started", { sessionID: "ses-eins" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await fs.writeFile(path.join(directory, "docs/selbst.md"), "x");
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    // The run is over, and still not recorded.
+    h!.emitHostEvent("session.execution.succeeded", { sessionID: "ses-eins" });
+    await new Promise((resolve) => setTimeout(resolve, 5_500));
+    session.context = original;
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 5_500));
+    expect(tasks()).toHaveLength(1);
+    await fs.rm(directory, { recursive: true });
+  }, 30_000);
+
+  it("gives a team its budget of subtasks for every start", async () => {
+    await start({
+      agents: [bot(), bot({ id: "bot-zwei", name: "Zwei", sessionID: null, sessionDirectory: null })],
+      teams: [{ id: "team-a", name: "A", memberIDs: [BOT, "bot-zwei"], leadID: BOT, goal: "Ziel", directory: "/tmp", sessionID: null }],
+    } as HarnessOptions);
+    const saved = (await h!.rpc("saveRoutine", { teamId: "team-a", routine: { enabled: true, name: "Team", prompt: "Los", ...onChange } })) as { id: string; team: TeamView };
+    expect(saved.team.routines[0]).toMatchObject({ status: "active", automationId: null });
+    const chatID = saved.team.sessionID!;
+    const delegate = async () => String((await h!.tool("team_delegate", { member: "Zwei", task: "x" }, { sessionID: chatID, agent: BOT, messageID: "m" })).content);
+    for (let round = 0; round < 2; round++) {
+      await h!.rpc("startRoutine", { teamId: "team-a", routineId: saved.id, base: saved.team.routines[0] });
+      for (let i = 0; i < 8; i++) expect(await delegate()).not.toContain("(8 pro Team");
+      expect(await delegate()).toContain("(8 pro Team");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }, 20_000);
+
   it("respects the limits of the bot", async () => {
     await start();
     const { id, agent } = await add("Prüfe", onChange);

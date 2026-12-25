@@ -1518,3 +1518,29 @@ describe("helpers", () => {
     expect(usageBetween(usage(10), usage(5))).toBeNull();
   });
 });
+
+it("counts a chat as active until its run is completely recorded (K199)", async () => {
+  let answer = (_: boolean) => {};
+  const history = createRunHistory({
+    read: async () => null,
+    write: async () => undefined,
+    owner: () => ({ kind: "agent", agentId: LEAD, teamId: null, name: "Lead" }),
+    owns: () => true,
+    session: async () => ({ id: "ses-lead" }),
+    sessions: () => [],
+    startedByRoutine: () => new Promise<boolean>((resolve) => (answer = resolve)),
+    changed: () => undefined,
+    processStarted: 0,
+  } as unknown as Parameters<typeof createRunHistory>[0]);
+  await history.load();
+  const at = Date.now();
+  expect(history.isActive("ses-lead")).toBe(false);
+  void history.handle({ type: "session.execution.started", created: at, data: { sessionID: "ses-lead" } } as any);
+  const ended = history.handle({ type: "session.execution.succeeded", created: at + 1, data: { sessionID: "ses-lead" } } as any);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  // Over already, but not to be found in the list.
+  expect([history.list().runs, history.isActive("ses-lead")]).toEqual([[], true]);
+  answer(true);
+  await ended;
+  expect([history.list().runs.map((run) => run.outcome), history.isActive("ses-lead")]).toEqual([["succeeded"], false]);
+});

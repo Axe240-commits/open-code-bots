@@ -6,45 +6,91 @@ import { say } from "./server-i18n.js";
 
 const MAX_PATTERNS = 20;
 const MAX_PATTERN_LENGTH = 200;
-/** More than anybody needs; keeps the matching fast. */
-const MAX_WILDCARDS = 10;
+/** Of one pattern with braces. */
+const MAX_VARIANTS = 50;
 /** Never watched: they change all the time without anybody having done something. */
 const IGNORED = new Set([".git", "node_modules", ".DS_Store"]);
 
-/** Turns `docs`, `*.md` or `src/**` + `/*.{ts,tsx}` into a test. Throws with a message for the user. */
-function compile(pattern: string): RegExp {
-  const invalid = () => new Error(say("The file pattern “{{pattern}}” is invalid.", { pattern }));
-  if (pattern.length > MAX_PATTERN_LENGTH || (pattern.match(/\*+|\?/g)?.length ?? 0) > MAX_WILDCARDS) throw invalid();
-  if (path.isAbsolute(pattern) || /^[A-Za-z]:|\\/.test(pattern) || pattern.split("/").includes("..")) {
-    throw new Error(say("The file pattern “{{pattern}}” must be relative to the working folder, for example docs or **/*.md.", { pattern }));
+/** What one character may be, or a loop. `folders` and `folder` together stand for any number of whole folders. */
+type Token = { char: string } | "one" | "star" | "all" | "folders" | "folder";
+
+/** All ways to write a pattern without braces. */
+function expand(pattern: string, invalid: () => Error): string[] {
+  let done = [""];
+  for (const [part] of pattern.matchAll(/\{[^{}]*\}|[^{}]+|[{}]/g)) {
+    if (part === "{" || part === "}") throw invalid();
+    const options = part.startsWith("{") ? part.slice(1, -1).split(",") : [part];
+    if (done.length * options.length > MAX_VARIANTS) throw invalid();
+    done = done.flatMap((start) => options.map((option) => start + option));
   }
-  const text = pattern.normalize("NFC").replace(/^(\.\/+)+/, "").replace(/\/+$/, "");
-  let source = "";
-  let isOpen = false;
+  return done;
+}
+
+function tokenize(text: string): Token[] {
+  const tokens: Token[] = [];
   for (let i = 0; i < text.length; i++) {
     const char = text[i]!;
     if (text.startsWith("**/", i) && (i === 0 || text[i - 1] === "/")) {
-      source += "(?:[^/]+/)*";
+      tokens.push("folders", "folder");
       i += 2;
     } else if (char === "*") {
       const isDeep = text[i + 1] === "*";
       while (text[i + 1] === "*") i++;
-      source += isDeep ? ".*" : "[^/]*";
-    } else if (char === "?") source += "[^/]";
-    else if (char === "{") {
-      if (isOpen) throw invalid();
-      isOpen = true;
-      source += "(?:";
-    } else if (char === "}") {
-      if (!isOpen) throw invalid();
-      isOpen = false;
-      source += ")";
-    } else if (char === "," && isOpen) source += "|";
-    else source += char.replace(/[.+^$()|[\]\\]/g, "\\$&");
+      tokens.push(isDeep ? "all" : "star");
+    } else tokens.push(char === "?" ? "one" : { char });
   }
-  if (isOpen || (text === "" && pattern !== "./")) throw invalid();
-  // A folder stands for everything in it.
-  return new RegExp(text === "" || text === "." ? "^" : `^${source}(?:/|$)`);
+  return tokens;
+}
+
+/**
+ * Follows all possibilities at once, so the time is at most the length of the pattern times that of the name. A regular
+ * expression could take for ever and hold up everything else.
+ */
+function matchesTokens(tokens: Token[], name: string): boolean {
+  let open = new Set<number>();
+  const enter = (to: Set<number>, at: number): void => {
+    if (to.has(at)) return;
+    to.add(at);
+    if (tokens[at] === "star" || tokens[at] === "all") enter(to, at + 1);
+    else if (tokens[at] === "folders") enter(to, at + 2);
+  };
+  enter(open, 0);
+  for (let i = 0; i < name.length && open.size > 0; i++) {
+    const char = name[i]!;
+    // A folder stands for everything in it.
+    if (char === "/" && open.has(tokens.length)) return true;
+    const next = new Set<number>();
+    for (const at of open) {
+      const token = tokens[at];
+      if (token === undefined) continue;
+      if (typeof token === "object") {
+        if (token.char === char) enter(next, at + 1);
+      } else if (token === "all") enter(next, at);
+      else if (char === "/") {
+        if (token === "folder") enter(next, at - 1);
+      } else if (token === "one") enter(next, at + 1);
+      else enter(next, token === "folders" ? at + 1 : at);
+    }
+    open = next;
+  }
+  return open.has(tokens.length);
+}
+
+/** Turns `docs`, `*.md` or `src/**` + `/*.{ts,tsx}` into a test. Throws with a message for the user. */
+function compile(pattern: string): (name: string) => boolean {
+  const invalid = () => new Error(say("The file pattern “{{pattern}}” is invalid.", { pattern }));
+  if (pattern.length > MAX_PATTERN_LENGTH) throw invalid();
+  const variants = expand(pattern.normalize("NFC"), invalid);
+  if ([pattern, ...variants].some((item) => path.isAbsolute(item) || /^[A-Za-z]:|\\/.test(item) || item.split("/").includes(".."))) {
+    throw new Error(say("The file pattern “{{pattern}}” must be relative to the working folder, for example docs or **/*.md.", { pattern }));
+  }
+  const tests = variants.map((item) => {
+    const text = item.replace(/^(?:\.\/+)+/, "").replace(/\/+$/, "");
+    if (text === "" && !item.startsWith(".")) throw invalid();
+    // The working folder itself.
+    return tokenize(text === "" || text === "." ? "**" : text);
+  });
+  return (name) => tests.some((tokens) => matchesTokens(tokens, name));
 }
 
 /** Throws with a message for the user if a pattern cannot be used. */
@@ -54,7 +100,7 @@ export function fileMatcher(patterns: string[]): (file: string) => boolean {
   const tests = patterns.map(compile);
   return (file) => {
     const name = file.normalize("NFC");
-    return !name.split("/").some((part) => IGNORED.has(part)) && tests.some((test) => test.test(name));
+    return !name.split("/").some((part) => IGNORED.has(part)) && tests.some((test) => test(name));
   };
 }
 
@@ -72,8 +118,8 @@ const watchFolder: WatchFolder = (directory, changed, failed) => {
 export type FileTriggerOptions = {
   /** Starts the run. Whatever it throws is shown at the routine. */
   fire: (id: string, files: string[]) => Promise<void>;
-  /** When the last run of the owner ended (0: never), or null while one is going on. */
-  idleSince: (id: string) => number | null;
+  /** The runs of the owner of this routine. `isBusy` as soon as one has begun, even if it is not among them yet. */
+  runs: (id: string) => { isBusy: boolean; known: Array<{ started: number; ended: number | null }> };
   /** A folder can no longer be watched; it is tried again with the next `set`. */
   failed: (id: string) => void;
   /** Something that is shown has changed. */
@@ -95,15 +141,22 @@ const HOUR = 3_600_000;
 /** A change that the end of a run has caused may be reported a little later. */
 const AFTERMATH = 1_500;
 
+/** Whether `file` is this folder or something in it. */
+function isInside(folder: string, file: string): boolean {
+  const relative = path.relative(folder, file);
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
 type Entry = {
   key: string;
   directory: string;
+  ignored: string | null;
   node: string;
   matches: (file: string) => boolean;
   watcher: { close: () => void };
   since: number;
-  /** Changed files that no run knows yet, and when the first of them was noticed. */
-  pending: Set<string>;
+  /** Files with the time of their first and last change, and when the first of them was noticed. */
+  pending: Map<string, [number, number]>;
   first: number;
   timer: ReturnType<typeof setTimeout> | null;
   isFiring: boolean;
@@ -123,6 +176,10 @@ export function createFileTriggers(options: FileTriggerOptions) {
     const stat = await fs.stat(directory).catch(() => null);
     return stat?.isDirectory() ? `${stat.dev}:${stat.ino}` : null;
   };
+
+  /** What the bot does itself is nothing new to it, and would start it over and over. */
+  const isOwn = (known: ReturnType<FileTriggerOptions["runs"]>["known"], at: number) =>
+    known.some((run) => at >= run.started && (run.ended === null || at <= run.ended + AFTERMATH));
 
   function report(id: string, problem: string | null): void {
     if ((problems.get(id) ?? null) === problem) return;
@@ -151,8 +208,12 @@ export function createFileTriggers(options: FileTriggerOptions) {
 
   async function start(id: string, entry: Entry): Promise<void> {
     if (entry.isDead || entry.isFiring || entry.pending.size === 0) return;
-    // The chat is in use; afterwards the changes are still new to it.
-    if (options.idleSince(id) === null) return schedule(id, entry, quiet);
+    const { isBusy, known } = options.runs(id);
+    // The chat is in use; what has changed before is still new to it afterwards.
+    if (isBusy) return schedule(id, entry, quiet);
+    // Only now it is certain which runs there were: a change may be noticed before the run it comes from.
+    for (const [file, times] of entry.pending) if (times.every((at) => isOwn(known, at))) entry.pending.delete(file);
+    if (entry.pending.size === 0) return;
     const now = Date.now();
     const recent = (starts.get(id) ?? []).filter((at) => now - at < HOUR);
     const last = recent.at(-1);
@@ -161,12 +222,12 @@ export function createFileTriggers(options: FileTriggerOptions) {
       report(id, say("Files changed too often: {{count}} runs were started within an hour. The next one follows later.", { count: MAX_STARTS_PER_HOUR }));
       return schedule(id, entry, recent[0]! + HOUR - now);
     }
-    const files = [...entry.pending].sort();
+    const files = [...entry.pending.keys()].sort();
     entry.pending.clear();
-    starts.set(id, [...recent, now]);
     entry.isFiring = true;
     try {
       await options.fire(id, files);
+      starts.set(id, [...recent, now]);
       report(id, null);
     } catch (error) {
       if (!entry.isDead) report(id, say("Files changed, but the run was not started: {{error}}", { error: error instanceof Error ? error.message : String(error) }));
@@ -179,18 +240,16 @@ export function createFileTriggers(options: FileTriggerOptions) {
   async function noticed(id: string, entry: Entry, file: string): Promise<void> {
     if (entry.isDead || !entry.matches(file)) return;
     const full = path.join(entry.directory, file);
-    if (options.ignored && !path.relative(options.ignored, full).startsWith("..")) return;
+    if (entry.ignored && isInside(entry.ignored, full)) return;
     const at = Date.now();
     const stat = await fs.lstat(full).catch(() => null);
     if (entry.isDead || stat?.isDirectory()) return;
     // The system may also report what happened shortly before; for a deleted file only the time of the report is known.
     const changed = stat ? stat.ctimeMs : at;
     if (changed < entry.since + (stat ? 0 : AFTERMATH)) return;
-    // What the bot does itself is nothing new to it, and would start it over and over.
-    const idle = options.idleSince(id);
-    if (idle === null || changed <= idle + AFTERMATH) return;
+    if (isOwn(options.runs(id).known, changed)) return;
     if (entry.pending.size === 0) entry.first = at;
-    entry.pending.add(file);
+    entry.pending.set(file, [entry.pending.get(file)?.[0] ?? changed, changed]);
     if (!entry.isFiring) schedule(id, entry, Math.min(quiet, entry.first + patience - at));
   }
 
@@ -217,13 +276,16 @@ export function createFileTriggers(options: FileTriggerOptions) {
       if (known && known.key === key && known.node === node) return;
       clear(id);
       if (!node) throw new Error(say("The working folder does not exist: {{normalized_directory}}", { normalized_directory: directory }));
-      if (!path.relative(path.resolve(directory), os.homedir()).startsWith("..")) {
+      // Links and another spelling lead to the same folder.
+      const [folder, home, ignored] = await Promise.all([directory, os.homedir(), options.ignored ?? null].map((item) => item && fs.realpath(item).catch(() => path.resolve(item))));
+      if (isClosed) return;
+      if (isInside(folder!, home!)) {
         throw new Error(say("The home folder as a whole cannot be watched. Please choose a working folder inside it."));
       }
-      const entry: Entry = { key, directory, node, matches, watcher: { close: () => undefined }, since: Date.now(), pending: new Set(), first: 0, timer: null, isFiring: false, isDead: false };
+      const entry: Entry = { key, directory: folder!, ignored: ignored ?? null, node, matches, watcher: { close: () => undefined }, since: Date.now(), pending: new Map(), first: 0, timer: null, isFiring: false, isDead: false };
       try {
         entry.watcher = watch(
-          directory,
+          entry.directory,
           (file) => void noticed(id, entry, file).catch(() => undefined),
           () => fail(id, entry),
         );
@@ -235,7 +297,9 @@ export function createFileTriggers(options: FileTriggerOptions) {
     /** Stops watching for all other routines. */
     keep(ids: Set<string>): void {
       for (const id of entries.keys()) if (!ids.has(id)) clear(id);
-      for (const map of [problems, starts]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
+      for (const id of problems.keys()) if (!ids.has(id)) problems.delete(id);
+      // Switching a routine off and on must not lift its limit.
+      for (const [id, times] of starts) if (Date.now() - times.at(-1)! >= HOUR) starts.delete(id);
     },
     /** Why the last change did not start a run. */
     problem: (id: string): string | null => problems.get(id) ?? null,
