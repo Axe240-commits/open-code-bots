@@ -2533,12 +2533,14 @@ describe("integrations", () => {
     installTaskStub();
     const gui = await loadGui();
     const login = { name: "tor", title: null, status: "needs_auth", error: "Unauthorized", integrationId: "mcp_1", accounts: [] };
+    let isCommand = false;
     const env = { id: "e", name: "Umgebung", accounts: [{ id: null, label: "X_KEY", kind: "env", problem: null }], problem: null };
     const host = setupFakeHost({
       rpc: { listIntegrations: () => ({ ...view, servers: [...view.servers, login], services: [...view.services, env] }) },
       confirm: async () => true,
       request: (method: string, path: string) => {
-        if (path === "/api/integration/mcp_1") return { ok: true, status: 200, json: { data: { id: "mcp_1", name: "tor", methods: [{ id: "o", type: "oauth", label: "tor" }] } }, text: "" };
+        if (path === "/api/integration/mcp_1") return { ok: true, status: 200, json: { data: { id: "mcp_1", name: "tor", methods: [isCommand ? { id: "c", type: "command", label: "tor", command: ["x"] } : { id: "o", type: "oauth", label: "tor" }] } }, text: "" };
+        if (path.endsWith("/connect/command")) return { ok: true, status: 200, json: { data: { attemptID: "con_2", time: { expires: Date.now() + 60_000 } } }, text: "" };
         if (method === "POST" && path.endsWith("/connect/oauth")) return { ok: true, status: 200, json: { data: { attemptID: "con_1", url: "https://x.test/", instructions: "", mode: "auto", paste: true, time: { expires: Date.now() + 60_000 } } }, text: "" };
         return undefined;
       },
@@ -2555,6 +2557,8 @@ describe("integrations", () => {
     findButton(host, "Trennen").onPress();
     await flushPromises();
     expect(sent()).toEqual([["POST", "/api/experimental/mcp/wetter/disconnect", "local"], ["DELETE", "/api/credential/cred_1", "local"]]);
+    expect(host.requestCalls.every((call: any) => call.options.directory === "/tmp/work" && call.options.timeout === 30)).toBe(true);
+    expect(host.toasts.map((toast: any) => [toast.title, toast.description])).toEqual([["Ausgeschaltet", "wetter"], ["Getrennt", "OpenAI"]]);
     findButton(host, "Anmelden").onPress();
     await flushPromises();
     expect(host.externalUrls).toEqual(["https://x.test/"]);
@@ -2564,5 +2568,11 @@ describe("integrations", () => {
     await flushPromises();
     expect(texts(host)).not.toContain("tor wird verbunden …");
     expect(sent().at(-1)).toEqual(["DELETE", "/api/integration/mcp_1/connect/oauth/con_1", "local"]);
+    // A command has nothing to do with the browser (W272).
+    isCommand = true;
+    findButton(host, "Anmelden").onPress();
+    await flushPromises();
+    expect(texts(host)).toContain("Der Befehl läuft …");
+    expect(texts(host)).not.toContain("Bitte schließe die Anmeldung im Browser ab.");
   });
 });

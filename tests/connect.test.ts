@@ -152,3 +152,25 @@ it("deletes credentials only after confirmation", async () => {
   await yes.connector.disconnect("Dienst", { id: "cred_1", label: "Privat" }, "/w");
   expect(yes.calls("DELETE")).toEqual([["DELETE", "/api/credential/cred_1", undefined, "/w"]]);
 });
+
+it("uses existing credentials, and switches servers", async () => {
+  const w = setUp([{ id: "vorhanden", type: "external", label: "X" }]);
+  await w.connector.connect("a/b", "/w");
+  await w.connector.switchServer("mein server", true, "/w");
+  await w.connector.switchServer("mein server", false, "/w");
+  expect(w.calls("POST")).toEqual([
+    ["POST", "/api/integration/a%2Fb/connect/external", { methodID: "vorhanden" }, "/w"],
+    ["POST", "/api/experimental/mcp/mein%20server/connect", {}, "/w"],
+    ["POST", "/api/experimental/mcp/mein%20server/disconnect", {}, "/w"],
+  ]);
+  expect(w.calls("done").map(([, , title]) => title)).toEqual(["Connected", "Connecting …", "Switched off"]);
+});
+
+it("keeps tokens out of any error (W273)", async () => {
+  const w = setUp([oauth], { fail: (method) => method === "POST" && { ok: false, status: 500, json: { message: "GET https://x.test/a?token=abc failed" } } });
+  await expect(w.connector.switchServer("s", true, "/w")).rejects.toThrow("GET https://x.test/a failed");
+  const later = setUp([oauth], { status: () => ({ status: "failed", message: "Authorization: Bearer abc" }) });
+  await later.connector.connect("a/b", "/w");
+  await later.tick();
+  expect(later.calls("failed")[0][1]).toBe("Dienst was not connected: Authorization: Bearer …");
+});

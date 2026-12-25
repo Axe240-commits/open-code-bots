@@ -1,3 +1,4 @@
+import { withoutSecrets } from "../redact.js";
 import { t } from "./i18n.js";
 
 type Method = { type: string; id?: string; label?: string; command?: readonly string[]; form?: unknown };
@@ -43,7 +44,7 @@ export function createConnector(options: ConnectorOptions) {
     const answer = await options.request(method, target, body, directory);
     if (answer.ok) return answer.json?.data ?? answer.json;
     const message = String(answer.json?.message || answer.error || answer.text || t("Request failed ({{status}})", { status: answer.status }));
-    throw Object.assign(new Error(secret ? message.replaceAll(secret, "…") : message), { status: answer.status });
+    throw Object.assign(new Error(withoutSecrets(secret ? message.replaceAll(secret, "…") : message)), { status: answer.status });
   }
 
   function methodLabel(method: Method): string {
@@ -87,7 +88,7 @@ export function createConnector(options: ConnectorOptions) {
       attempt = null;
       options.changed();
       if (state?.status === "complete") options.done(current.directory, t("Connected"), current.service.name);
-      else options.failed(t("{{name}} was not connected: {{error}}", { name: current.service.name, error: state?.message || t("The time for signing in is over.") }));
+      else options.failed(t("{{name}} was not connected: {{error}}", { name: current.service.name, error: withoutSecrets(String(state?.message ?? "")) || t("The time for signing in is over.") }));
     }
   }
 

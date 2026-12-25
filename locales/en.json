@@ -337,6 +337,7 @@
   "The automation could not be resumed.": "The automation could not be resumed.",
   "The chat could not be checked: {{error}}": "The chat could not be checked: {{error}}",
   "The chat could not be opened.": "The chat could not be opened.",
+  "The command is running …": "The command is running …",
   "The connection to the events of OpenCode is interrupted. Runs may be missing or outdated, and limits may take effect later. It is being restored automatically.": "The connection to the events of OpenCode is interrupted. Runs may be missing or outdated, and limits may take effect later. It is being restored automatically.",
   "The file could not be saved": "The file could not be saved",
   "The file was not saved": "The file was not saved",

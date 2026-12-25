@@ -467,7 +467,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   const connector = createConnector({
-    request: (method, path, body, directory) => Server.RequestAsync(method, path, body, { server: "local", ...(directory ? { directory } : {}) }) as any,
+    request: (method, path, body, directory) => Server.RequestAsync(method, path, body, { server: "local", timeout: 30, ...(directory ? { directory } : {}) }) as any,
     openExternal: (url) => System.OpenExternal(url),
     select: (spec) => Dialog.SelectAsync(spec),
     prompt: (spec) => Dialog.PromptAsync(spec),
@@ -2342,7 +2342,7 @@ export default plugin.defineWindow((ctx) => {
     if (!attempt) return null;
     return ui.frame({ key: "attempt", w: "full", fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 6 }, [
       ui.text(t("Connecting {{name}} …", { name: attempt.service.name }), { size: 13, weight: "medium", wrap: true }),
-      ui.text(attempt.instructions || t("Please finish signing in in your browser."), { size: 12, color: "text-weak", wrap: true }),
+      ui.text(attempt.instructions || (attempt.kind === "command" ? t("The command is running …") : t("Please finish signing in in your browser.")), { size: 12, color: "text-weak", wrap: true }),
       ui.row({ w: "full", gap: 6, wrap: true }, [
         attempt.url ? ui.button({ text: t("Open browser again"), size: "small", variant: "neutral", onPress: () => connector.reopen() }) : null,
         attempt.takesCode ? connectButton("code", t("Enter code"), () => connector.enterCode()) : null,
