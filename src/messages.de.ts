@@ -966,4 +966,14 @@ export const MESSAGES_DE: Record<string, string> = {
   "The cron expression “{{cron}}” needs exactly 5 parts: minute, hour, day, month and weekday.": "Der Cron-Ausdruck „{{cron}}“ braucht genau 5 Teile: Minute, Stunde, Tag, Monat und Wochentag.",
   "The cron expression “{{cron}}” contains {{value}}, but only {{min}} to {{max}} is possible there.": "Der Cron-Ausdruck „{{cron}}“ enthält {{value}}, dort ist aber nur {{min}} bis {{max}} möglich.",
   "The cron expression “{{cron}}” names a day that never comes.": "Der Cron-Ausdruck „{{cron}}“ nennt einen Tag, den es nie gibt.",
+  "This backup comes from a newer version of the plugin. Please update the plugin first.":
+    "Diese Sicherung stammt aus einer neueren Version des Plugins. Bitte aktualisiere zuerst das Plugin.",
+  "The backup is damaged; nothing was imported.":
+    "Die Sicherung ist beschädigt; es wurde nichts importiert.",
+  "This file is not a backup.":
+    "Diese Datei ist keine Sicherung.",
+  "{{name}}: The working folder {{directory}} does not exist here. Please choose another one.":
+    "{{name}}: Den Arbeitsordner {{directory}} gibt es hier nicht. Bitte wähle einen anderen.",
+  "{{name}}: {{count}} members are missing.":
+    "{{name}}: Es fehlen {{count}} Mitglieder.",
 };

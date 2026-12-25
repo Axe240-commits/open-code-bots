@@ -41,6 +41,7 @@ Messages from the server part of the plugin follow the same setting; their Germa
 ### Agents
 
 - Create, edit, duplicate, delete, export and import agents (JSON)
+- One backup of everything: see [Data & privacy](#data--privacy)
 - 14 templates, including Repo Reviewer, Test Writer, Bug Hunter, Research Scout, Data Analyst, Release Planner and Team Lead
 - 18 animated avatars, or an emoji
 - Model (including thinking variant) and working folder per agent
@@ -134,6 +135,10 @@ Open the link on the phone, enable the plugin when OpenCode asks, open a chat an
 ## Data & privacy
 
 The plugin keeps its data in `~/.config/opencode/agent-sidebar/`: agents, teams, run history, memory, custom skills, team boards, and journals used to recover after a crash. Chats are stored by OpenCode itself; the plugin only keeps references to them, so a backup of this folder does not include chat contents.
+
+**Backup, or moving to another computer.** The import and export button above the list saves all agents and teams as one file, with instructions, memory, custom skills, routines, team boards and limits. Not included are chats, run history, today's usage, messages between team members and the credentials of services. The file is not encrypted, and memory and instructions may contain private things.
+
+Importing it only adds: agents and teams that are here already stay as they are, and you see beforehand what will be added. On another computer, importing the same file twice creates everything twice. Routines start switched off. If a working folder does not exist, you are told and can choose another one.
 
 The plugin needs no external service or account of its own. Your agents use the models configured in OpenCode, so content can be sent to those model providers.
 

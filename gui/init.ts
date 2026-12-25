@@ -34,6 +34,7 @@ import { templateGroups, type AgentTemplate } from "../src/templates.js";
 import type {
   AgentInput,
   AgentView,
+  BackupPreview,
   ConnectedAccount,
   CustomPermissions,
   CustomSkill,
@@ -48,6 +49,7 @@ import type {
   OpenRequest,
   PermissionDecision,
   PresetId,
+  RestoreResult,
   RoutineEntry,
   RoutineInput,
   RunInfo,
@@ -287,8 +289,9 @@ export default plugin.defineWindow((ctx) => {
     notify();
   }
 
-  async function rpcCall<T = any>(method: string, input: Record<string, unknown> = {}): Promise<T> {
-    const res = await Server.RpcAsync("agent-sidebar", method, { ...input, locale: localeId() }, { server: "local" });
+  /** `timeout` in seconds, for what may take longer than usual. */
+  async function rpcCall<T = any>(method: string, input: Record<string, unknown> = {}, timeout?: number): Promise<T> {
+    const res = await Server.RpcAsync("agent-sidebar", method, { ...input, locale: localeId() }, { server: "local", ...(timeout ? { timeout } : {}) });
     const body = res.json as any;
     const output = body && typeof body === "object" && "output" in body ? body.output : body;
     if (!res.ok) {
@@ -1454,11 +1457,59 @@ export default plugin.defineWindow((ctx) => {
     });
   }
 
-  async function importAgent() {
+  async function openTransferMenu() {
+    const picked = await Menu.OpenAsync({
+      anchorKey: "transfer",
+      label: t("Import and export"),
+      items: [
+        { id: "import", title: t("Import agent or backup …"), icon: "cloud-upload" },
+        ...(state.agents.length > 0 ? [{ id: "export", title: t("Save everything as a backup …"), icon: "download" } as MenuEntry] : []),
+      ],
+    });
+    if (picked === "import") await importFile();
+    else if (picked === "export") {
+      await withBusy("transfer", async () => {
+        const { filename, data } = await rpcCall<{ filename: string; data: string }>("exportAll", {}, 300);
+        if (await Workspace.SaveFileAsAsync(filename, data)) toast(t("Backup saved"), filename, "success");
+      });
+    }
+  }
+
+  async function importBackup(path: string, { agents, teams, known, doubled }: BackupPreview) {
+    if (agents.length + teams.length === 0) return toast(t("Nothing to import"), t("Everything in this backup is already here."));
+    const isConfirmed = await Dialog.ConfirmAsync({
+      title: t("Import this backup?"),
+      body: [
+        agents.length > 0 ? t("New agents: {{names}}.", { names: agents.join(", ") }) : "",
+        teams.length > 0 ? t("New teams: {{names}}.", { names: teams.join(", ") }) : "",
+        known.length > 0 ? t("Already here and left as they are: {{names}}.", { names: known.join(", ") }) : "",
+        doubled.length > 0 ? t("These names will then exist twice: {{names}}.", { names: doubled.join(", ") }) : "",
+        t("Routines start switched off."),
+      ].filter(Boolean).join("\n\n"),
+      confirmLabel: t("Import"),
+    });
+    if (!isConfirmed) return;
+    await withBusy("transfer", async () => {
+      let result: RestoreResult;
+      try {
+        result = await rpcCall<RestoreResult>("importAll", { path }, 300);
+      } finally {
+        // Also after an interruption: some of it may be here already.
+        await refresh(false);
+      }
+      const done = t("Agents: {{agents}}, teams: {{teams}}", { agents: result.agents, teams: result.teams });
+      if (result.problems.length > 0) throw new Error([t("The backup was imported with problems."), done, ...result.problems].join("\n"));
+      toast(t("Backup imported"), done, "success");
+    });
+  }
+
+  async function importFile() {
     state.error = null;
     try {
-      const picked = await Workspace.PickFileAsync({ title: t("Import agent file"), extensions: ["json"] });
+      const picked = await Workspace.PickFileAsync({ title: t("Import agent or backup …"), extensions: ["json"] });
       if (!picked || picked.length === 0) return;
+      const preview = await rpcCall<BackupPreview>("previewImport", { path: picked[0] });
+      if (preview.isBackup) return await importBackup(picked[0]!, preview);
       const created = await rpcCall<AgentView>("importFile", { path: picked[0] });
       await refresh(false);
       toastSaved(t("Agent imported"), created);
@@ -2425,7 +2476,7 @@ export default plugin.defineWindow((ctx) => {
     const badge = attention() || (running > 0 ? String(running) : "");
     const headActions: UiNode[] = [];
     if (state.tab === "agents") {
-      headActions.push(ui.iconButton({ icon: "cloud-upload", label: t("Import agent"), variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));
+      headActions.push(ui.iconButton({ key: "transfer", icon: "cloud-upload", label: t("Import and export"), variant: "ghost-muted", size: "small", disabled: !!state.busyId, onPress: () => void openTransferMenu() }));
     }
     headActions.push(ui.iconButton({ icon: "mcp", label: t("Integrations"), variant: "ghost-muted", size: "small", onPress: () => openIntegrations() }));
     headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => { void refresh(true); loadControl(); } }));

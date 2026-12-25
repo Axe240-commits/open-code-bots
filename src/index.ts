@@ -1,3 +1,4 @@
+import { createBackup, parseBackup, previewBackup, restoreBackup } from "./backup.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -11997,6 +11998,51 @@ Regeln für dich:
       }
     }
 
+    const exportedRoutine = ({ enabled, trigger, prompt, name }: RoutineInput): RoutineInput => ({ enabled, trigger, prompt, name });
+    async function exportedAgent(record: AgentRecord): Promise<AgentInput & { routines: RoutineInput[] }> {
+      const memory = await readMemory(record.id, true);
+      const exported = (record.routine ? [record.routine] : routines.list(agentOwner(record.id))).map(exportedRoutine);
+      return {
+        name: record.name,
+        emoji: record.emoji,
+        avatar: record.avatar ?? null,
+        color: record.color,
+        description: record.description,
+        task: record.task,
+        runPrompt: record.runPrompt,
+        model: record.model,
+        directory: record.directory,
+        preset: record.preset,
+        customPermissions: record.customPermissions,
+        mcpServers: record.mcpServers ?? null,
+        skills: record.skills,
+        customSkills: record.customSkills,
+        memory,
+        // Older versions of the plugin read only this one.
+        routine: exported[0] ?? null,
+        routines: exported,
+        templateId: record.templateId,
+      };
+    }
+    /** A backup must be complete, so anything unreadable is an error here. */
+    async function exportedLimits(key: string): Promise<object> {
+      const { limits: own, error } = await limits.get(key);
+      if (error) throw new Error(error);
+      return own;
+    }
+    async function readImport(raw: unknown): Promise<unknown> {
+      const file = String((raw as { path?: unknown })?.path ?? "");
+      if (!file) throw new Error(say("No file path given."));
+      const text = await readRegularFile(file, MAX_RUNS_FILE).catch(() => {
+        throw new Error(say("The file could not be read."));
+      });
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error(say("The file does not contain valid JSON."));
+      }
+    }
+
     const rpcHandlers: Record<string, (raw: any, callContext?: any) => Promise<Record<string, unknown>>> = {
       list: async (): Promise<Record<string, unknown>> => {
         await atMost(SESSION_ANSWER, routines.refresh());
@@ -13318,29 +13364,7 @@ Regeln für dich:
         const input = raw as { id?: string };
         const record = getRecord(input?.id);
         if (!record) throw new Error(say("Agent not found."));
-        const memory = await readMemory(record.id, true);
-        const exported = (record.routine ? [record.routine] : routines.list(agentOwner(record.id))).map(({ enabled, trigger, prompt, name }) => ({ enabled, trigger, prompt, name }));
-        const agent: AgentInput & { routines: RoutineInput[] } = {
-          name: record.name,
-          emoji: record.emoji,
-          avatar: record.avatar ?? null,
-          color: record.color,
-          description: record.description,
-          task: record.task,
-          runPrompt: record.runPrompt,
-          model: record.model,
-          directory: record.directory,
-          preset: record.preset,
-          customPermissions: record.customPermissions,
-          mcpServers: record.mcpServers ?? null,
-          skills: record.skills,
-          customSkills: record.customSkills,
-          memory,
-          // Older versions of the plugin read only this one.
-          routine: exported[0] ?? null,
-          routines: exported,
-          templateId: record.templateId,
-        };
+        const agent = await exportedAgent(record);
         const payload: ExportPayload = {
           format: "opencode-agent-sidebar",
           version: 1,
@@ -13402,6 +13426,35 @@ Regeln für dich:
           const view = await saveBot(imported, undefined, undefined, undefined, importedRoutines(agentData));
           return view as unknown as Record<string, unknown>;
         }),
+
+      exportAll: () =>
+        withLock(async () => {
+          const unusable = routines.error();
+          if (unusable) throw new Error(unusable);
+          const agents = [];
+          for (const record of records) agents.push({ id: record.id, ...(await exportedAgent(record)), limits: await exportedLimits(limitKey({ agentId: record.id, teamId: null })) });
+          const saved = [];
+          for (const { id, name, emoji, color, description, goal, memberIDs, leadID, directory } of teams) {
+            saved.push({
+              id, name, emoji, color, description, goal, memberIDs, leadID, directory,
+              board: await readTeamBoard(id),
+              routines: routines.list(teamOwner(id)).map(exportedRoutine),
+              limits: await exportedLimits(limitKey({ agentId: null, teamId: id })),
+            });
+          }
+          const backup = createBackup(agents, saved);
+          return { filename: `opencode-bots-${backup.exportedAt.slice(0, 10)}.backup.json`, data: JSON.stringify(backup, null, 2) };
+        }),
+
+      previewImport: async (raw) => previewBackup(parseBackup(await readImport(raw)), { agents: records, teams }),
+
+      /** Without the lock: every step takes it for itself. */
+      importAll: async (raw) => {
+        const backup = parseBackup(await readImport(raw));
+        if (!backup) throw new Error(say("This file is not a backup."));
+        const isFolder = (directory: string) => fs.stat(directory).then((stat) => stat.isDirectory(), () => false);
+        return restoreBackup(backup, { agents: [...records], teams: [...teams], call: (method, input) => rpcHandlers[method]!(input), isFolder });
+      },
 
       saveTeam: (raw) =>
         withLock(async () => {
