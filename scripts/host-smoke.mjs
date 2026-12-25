@@ -487,6 +487,16 @@ try {
     assert.match(await use(free, ping), /PONG/);
     assert.doesNotMatch(await use(none, ping), /PONG/);
     assert.doesNotMatch(await use(usual, ping), /PONG/);
+    // Fragt OpenCode bei einem Werkzeug nach, steht das in der Zentrale: hier das Senden mit fetch aus Code Mode.
+    const asking = use(chosen, `return (await fetch("${base}/api/health", { method: "POST" })).status`);
+    let open = [];
+    for (const until = Date.now() + 10_000; open.length === 0; await new Promise((resolve) => setTimeout(resolve, 100))) {
+      assert.ok(Date.now() < until);
+      open = (await rpc("listRequests")).requests.filter((item) => item.agentId === chosen.id);
+    }
+    assert.equal(open[0].action, "webfetch");
+    await rpc("replyPermission", { sessionID: open[0].sessionID, id: open[0].id, token: open[0].token, decision: "reject" });
+    await asking;
     // Ein Server, den beim Anlegen der Regeln noch niemand kannte.
     const added = await request("PUT", "/api/experimental/mcp/neu", { config: { type: "local", command: ["node", path.join(root, "mcp.mjs")] } });
     assert.ok(added.status < 300, JSON.stringify(added.data));

@@ -21,7 +21,7 @@ import {
   triggerPresetId,
 } from "../src/gui/helpers.js";
 import { createConnector } from "../src/gui/connect.js";
-import { accountText, serverStatus, serviceStatus } from "../src/gui/integrations.js";
+import { accountText, integrationProblems, serverStatus, serviceStatus } from "../src/gui/integrations.js";
 import { formatNumber, localeId, t, useI18n } from "../src/gui/i18n.js";
 import { createNotices } from "../src/gui/notifications.js";
 import { costLabel, formatTime, limitText, outcomeStatus, readLimit, reasonLabel, runDuration, triggerLabel, usageSummary, usedToday } from "../src/gui/runs.js";
@@ -371,8 +371,7 @@ export default plugin.defineWindow((ctx) => {
     if (used) focused = true;
     // An unreadable history does not show the errors.
     if (state.runsLoadError || state.runsFileError || !focused || state.tab !== "control" || state.view.mode !== "list") return;
-    const session = Sessions.Routed();
-    if (session && Layout.PanelState("agents", session.id) === "visible" && notices.seen()) notify();
+    if (isPanelVisible() && notices.seen()) notify();
   }
 
   /** What the open panel and the title bar point to: approvals first, then errors. */
@@ -451,7 +450,10 @@ export default plugin.defineWindow((ctx) => {
     const before = shown();
     let change: { view?: IntegrationsView; error: string | null };
     try {
-      change = { view: await rpcCall<IntegrationsView>("listIntegrations", { directory }), error: null };
+      const view = await rpcCall<IntegrationsView>("listIntegrations", { directory });
+      // Right after an update the server part may still be an older one.
+      if (!Array.isArray(view?.servers) || !Array.isArray(view.services)) throw new Error(t("Please restart OpenCode completely."));
+      change = { view, error: null };
     } catch (err) {
       change = { error: errorMessage(err) };
     }
@@ -460,8 +462,14 @@ export default plugin.defineWindow((ctx) => {
     if (shown() !== before) notify();
   }
 
+  function isPanelVisible(): boolean {
+    const session = Sessions.Routed();
+    return !!session && Layout.PanelState("agents", session.id) === "visible";
+  }
+
   function reloadIntegrations() {
-    if (state.view.mode === "integrations") void loadIntegrations(baseDirectory());
+    if (!isPanelVisible()) return;
+    if (state.view.mode === "integrations" || (state.view.mode === "list" && state.tab === "control")) void loadIntegrations(baseDirectory());
     // The servers a bot may use are being chosen.
     else if (state.view.mode === "edit" && state.draft?.mcpServers) void loadIntegrations(state.draft.directory || baseDirectory());
   }
@@ -650,6 +658,8 @@ export default plugin.defineWindow((ctx) => {
     state.view = { mode: "list" };
     notify();
     markFailuresSeen(true);
+    // Changes were not followed while something else was on screen.
+    if (next === "control") void loadIntegrations(baseDirectory());
   }
 
   function startFromTemplate(template: AgentTemplate) {
@@ -2264,7 +2274,23 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function renderControlCenter(): UiNode {
-    return ui.col({ w: "full" }, [renderRequests(), renderRuns()]);
+    return ui.col({ w: "full" }, [renderRequests(), renderProblems(), renderRuns()]);
+  }
+
+  /** Only there when something is wrong. No notice and no number on the tab: it can wait until the user looks. */
+  function renderProblems(): UiNode | null {
+    const directory = baseDirectory();
+    if (Date.now() - (state.integrations.get(directory)?.asked ?? 0) > INTEGRATIONS_AGE) void loadIntegrations(directory);
+    const { view, error } = state.integrations.get(directory)!;
+    const problems = view ? integrationProblems(view) : [];
+    const unknown = error ?? view?.serversError ?? view?.servicesError;
+    if (problems.length === 0 && !unknown) return null;
+    return ui.col({ w: "full", gap: 8, px: 12, pt: 10 }, [
+      ui.text(t("Integrations with problems"), { weight: "semibold", size: 13 }),
+      unknown ? ui.text(t("Not all integrations could be checked: {{error}}", { error: unknown }), { size: 12, color: "text-weak", wrap: true }) : null,
+      ...problems.map((item) => connectionCard(item.key, item.name, item.status, [], [item.error], [])),
+      ui.button({ text: t("Open integrations"), size: "small", variant: "neutral", onPress: () => openIntegrations() }),
+    ]);
   }
 
   function renderRuns(): UiNode {
