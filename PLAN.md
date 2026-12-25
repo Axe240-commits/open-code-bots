@@ -375,7 +375,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [ ] Performance-Budgets: Startzeit, Polling, große Listen, Speicherverbrauch.
 - [ ] E2E-/Praxis-Testplan für macOS, Windows und Linux.
 - [ ] Installer/Paketierung, Auto-Update, Rollback; Code-Signing/Notarisierung prüfen.
-- [ ] Nutzerhandbuch, Troubleshooting, FAQ, Changelog, Beispiel-Setups. Fertig: `docs/TROUBLESHOOTING.md` (auch deutsch) und `CHANGELOG.md`. Offen: Handbuch und Beispiel-Setups.
+- [ ] Nutzerhandbuch, Troubleshooting, FAQ, Changelog, Beispiel-Setups. Fertig: `docs/TROUBLESHOOTING.md` (auch deutsch) und `CHANGELOG.md`. Offen: Handbuch, FAQ und Beispiel-Setups.
 - [x] Lizenz und Haftung (MIT, `LICENSE`), Datenschutz (README) und Drittanbieter-Lizenzen (`docs/THIRD-PARTY.md`) klären. Bei einem Installer müssen die Lizenztexte der Pakete mit hinein.
 - [ ] Beta-Kennzeichnung für nicht vollständig polierte Bereiche.
 

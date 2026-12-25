@@ -8,8 +8,8 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 - Agents with their own role, model, working folder, skills, memory, permissions and permanent chat, and teams with a lead, a shared board and delegation
 - English and German interface and messages, following the language of OpenCode
-- Control center: open approvals to answer, running and latest runs with outcome, duration and usage, and the reason for errors
-- Limits for tokens, money and runs, per run and per day
+- Control center: open approvals to answer, running and latest runs with outcome, duration and usage, the reason for errors, and integrations with problems
+- Limits for tokens and money, per run and per day, and for the number of runs per day
 - Several routines per agent and per team, by schedule, interval or changed files
 - Integrations: state of MCP servers and services, connecting and disconnecting them, and a choice of MCP servers per agent
 - One backup of all agents and teams, to restore them or move to another computer

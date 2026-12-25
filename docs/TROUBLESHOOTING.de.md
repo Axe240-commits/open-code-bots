@@ -18,7 +18,7 @@ In der Titelleiste fehlt der Knopf **Agents**.
 
 > Ein anderer OpenCode-Prozess verwaltet die Bots bereits. Bitte dort weiterarbeiten oder ihn beenden und es erneut versuchen.
 
-Zwei OpenCode-Server nutzen dieselben Daten, zum Beispiel die App und `opencode serve` in einem Terminal. Beende einen davon und drücke **Aktualisieren**.
+Zwei OpenCode-Server nutzen dieselben Daten, zum Beispiel die App und `opencode serve` in einem Terminal. Beende einen davon und drücke **Erneut laden**.
 
 > Die Bots konnten nicht gestartet werden. Bitte OpenCode vollständig neu starten.
 
@@ -60,10 +60,19 @@ Das Plugin wurde unterbrochen, während es mehrere Dinge zugleich änderte, und 
 
 Öffne **Integrationen**; der Grund steht beim Eintrag.
 
-- **Anmeldung nötig:** Drücke **Anmelden**. Erreicht der Browser deinen Rechner nicht, nutze **Code eingeben**.
-- **Fehler:** Drücke **Erneut versuchen**. Bleibt er, prüfe Befehl oder Adresse in der Konfiguration von OpenCode.
-- **Hier eingeschaltet, später wieder aus:** Das gilt nur bis zum nächsten Start von OpenCode. Dauerhaft änderst du es in der Konfiguration von OpenCode.
-- **Der Dienst braucht weitere Angaben:** Das unterstützt das Plugin noch nicht. Verbinde ihn in den Einstellungen von OpenCode.
+Bei einem **MCP-Server**:
+
+- **Er braucht eine Anmeldung:** Drücke **Anmelden**. Fehlt dieser Knopf, drücke **Erneut versuchen** oder trage die Zugangsdaten in der Konfiguration von OpenCode ein.
+- **Er zeigt einen Fehler:** Drücke **Erneut versuchen**. Bleibt der Fehler, prüfe Befehl oder Adresse in der Konfiguration von OpenCode.
+- **Er wurde hier eingeschaltet und ist später wieder aus:** Das gilt nur bis zum nächsten Start von OpenCode. Dauerhaft änderst du es in der Konfiguration von OpenCode.
+
+Bei einem **Dienst** drückst du **Neu anmelden**. Das ist bei jedem Problem mit seinem Konto der einzige Knopf dafür.
+
+Erreicht der Browser beim Anmelden deinen Rechner nicht, nutze **Code eingeben**, falls es angeboten wird.
+
+> … braucht zum Verbinden weitere Angaben. Bitte mach das in den Einstellungen von OpenCode.
+
+Dieser Dienst verlangt mehr als einen Schlüssel oder eine Anmeldung. Das unterstützt das Plugin noch nicht.
 
 ## Benachrichtigungen fehlen
 

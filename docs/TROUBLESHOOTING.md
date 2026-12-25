@@ -18,7 +18,7 @@ There is no **Agents** button in the title bar.
 
 > Another OpenCode process is already managing the bots. Please continue there, or quit it and try again.
 
-Two OpenCode servers use the same data, for example the app and `opencode serve` in a terminal. Quit one of them, then press **Refresh**.
+Two OpenCode servers use the same data, for example the app and `opencode serve` in a terminal. Quit one of them, then press **Reload**.
 
 > The bots could not be started. Please restart OpenCode completely.
 
@@ -68,9 +68,15 @@ Give the agent a working folder of its own.
 
 Open **Integrations**; the reason is next to the entry.
 
-- **Sign-in needed:** press **Sign in**. If the browser cannot reach your computer, use **Enter code**.
-- **Error:** press **Try again**. If it stays, check the command or address in the configuration of OpenCode.
-- **Switched on here, but off again later:** this lasts only until OpenCode restarts. Change it permanently in the configuration of OpenCode.
+For an **MCP server**:
+
+- **It needs a sign-in:** press **Sign in**. Without that button, press **Try again**, or enter the credentials in the configuration of OpenCode.
+- **It shows an error:** press **Try again**. If the error stays, check the command or address in the configuration of OpenCode.
+- **It was switched on here and is off again later:** this lasts only until OpenCode restarts. Change it permanently in the configuration of OpenCode.
+
+For a **service**, press **Sign in again**. Whatever is wrong with its account, this is the button that repairs it.
+
+If the browser cannot reach your computer while you sign in, use **Enter code** if it is offered.
 
 > … needs more details to connect. Please do that in the settings of OpenCode.
 

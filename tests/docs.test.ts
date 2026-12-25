@@ -29,3 +29,14 @@ it("has no links to files or headings that do not exist", () => {
   }
   expect(broken).toEqual([]);
 });
+
+it.each([
+  ["docs/TROUBLESHOOTING.md", "locales/en.json", ["English", "Restarting completely", "MCP server", "service"]],
+  ["docs/TROUBLESHOOTING.de.md", "locales/de.json", ["Deutsch", "Agents", "Vollständig neu starten", "MCP-Server", "Dienst"]],
+])("%s names only buttons that exist", (file, locale, others) => {
+  const texts = Object.values(JSON.parse(read(locale)) as Record<string, string>);
+  // Whole sentences and headings of a list end with a mark; a path through menus belongs to OpenCode.
+  const names = [...read(file).matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1]!).filter((name) => !/[.:]$|→/.test(name) && !others.includes(name));
+  expect(names.length).toBeGreaterThan(5);
+  expect(names.filter((name) => !texts.includes(name))).toEqual([]);
+});
