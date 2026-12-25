@@ -368,7 +368,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 **Ziel:** Aus dem funktionsfähigen System wird ein benutzbares, installierbares Produkt.
 
-- [x] Designsystem und konsistente Komponenten für alle Ansichten (`gui/parts.ts`, `docs/DESIGN.md`; ein Test lehnt Sonderfälle ab).
+- [x] Designsystem und konsistente Komponenten für alle Ansichten (`gui/parts.ts`, `docs/DESIGN.md`; ein Test lehnt eigene Karten, Hinweise und Textfarben ab).
 - [x] Onboarding: geführter Einstieg im Plugin vom ersten Klick bis zum Chat. Im Browser sind es zwei Klicks bis zum Chat des ersten Agenten; mit einem neuen Nutzer samt Installation ist die Zeit nicht gemessen.
 - [x] Leere, ladende, fehlerhafte und Offline-Zustände für alle Kernansichten. Am Code durchgesehen: Agenten, Teams, Zentrale, Integrationen, Routinen und Team-Board. Ergänzt wurde der Hinweis auf veraltete Listen, wenn OpenCode nicht antwortet, und die Meldung bei unlesbarer `routines.json`. Editoren und Team-Board zeigen eine fehlende Verbindung erst beim Laden oder Speichern.
 - [ ] Tastaturbedienung und Barrierefreiheit der Kernabläufe. In der Weboberfläche gemessen (`docs/OPENCODE-API.md`): Agentenliste, Agenten- und Team-Editor sind mit Tab vollständig erreichbar, Felder und Knöpfe haben Namen, nach „Zurück“ und „Abbrechen“ kehrt der Fokus bei bestehenden Einträgen zurück. Ebenso bei neuen Einträgen, nach „Speichern“ und „Löschen“. Kontraste der Texte gemessen und auf mindestens 4,5:1 gebracht (Standardthema). Zentrale und Integrationen ebenso geprüft. Offen: Probe mit einem echten Screenreader und in der Desktop-App.

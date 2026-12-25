@@ -175,36 +175,42 @@ export default plugin.defineWindow((ctx) => {
   const System = ctx.GetService("System");
 
   // Host-owned text fields. Their order is fixed so the host restores them across a hot reload.
-  const agentNameEd = ctx.CreateEditor("");
-  const agentEmojiEd = ctx.CreateEditor("🤖");
-  const agentDescEd = ctx.CreateEditor("");
-  const agentTaskEd = ctx.CreateEditor("");
-  const agentRunPromptEd = ctx.CreateEditor("");
-  const agentDirectoryEd = ctx.CreateEditor("");
-  const agentMemoryEd = ctx.CreateEditor("");
-  const routinePromptEd = ctx.CreateEditor("");
-  const routineCronEd = ctx.CreateEditor("0 9 * * *");
-  const routineEveryEd = ctx.CreateEditor("1 hour");
-  const teamNameEd = ctx.CreateEditor("");
-  const teamEmojiEd = ctx.CreateEditor("👥");
-  const teamDescEd = ctx.CreateEditor("");
-  const teamGoalEd = ctx.CreateEditor("");
-  const teamDirectoryEd = ctx.CreateEditor("");
-  const boardEd = ctx.CreateEditor("");
-  const skillNameEd = ctx.CreateEditor("");
-  const skillIdEd = ctx.CreateEditor("");
-  const skillDescEd = ctx.CreateEditor("");
-  const skillContentEd = ctx.CreateEditor("");
+  const editors: ReturnType<typeof ctx.CreateEditor>[] = [];
+  const createEditor: typeof ctx.CreateEditor = (...args) => {
+    const editor = ctx.CreateEditor(...args);
+    editors.push(editor);
+    return editor;
+  };
+  const agentNameEd = createEditor("");
+  const agentEmojiEd = createEditor("🤖");
+  const agentDescEd = createEditor("");
+  const agentTaskEd = createEditor("");
+  const agentRunPromptEd = createEditor("");
+  const agentDirectoryEd = createEditor("");
+  const agentMemoryEd = createEditor("");
+  const routinePromptEd = createEditor("");
+  const routineCronEd = createEditor("0 9 * * *");
+  const routineEveryEd = createEditor("1 hour");
+  const teamNameEd = createEditor("");
+  const teamEmojiEd = createEditor("👥");
+  const teamDescEd = createEditor("");
+  const teamGoalEd = createEditor("");
+  const teamDirectoryEd = createEditor("");
+  const boardEd = createEditor("");
+  const skillNameEd = createEditor("");
+  const skillIdEd = createEditor("");
+  const skillDescEd = createEditor("");
+  const skillContentEd = createEditor("");
   const limitEds: Record<LimitKind, ReturnType<typeof ctx.CreateEditor>> = {
-    runTokens: ctx.CreateEditor(""),
-    dayTokens: ctx.CreateEditor(""),
-    runCost: ctx.CreateEditor(""),
-    dayCost: ctx.CreateEditor(""),
-    dayRuns: ctx.CreateEditor(""),
+    runTokens: createEditor(""),
+    dayTokens: createEditor(""),
+    runCost: createEditor(""),
+    dayCost: createEditor(""),
+    dayRuns: createEditor(""),
   };
   /** One pattern per line. */
-  const routineFilesEd = ctx.CreateEditor("");
-  const routineNameEd = ctx.CreateEditor("");
+  const routineFilesEd = createEditor("");
+  const routineNameEd = createEditor("");
   /** Limits of the bot or team in the editor; they are saved on their own. */
   let limitsShown: { target: { agentId: string } | { teamId: string }; view: LimitsView | null; error: string | null; saving: boolean } | null = null;
 
@@ -1962,18 +1968,18 @@ export default plugin.defineWindow((ctx) => {
   /** Routines of an agent that is not saved yet have no id. */
   const newRoutineKey = (index: number) => cardKey(`new-${index}`);
 
-  /** Save and Delete lose the keyboard, because OpenCode takes it from a button that is disabled. Whoever has moved on to the chat stays there. */
+  /** Save and Delete lose the keyboard, because OpenCode takes it from a button that is disabled. Whoever is writing in the meantime, in the chat or in a field, stays there. */
   function continueAt(key: string) {
-    // Not `RegionFocused`: it says no as soon as the disabled button has lost the keyboard, so with every slow answer.
+    // Not `RegionFocused`: once the disabled button has lost the keyboard, it says sometimes yes and sometimes no.
     const session = Sessions.Routed();
-    if (session && Layout.PanelState("agents", session.id) === "visible" && !Composer.Focused()) Layout.Focus(key);
+    if (session && Layout.PanelState("agents", session.id) === "visible" && !Composer.Focused() && !editors.some((editor) => editor.Focused())) Layout.Focus(key);
   }
 
   /** For a button that stays where it is: it can only take the keyboard once it is drawn as enabled again. */
-  async function continueAfter(work: Promise<void>, key: string) {
+  async function continueAfter(work: Promise<void>, key: string | (() => string)) {
     await work;
     await task.wait(0.1);
-    continueAt(key);
+    continueAt(typeof key === "string" ? key : key());
   }
 
   /** After an entry is gone: the one that took its place, or else the button for a new one. */
@@ -2456,14 +2462,20 @@ export default plugin.defineWindow((ctx) => {
   }
 
   /** One thing at a time: most of these ask OpenCode or the user something. */
-  function connectButton(key: string, text: string, work: () => Promise<void>): UiNode {
-    return ui.button({ key, text, size: "small", variant: "neutral", disabled: !!state.busyId, onPress: () => void continueAfter(withBusy(key, work), key) });
+  function connectButton(key: string, text: string, work: () => Promise<void>, back: string | (() => string) = key): UiNode {
+    return ui.button({ key, text, size: "small", variant: "neutral", disabled: !!state.busyId, onPress: () => void continueAfter(withBusy(key, work), back) });
   }
 
-  function disconnectButtons(name: string, accounts: ConnectedAccount[], directory: string): UiNode[] {
+  /** The first button of its card, or the one for connecting when nothing is left to press there. */
+  const serviceKey = (id: string, directory: string) => () => {
+    const item = state.integrations.get(directory)?.view?.services.find((service) => service.id === id);
+    return item && (serviceStatus(item).kind === "needs" || item.accounts.some((account) => account.id)) ? `service:${id}` : "connect";
+  };
+
+  function disconnectButtons(name: string, accounts: ConnectedAccount[], directory: string, back: string | (() => string)): UiNode[] {
     return accounts.flatMap((account) =>
       account.id
-        ? [connectButton(`off:${account.id}`, accounts.length > 1 ? t("Disconnect {{name}}", { name: account.label }) : t("Disconnect"), () => connector.disconnect(name, { id: account.id!, label: account.label }, directory))]
+        ? [connectButton(`off:${account.id}`, accounts.length > 1 ? t("Disconnect {{name}}", { name: account.label }) : t("Disconnect"), () => connector.disconnect(name, { id: account.id!, label: account.label }, directory), back)]
         : [],
     );
   }
@@ -2472,11 +2484,11 @@ export default plugin.defineWindow((ctx) => {
     const { name, status, integrationId } = item;
     const set = (text: string, isOn: boolean) => connectButton(`server:${name}`, text, () => connector.switchServer(name, isOn, directory));
     return [
-      ...(status === "needs_auth" && integrationId ? [connectButton(`sign-in:${name}`, t("Sign in"), () => connector.connect(integrationId, directory))] : []),
+      ...(status === "needs_auth" && integrationId ? [connectButton(`sign-in:${name}`, t("Sign in"), () => connector.connect(integrationId, directory), `mcp:${name}`)] : []),
       ...(status === "failed" || status === "needs_auth" ? [set(t("Try again"), true)] : []),
       ...(status === "disabled" ? [set(t("Switch on"), true)] : []),
       ...(status === "connected" ? [set(t("Switch off"), false)] : []),
-      ...disconnectButtons(name, item.accounts, directory),
+      ...disconnectButtons(name, item.accounts, directory, `mcp:${name}`),
     ];
   }
 
@@ -2519,8 +2531,8 @@ export default plugin.defineWindow((ctx) => {
               view.servicesError ? errorBanner(t("The services could not be loaded: {{error}}", { error: view.servicesError })) : null,
               ...view.services.map((item) =>
                 connectionCard(`service:${item.id}`, item.name, serviceStatus(item), item.accounts.map(accountText), [item.problem, ...item.accounts.map((account) => account.problem)], [
-                  ...(serviceStatus(item).kind === "needs" ? [connectButton(`again:${item.id}`, t("Sign in again"), () => connector.connect(item.id, directory))] : []),
-                  ...disconnectButtons(item.name, item.accounts, directory),
+                  ...(serviceStatus(item).kind === "needs" ? [connectButton(`again:${item.id}`, t("Sign in again"), () => connector.connect(item.id, directory), serviceKey(item.id, directory))] : []),
+                  ...disconnectButtons(item.name, item.accounts, directory, serviceKey(item.id, directory)),
                 ]),
               ),
               view.services.length === 0 && !view.servicesError ? para(t("No services are connected.")) : null,

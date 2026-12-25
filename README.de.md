@@ -279,6 +279,7 @@ Es werden keine externen Dienste oder Konten benötigt, um das Plugin zu betreib
 index.ts                 Plugin-Einstieg → src/index.ts (Server-Teil via package.json exports ".")
 package.json             exports: "." → src/index.ts, "./gui-experimental" → plugin.toml
 plugin.toml              Psychoscript-GUI-Manifest (OpenCode Desktop, Vertrag 1.23, Capabilities)
+gui/parts.ts             Bausteine der Oberfläche (docs/DESIGN.md)
 gui/init.ts              GUI-Einstieg (Fenster-Hälfte, Panel/Commands/Menü/Dialog, Zero-Build)
 icons/                   eigene animierte SVG-Avatare (avatar-*.svg)
 src/index.ts             Server-Teil (Storage, Skills/Tools, RPC, Automations, Sessions)

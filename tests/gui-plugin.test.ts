@@ -134,6 +134,8 @@ function makeEditor(initial = "", editors?: FakeEditor[]): FakeEditor {
 
 type FakeRpcHandler = (input: any) => any | Promise<any>;
 type FakeHostOptions = {
+  /** Whether the user is writing in a field of the panel. */
+  typing?: () => boolean;
   /** Whether the user is writing in the chat. */
   writing?: boolean;
   locale?: string;
@@ -245,7 +247,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
       Wait: makeSignal().Wait,
     }),
     FocusChanged: { Connect: (callback: (inFront: boolean) => void) => focusCallbacks.push(callback) },
-    CreateEditor: (initial = "") => makeEditor(initial, editors),
+    CreateEditor: (initial = "") => ({ ...makeEditor(initial, editors), Focused: () => !!options.typing?.() }),
     BindHotState: () => undefined,
     GetService: (name: string) => {
       if (name === "I18n") return i18n;
@@ -1439,9 +1441,13 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     const alpha = agent("a", "Anna");
     alpha.routines = [entry()];
     const server = (name: string, status: string) => ({ name, title: null, status, error: null, integrationId: null, accounts: [] });
+    let typing = false;
+    let services = [{ id: "openai", name: "OpenAI", problem: null, accounts: [{ id: "cred_1", label: "privat", problem: null }] }];
     const host = setupFakeHost({
       agents: [alpha],
-      rpc: { get: () => alpha, listIntegrations: () => ({ servers: [server("eins", "connected"), server("zwei", "connected")], serversError: null, services: [], servicesError: null, available: 0 }) },
+      typing: () => typing,
+      confirm: async () => true,
+      rpc: { get: () => alpha, listIntegrations: () => ({ servers: [server("eins", "connected"), server("zwei", "connected")], serversError: null, services, servicesError: null, available: 0 }) },
       request: () => ({ ok: true, status: 200, json: {}, text: "" }),
     } as any);
     installTaskStub();
@@ -1454,10 +1460,16 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     findButton(host, "Integrationen").onPress();
     await flushPromises();
     const groups = collect(host.panels[0].render(host.view, host.props)).filter((node) => node.args?.[0]?.role === "group").map((node) => node.args[0].label);
-    expect(groups).toEqual(["eins", "zwei"]);
+    expect(groups).toEqual(["eins", "zwei", "OpenAI"]);
     findButton(host, "Ausschalten").onPress();
     await flushPromises(8);
     expect(target()).toBe("server:eins");
+    // The service and its buttons are gone afterwards.
+    const disconnect = findButton(host, "Trennen");
+    services = [];
+    disconnect.onPress();
+    await flushPromises(12);
+    expect(target()).toBe("connect");
     findButton(host, "Zurück").onPress();
     await flushPromises();
     findButton(host, "Details").onPress();
@@ -1465,6 +1477,12 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     findButton(host, "Pausieren").onPress();
     await flushPromises(8);
     expect(target()).toBe("edit-routine-1");
+    // Whoever writes in a field in the meantime stays there (W298).
+    const before = host.dialogCalls.length;
+    typing = true;
+    findButton(host, "Pausieren").onPress();
+    await flushPromises(8);
+    expect(host.dialogCalls.slice(before).filter((call: any) => call.method === "Focus")).toEqual([]);
   });
 
   it("gives every control a name for screen readers", async () => {

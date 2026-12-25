@@ -1,6 +1,6 @@
 # Gestaltung der Oberfläche
 
-Alle Ansichten bestehen aus den Bausteinen in `gui/parts.ts`. Größen, Farben und Abstände von Texten und Rahmen stehen nur dort; ein Test in `tests/gui-plugin.test.ts` lehnt Sonderfälle in `gui/init.ts` ab. Knöpfe, Felder, Plaketten und Dialoge zeichnet OpenCode.
+Alle Ansichten bestehen aus den Bausteinen in `gui/parts.ts`. Karten, Abschnitte, Hinweise, Seitengerüste und Textfarben stehen nur dort; ein Test in `tests/gui-plugin.test.ts` lehnt eigene in `gui/init.ts` ab. Eigene Maße behalten dort die Kopfzeile, Avatare, Farbpunkte, Emojis und die Anordnung innerhalb einer Karte. Knöpfe, Felder, Plaketten und Dialoge zeichnet OpenCode.
 
 | Baustein | Wofür |
 | --- | --- |
@@ -21,4 +21,4 @@ Alle Ansichten bestehen aus den Bausteinen in `gui/parts.ts`. Größen, Farben u
 - **Lesbar:** Schrift nur in `text-strong`, `text-base` und `status-danger-strong`. Alles andere ist zu blass (Messwerte in `docs/OPENCODE-API.md`).
 - **Ein Hauptknopf je Ansicht oder Karte** (`contrast`). Alles Übrige ist `neutral` oder in Karten `ghost-muted`; Löschen und Ablehnen sind `danger`.
 - **Zustand nie nur als Farbe:** Plaketten und Meldungen nennen ihn auch als Wort.
-- **Tastatur:** Wer eine Ansicht verlässt oder einen Knopf benutzt, der kurz gesperrt wird, landet danach an einer sinnvollen Stelle (`focusReturn`, `continueAt`, `continueAfter`), außer er schreibt inzwischen im Chat.
+- **Tastatur:** Wer eine Ansicht verlässt oder einen Knopf benutzt, der kurz gesperrt wird, landet danach an einer sinnvollen Stelle (`focusReturn`, `continueAt`, `continueAfter`), außer er schreibt inzwischen im Chat oder in einem Feld.
