@@ -1520,7 +1520,7 @@ describe("helpers", () => {
 });
 
 it("counts a chat as active until its run is completely recorded (K199)", async () => {
-  let answer = (_: boolean) => {};
+  let answer = (() => {}) as (routine: boolean) => void;
   const history = createRunHistory({
     read: async () => null,
     write: async () => undefined,
