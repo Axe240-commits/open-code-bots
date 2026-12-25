@@ -22,20 +22,27 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 /** Errors may repeat an address or a header with a password or a token, which is no use for understanding them. */
 const withoutSecrets = (value: string | null) =>
   value
-    ?.replace(/[^\s/@"'<>]+:[^\s/@"'<>]+@(?=[\w[])/g, "")
+    ?.replace(/\/\/[^\s/@"'<>]+@/g, "//")
+    .replace(/[^\s/@"'<>]*:[^\s/@"'<>]+@(?=[\w[])/g, "")
     .replace(/\?[^\s"'<>?=]+=[^\s"'<>]*/g, "")
     .replace(/#[^\s"'<>#=]+=[^\s"'<>]*/g, "")
-    .replace(/\b(bearer|basic)\s+[\w.~+/=-]{8,}/gi, "$1 …")
-    .replace(/\b([\w-]*(?:token|secret|password|api[_-]?key))(["']?\s*[:=]\s*["']?)(?!(?:bearer|basic)\s)[^\s"',;&]+/gi, "$1$2…") ?? null;
+    .replace(/\b(authorization["']?\s*[:=]\s*["']?(?:[a-z]+\s+)?)[^\s"',;]+/gi, "$1…")
+    // Without the name of the header it may be a plain sentence such as "Basic authentication failed".
+    .replace(/\b(bearer|basic)\s+(?=\S*\d|\S{16})[^\s"',;]+/gi, "$1 …")
+    .replace(/\b([\w-]*(?:token|secret|password|api[_-]?key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|["']?[^\s"',;&]+)/gi, "$1…") ?? null;
 
 /** One list that never comes must not hold back the other one. */
-async function inTime<T>(work: Promise<T>): Promise<T> {
+async function inTime<T>(work: (isLate: () => boolean) => Promise<T>): Promise<T> {
+  let isLate = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(say("OpenCode does not answer."))), PATIENCE);
+    timer = setTimeout(() => {
+      isLate = true;
+      reject(new Error(say("OpenCode does not answer.")));
+    }, PATIENCE);
   });
   try {
-    return await Promise.race([work, late]);
+    return await Promise.race([work(() => isLate), late]);
   } finally {
     clearTimeout(timer);
   }
@@ -65,13 +72,13 @@ export async function listIntegrations(host: Host, directory: string): Promise<I
   const input = { location: { directory } };
   // A call that throws right away must not hide the other list either.
   const [servers, integrations] = await Promise.allSettled([
-    inTime((async () => {
+    inTime(async (isLate) => {
       const found = await items(host.mcp.list(input));
-      if (found.length > 0) return found;
+      if (found.length > 0 || isLate()) return found;
       await new Promise((resolve) => setTimeout(resolve, SECOND_LOOK));
-      return items(host.mcp.list(input));
-    })()),
-    inTime((async () => items(host.integration.list(input)))()),
+      return isLate() ? found : items(host.mcp.list(input));
+    }),
+    inTime(async () => items(host.integration.list(input))),
   ]);
   const known = integrations.status === "fulfilled" ? integrations.value : [];
   const byID = new Map(known.map((item) => [item.id, item]));

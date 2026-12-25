@@ -84,7 +84,14 @@ it.each([
   ["user:geheim@host.test/mcp?token=abc failed", "host.test/mcp failed"],
   ["https://host.test/a)/mcp?token=abc&x=1 failed", "https://host.test/a)/mcp failed"],
   ["//u:geheim@host.test/mcp#key=abc", "//host.test/mcp"],
-  ['{"api_key":"abc","code":401}', '{"api_key":"…","code":401}'],
+  ['{"api_key":"abc","code":401}', '{"api_key":…,"code":401}'],
+  ["https://sk-geheim@host.test/mcp", "https://host.test/mcp"],
+  ["https://:geheim@host.test/mcp", "https://host.test/mcp"],
+  ["Authorization: Bearer abc", "Authorization: Bearer …"],
+  ["Authorization: geheim", "Authorization: …"],
+  ["got Bearer abc123", "got Bearer …"],
+  ['{"password": "mein \\"altes\\" geheim"}', '{"password": …}'],
+  ["Basic authentication failed, ask admin@host.test", "Basic authentication failed, ask admin@host.test"],
   ["ECONNREFUSED: Unable to connect. Is the computer able to access the url?", "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"],
   ["connect ECONNREFUSED http://127.0.0.1:9/mcp", "connect ECONNREFUSED http://127.0.0.1:9/mcp"],
 ])("keeps secrets out of errors: %s (K207)", async (error, expected) => {
@@ -96,4 +103,14 @@ it("sees a problem only where OpenCode names one (W258)", async () => {
   const item = { id: "a", name: "A", experimental: { status: { status: "connected" } }, connections: [{ ...account, status: { status: "connected" } }] };
   const view = await listIntegrations(host(() => SERVERS, () => [item, { ...item, id: "b", connections: [] }]), "/tmp");
   expect(view).toMatchObject({ services: [{ id: "a", problem: null, accounts: [{ problem: null }] }], available: 1 });
+});
+
+it("does not look a second time when it has given up (W259)", async () => {
+  vi.useFakeTimers();
+  let asked = 0;
+  const slow = () => (asked++, new Promise((resolve) => setTimeout(() => resolve([]), 10_500)));
+  const view = listIntegrations(host(slow, () => []), "/tmp");
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect((await view).serversError).toBe("OpenCode antwortet nicht.");
+  expect(asked).toBe(1);
 });

@@ -2460,4 +2460,26 @@ describe("integrations", () => {
     expect(texts(host)).not.toContain("wetter");
     expect(inputs).toHaveLength(2);
   });
+
+  it("asks only for the folder on screen, and again after coming back (K208)", async () => {
+    const { host, inputs } = await open(() => view);
+    const first = inputs[0].directory;
+    await flushPromises();
+    host.props.directory = "/zwei";
+    texts(host);
+    await flushPromises();
+    const waits: Array<() => void> = [];
+    (globalThis as any).task.wait = () => new Promise<void>((resolve) => waits.push(resolve));
+    host.emitEvent("mcp.status.changed", { type: "mcp.status.changed", serverId: "local", data: { server: "wetter" } });
+    for (const go of waits.splice(0)) go();
+    await flushPromises();
+    expect(inputs.map((input) => input.directory)).toEqual([first, "/zwei", "/zwei"]);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    host.props.directory = first;
+    texts(host);
+    await flushPromises();
+    expect(inputs.at(-1).directory).toBe(first);
+    expect(inputs).toHaveLength(4);
+    now.mockRestore();
+  });
 });

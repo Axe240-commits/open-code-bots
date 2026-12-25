@@ -80,6 +80,9 @@ type RoutineDraft = {
 
 type Tab = "agents" | "teams" | "control";
 
+/** The open view asks more often than this; only a folder that was out of sight gets older. In ms. */
+const INTEGRATIONS_AGE = 40_000;
+
 /** Runs shown at first and added by "Show more". */
 const RUNS_PER_PAGE = 20;
 
@@ -220,7 +223,7 @@ export default plugin.defineWindow((ctx) => {
     requestsIncomplete: false,
     requestsError: null as string | null,
     /** By folder, since the view was opened. With an `error`, what is shown may be out of date. */
-    integrations: new Map<string, { view: IntegrationsView | null; error: string | null; loads: number }>(),
+    integrations: new Map<string, { view: IntegrationsView | null; error: string | null; loads: number; asked: number }>(),
     view: { mode: "list" } as Screen,
     error: null as string | null,
     busyId: null as string | null,
@@ -434,10 +437,12 @@ export default plugin.defineWindow((ctx) => {
 
   /** Only while they are on screen: asking costs OpenCode a look at every service. */
   async function loadIntegrations(directory: string) {
-    const entry = state.integrations.get(directory) ?? { view: null, error: null, loads: 0 };
+    const entry = state.integrations.get(directory) ?? { view: null, error: null, loads: 0, asked: 0 };
+    entry.asked = Date.now();
     state.integrations.set(directory, entry);
     const current = ++entry.loads;
-    const before = JSON.stringify(entry);
+    const shown = () => JSON.stringify([entry.view, entry.error]);
+    const before = shown();
     let change: { view?: IntegrationsView; error: string | null };
     try {
       change = { view: await rpcCall<IntegrationsView>("listIntegrations", { directory }), error: null };
@@ -446,12 +451,11 @@ export default plugin.defineWindow((ctx) => {
     }
     if (current !== entry.loads) return;
     Object.assign(entry, change);
-    if (JSON.stringify(entry) !== before) notify();
+    if (shown() !== before) notify();
   }
 
   function reloadIntegrations() {
-    if (state.view.mode !== "integrations") return;
-    for (const directory of state.integrations.keys()) void loadIntegrations(directory);
+    if (state.view.mode === "integrations") void loadIntegrations(baseDirectory());
   }
 
   function openIntegrations() {
@@ -2281,8 +2285,8 @@ export default plugin.defineWindow((ctx) => {
 
   function renderIntegrations(): UiNode {
     const directory = baseDirectory();
-    // The panel has moved to another folder.
-    if (!state.integrations.has(directory)) void loadIntegrations(directory);
+    // The panel has moved to another folder, perhaps back to one that has not been asked for a while.
+    if (Date.now() - (state.integrations.get(directory)?.asked ?? 0) > INTEGRATIONS_AGE) void loadIntegrations(directory);
     const { view, error } = state.integrations.get(directory)!;
     const title = (text: string) => ui.text(text, { weight: "semibold", size: 13 });
     const note = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
