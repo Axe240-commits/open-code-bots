@@ -2384,3 +2384,61 @@ describe("several routines", () => {
     expect(findButton(w.host, "Team-Board speichern").disabled).toBe(false);
   });
 });
+
+describe("integrations", () => {
+  const texts = (host: any): string[] =>
+    collect(host.panels[0].render(host.view, host.props)).flatMap((node) => (node.type === "text" ? [node.args[0]] : node.type === "badge" ? [node.args[0].text] : []));
+  const view = {
+    servers: [
+      { name: "wetter", title: "Wetterdienst", status: "connected", error: null, accounts: [] },
+      { name: "defekt", title: null, status: "failed", error: "Verbindung geschlossen", accounts: [] },
+    ],
+    serversError: null,
+    services: [{ id: "openai", name: "OpenAI", accounts: [{ label: "Privat", kind: "oauth", problem: "abgelaufen" }], problem: null }],
+    servicesError: null,
+    available: 340,
+  };
+
+  async function open(answer: () => any) {
+    installTaskStub();
+    const gui = await loadGui();
+    const inputs: any[] = [];
+    const host = setupFakeHost({ rpc: { listIntegrations: (input: any) => (inputs.push(input), answer()) } });
+    gui.setup(host.ctx);
+    await flushPromises();
+    expect(inputs).toEqual([]);
+    findButton(host, "Integrationen").onPress();
+    return { host, inputs };
+  }
+
+  it("shows servers and services with their state", async () => {
+    const { host, inputs } = await open(() => view);
+    expect(texts(host)).toContain("Integrationen werden geladen …");
+    await flushPromises();
+    expect(inputs).toHaveLength(1);
+    const shown = texts(host);
+    for (const text of ["wetter", "Wetterdienst", "Verbunden", "defekt", "Fehler", "Verbindung geschlossen", "OpenAI", "Angemeldet · Privat", "Anmeldung nötig", "abgelaufen"]) expect(shown).toContain(text);
+    expect(shown.some((text) => text.startsWith("OpenCode kennt 340 weitere Dienste"))).toBe(true);
+    findButton(host, "Zurück").onPress();
+    expect(texts(host)).not.toContain("wetter");
+  });
+
+  it("says when nothing is there, and keeps what is shown when asking again fails", async () => {
+    let answer: () => any = () => ({ ...view, servers: [], services: [], available: 0 });
+    const { host } = await open(() => answer());
+    await flushPromises();
+    for (const text of ["In diesem Ordner sind keine MCP-Server eingerichtet.", "Es sind keine Dienste verbunden."]) expect(texts(host)).toContain(text);
+    answer = () => ({ ...view, servers: [], serversError: "weg" });
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    expect(texts(host)).toContain("Die MCP-Server konnten nicht geladen werden: weg");
+    expect(texts(host)).not.toContain("In diesem Ordner sind keine MCP-Server eingerichtet.");
+    answer = () => {
+      throw new Error("kaputt");
+    };
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    expect(texts(host)).toContain("OpenAI");
+    expect(texts(host)).toContain("Die Integrationen konnten nicht geladen werden: kaputt");
+  });
+});

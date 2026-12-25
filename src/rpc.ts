@@ -49,6 +49,8 @@ export const Agents = Rpc.define({
     setLimits: method,
     /** Open approvals and forms of bots, teams and subtasks. */
     listRequests: method,
+    /** MCP servers and connected services with their state, in the given folder. */
+    listIntegrations: method,
     /** Answers one of these approvals with `once`, `always` or `reject`. */
     replyPermission: method,
   },

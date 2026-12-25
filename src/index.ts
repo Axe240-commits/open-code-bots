@@ -8,6 +8,7 @@ import { Agents, RPC_FAILURE } from "./rpc.js";
 import { currentVersion, DATA_FILES, type DataFileName, dataVersion, isDataFile, isVersionedFile, migrateData, unknownFields } from "./data-format.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { createFileTriggers } from "./file-watch.js";
+import { listIntegrations } from "./integrations.js";
 import { createLimits, limitKey } from "./limits.js";
 import { createRunHistory, createStreamState, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
 import { createOpenRequests, type Listing } from "./open-requests.js";
@@ -13229,6 +13230,11 @@ Regeln für dich:
       },
 
       listRequests: async (): Promise<Record<string, unknown>> => openRequests.list(),
+
+      listIntegrations: async (raw): Promise<Record<string, unknown>> => {
+        const { directory } = raw as { directory?: unknown };
+        return listIntegrations(ctx, typeof directory === "string" && directory ? directory : ctx.location.directory);
+      },
 
       replyPermission: async (raw): Promise<Record<string, unknown>> => {
         await openRequests.reply(raw as Record<string, unknown>);

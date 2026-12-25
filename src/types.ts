@@ -235,6 +235,33 @@ export type RunInfo = RunOwner & {
 
 export type PermissionDecision = "once" | "always" | "reject";
 
+/** A credential OpenCode uses for a service; never the credential itself. */
+export type ConnectedAccount = {
+  label: string;
+  kind: "key" | "oauth" | "external" | "env" | null;
+  /** Why it has to be renewed; `null` when it works. */
+  problem: string | null;
+};
+
+export type McpServerView = {
+  name: string;
+  /** The name the server gives itself. */
+  title: string | null;
+  status: "connected" | "pending" | "disabled" | "failed" | "needs_auth" | "unknown";
+  error: string | null;
+  accounts: ConnectedAccount[];
+};
+
+/** What OpenCode is connected to in a folder. */
+export type IntegrationsView = {
+  servers: McpServerView[];
+  serversError: string | null;
+  services: Array<{ id: string; name: string; accounts: ConnectedAccount[]; problem: string | null }>;
+  servicesError: string | null;
+  /** Services that could be connected; most of them are model providers. */
+  available: number;
+};
+
 /** Something in a chat of a bot, team or subtask that waits for the user. */
 export type OpenRequest = RunOwner & {
   id: string;

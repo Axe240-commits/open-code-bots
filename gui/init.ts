@@ -20,6 +20,7 @@ import {
   routineTitle,
   triggerPresetId,
 } from "../src/gui/helpers.js";
+import { accountText, serverStatus, serviceStatus } from "../src/gui/integrations.js";
 import { formatNumber, localeId, t, useI18n } from "../src/gui/i18n.js";
 import { createNotices } from "../src/gui/notifications.js";
 import { costLabel, formatTime, limitText, outcomeStatus, readLimit, reasonLabel, runDuration, triggerLabel, usageSummary, usedToday } from "../src/gui/runs.js";
@@ -34,6 +35,7 @@ import type {
   CustomPermissions,
   CustomSkill,
   Effect,
+  IntegrationsView,
   LimitKind,
   Limits,
   LimitsView,
@@ -53,6 +55,7 @@ import type {
 type Screen =
   | { mode: "list" }
   | { mode: "templates" }
+  | { mode: "integrations" }
   | { mode: "edit"; isNew: boolean }
   | { mode: "team-edit"; isNew: boolean }
   | { mode: "routines"; target: RoutineTarget }
@@ -216,6 +219,9 @@ export default plugin.defineWindow((ctx) => {
     /** Some chats could not be asked; more may be waiting there. */
     requestsIncomplete: false,
     requestsError: null as string | null,
+    integrations: null as IntegrationsView | null,
+    /** They could not be fetched; what is shown may be out of date. */
+    integrationsError: null as string | null,
     view: { mode: "list" } as Screen,
     error: null as string | null,
     busyId: null as string | null,
@@ -425,6 +431,38 @@ export default plugin.defineWindow((ctx) => {
   function loadControl() {
     void loadRuns();
     void loadRequests();
+  }
+
+  let integrationLoads = 0;
+
+  /** Only while they are on screen: asking costs OpenCode a look at every service. */
+  async function loadIntegrations() {
+    if (state.view.mode !== "integrations") return;
+    const current = ++integrationLoads;
+    const shown = () => JSON.stringify([state.integrations, state.integrationsError]);
+    const before = shown();
+    try {
+      const result = await rpcCall<IntegrationsView>("listIntegrations", { directory: baseDirectory() });
+      if (current !== integrationLoads) return;
+      state.integrations = result;
+      state.integrationsError = null;
+    } catch (err) {
+      if (current !== integrationLoads) return;
+      state.integrationsError = errorMessage(err);
+    }
+    if (shown() !== before) notify();
+  }
+
+  function openIntegrations() {
+    invalidateBoardLoad();
+    bumpEditorGeneration();
+    state.error = null;
+    // They may belong to another folder.
+    state.integrations = null;
+    state.integrationsError = null;
+    state.view = { mode: "integrations" };
+    notify();
+    void loadIntegrations();
   }
 
   function baseDirectory(): string {
@@ -1622,6 +1660,20 @@ export default plugin.defineWindow((ctx) => {
     });
   }
 
+  let isAskingAgain = false;
+  for (const prefix of ["mcp.status.", "integration.", "credential."]) {
+    Server.OnEvent(prefix, { server: "local" }).Connect(() => {
+      // Several servers often report at once.
+      if (isAskingAgain || state.view.mode !== "integrations") return;
+      isAskingAgain = true;
+      void (async () => {
+        await task.wait(0.3);
+        isAskingAgain = false;
+        await loadIntegrations();
+      })();
+    });
+  }
+
   agentEmojiEd.Changed.Connect(() => notify());
   teamEmojiEd.Changed.Connect(() => notify());
   Sessions.Changed.Connect(() => notify());
@@ -1637,6 +1689,7 @@ export default plugin.defineWindow((ctx) => {
     if (connected) {
       void refresh(false);
       loadControl();
+      void loadIntegrations();
     }
     notify();
   });
@@ -2219,6 +2272,47 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
+  function connectionCard(key: string, title: string, badge: { kind: string; label: string }, lines: string[], problems: Array<string | null>): UiNode {
+    return ui.frame({ key, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 4 }, [
+      ui.row({ w: "full", gap: 6, align: "center" }, [ui.text(title, { size: 13, weight: "medium", wrap: true, grow: 1 }), statusBadge(badge)]),
+      ...lines.map((line) => ui.text(line, { size: 11, color: "text-weak", wrap: true })),
+      ...problems.map((problem) => (problem ? ui.text(problem, { size: 11, color: "status-danger-strong", wrap: true }) : null)),
+    ]);
+  }
+
+  function renderIntegrations(): UiNode {
+    const view = state.integrations;
+    const title = (text: string) => ui.text(text, { weight: "semibold", size: 13 });
+    const note = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
+    const refreshButton = ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => void loadIntegrations() });
+    return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [
+      header(t("Integrations"), undefined, [refreshButton], backToList),
+      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, gap: 8, px: 12, pb: 12 }, [
+        state.integrationsError ? errorBanner(t("The integrations could not be loaded: {{error}}", { error: state.integrationsError })) : null,
+        ...(view
+          ? [
+              title(t("MCP servers")),
+              note(t("They give agents additional tools. You set them up in the configuration of OpenCode.")),
+              view.serversError ? errorBanner(t("The MCP servers could not be loaded: {{error}}", { error: view.serversError })) : null,
+              ...view.servers.map((item) =>
+                connectionCard(`mcp:${item.name}`, item.name, serverStatus(item.status), [...(item.title && item.title !== item.name ? [item.title] : []), ...item.accounts.map(accountText)], [item.error, ...item.accounts.map((account) => account.problem)]),
+              ),
+              view.servers.length === 0 && !view.serversError ? note(t("No MCP servers are set up in this folder.")) : null,
+              title(t("Connected services")),
+              view.servicesError ? errorBanner(t("The services could not be loaded: {{error}}", { error: view.servicesError })) : null,
+              ...view.services.map((item) =>
+                connectionCard(`service:${item.id}`, item.name, serviceStatus(item), item.accounts.map(accountText), [item.problem, ...item.accounts.map((account) => account.problem)]),
+              ),
+              view.services.length === 0 && !view.servicesError ? note(t("No services are connected.")) : null,
+              view.available > 0 ? note(t("OpenCode knows {{count}} more services that are not connected, most of them model providers.", { count: view.available })) : null,
+            ]
+          : state.integrationsError
+            ? []
+            : [note(t("Loading integrations …"))]),
+      ]),
+    ]);
+  }
+
   function renderListBody(): UiNode {
     // An outdated number would look current on the tab.
     const running = state.runsLoadError || state.runsInterrupted ? 0 : state.runs.filter((run) => run.outcome === "running").length;
@@ -2227,6 +2321,7 @@ export default plugin.defineWindow((ctx) => {
     if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "cloud-upload", label: t("Import agent"), variant: "ghost-muted", size: "small", onPress: () => void importAgent() }));
     }
+    headActions.push(ui.iconButton({ icon: "mcp", label: t("Integrations"), variant: "ghost-muted", size: "small", onPress: () => openIntegrations() }));
     headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => { void refresh(true); loadControl(); } }));
     if (state.tab === "agents") {
       headActions.push(ui.iconButton({ icon: "plus", label: t("New agent"), variant: "neutral", size: "small", onPress: () => startNew() }));
@@ -2838,6 +2933,7 @@ export default plugin.defineWindow((ctx) => {
       // Before the editors: nothing can be saved now. Their input is kept until the list loads again.
       if (state.blocked) return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [header("Agents", undefined, []), loadErrorView()]);
       if (state.view.mode === "templates") return renderTemplates();
+      if (state.view.mode === "integrations") return renderIntegrations();
       if (state.view.mode === "edit") return renderAgentEditor();
       if (state.view.mode === "team-edit") return renderTeamEditor();
       if (state.view.mode === "routines") return renderRoutines(state.view.target);
@@ -2933,6 +3029,7 @@ export default plugin.defineWindow((ctx) => {
   async function pollLoop() {
     await task.wait(30);
     loadControl();
+    void loadIntegrations();
     if (!state.saving && !state.boardSaving && !state.busyId) await refresh(false);
     void pollLoop();
   }

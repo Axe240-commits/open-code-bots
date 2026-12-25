@@ -84,6 +84,10 @@ Teams can have routines as well: the lead gets the task on schedule, delegates s
 - Members work in isolated temporary sessions that are cleaned up afterwards
 - The team board and team messages are visible in the team editor
 
+### Integrations
+
+The MCP icon above the list opens **Integrations**. It shows the MCP servers of the current folder and the connected services, each with its state and, if something is wrong, the error. The plugin only reads names and states; credentials stay in OpenCode. For services that are not connected it only shows how many there are, because OpenCode lists every model provider among them. Connecting and choosing per agent is not possible here yet.
+
 ### Control center
 
 **Needs you** lists open approvals and questions from agents, teams, team members and their subagents. You see the folder and everything the request contains (what the agent has passed to the tool, what OpenCode asks for, every file change) and can allow once, always allow or reject without opening the chat. If something cannot be shown in full, you can only reject it there and allow it in the chat. Questions are answered in the chat. "Always" is stored by OpenCode for the whole project, so it also applies to other agents there, and the rule is often broader than the single command (e.g. `touch *`). Rejecting usually ends the run.

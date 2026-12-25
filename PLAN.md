@@ -337,7 +337,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 **Ziel:** Externe Dienste sind sichtbar, kontrolliert und pro Bot freigebbar.
 
-- [ ] Bereich **„Integrationen“**: verfügbare OpenCode-Integrationen und MCP-Server mit Status.
+- [x] Bereich **„Integrationen“**: verfügbare OpenCode-Integrationen und MCP-Server mit Status.
 - [ ] Verbinden über vorhandene OpenCode-Flows (OAuth, API-Key, CLI), Trennen, Status neu prüfen.
 - [ ] Pro Agent wählbar, welche Integrationen/MCP-Server er nutzen darf.
 - [ ] Keine Secrets im Plugin speichern.
