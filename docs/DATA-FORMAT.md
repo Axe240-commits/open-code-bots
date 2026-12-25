@@ -74,7 +74,7 @@ Alle Routinen der Agenten (`src/routines.ts`). Beim Start übernimmt das Plugin 
 - `agents` hat die Felder des Einzelexports, dazu `id` und `limits`; `teams` dazu `board`, `routines` und `limits`. Session- und Automations-IDs stehen nicht darin.
 - `id` dient nur dem Abgleich: Gleiche ID heißt „schon da“ und wird übersprungen. Neue Einträge bekommen eine neue ID, Mitglieder und Leitung der Teams werden umgerechnet.
 - Jeder Eintrag wird über denselben Weg wie in der Oberfläche angelegt und geprüft. Scheitert einer, laufen die übrigen weiter, und das Ergebnis nennt ihn.
-- Lässt sich beim Export etwas nicht lesen, entsteht keine Datei.
+- Lässt sich beim Export etwas nicht lesen oder ist ein Reparaturfall offen, entsteht keine Datei.
 
 ## Beschädigte Datei reparieren
 

@@ -138,7 +138,7 @@ The plugin keeps its data in `~/.config/opencode/agent-sidebar/`: agents, teams,
 
 **Backup, or moving to another computer.** The import and export button above the list saves all agents and teams as one file, with instructions, memory, custom skills, routines, team boards and limits. Not included are chats, run history, today's usage, messages between team members and the credentials of services. The file is not encrypted, and memory and instructions may contain private things.
 
-Importing it only adds: agents and teams that are here already stay as they are, and you see beforehand what will be added. On another computer, importing the same file twice creates everything twice. Routines start switched off. If a working folder does not exist, you are told and can choose another one.
+Importing it only adds: agents and teams that are here already stay as they are, and you see beforehand what will be added. On another computer, importing the same file twice creates everything twice. Routines start switched off. If a working folder does not exist, the import tells you which one is used instead; you can change it in the editor. While a repair case is open, no backup is saved, because it would be incomplete.
 
 The plugin needs no external service or account of its own. Your agents use the models configured in OpenCode, so content can be sent to those model providers.
 

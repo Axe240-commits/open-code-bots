@@ -972,8 +972,12 @@ export const MESSAGES_DE: Record<string, string> = {
     "Die Sicherung ist beschädigt; es wurde nichts importiert.",
   "This file is not a backup.":
     "Diese Datei ist keine Sicherung.",
-  "{{name}}: The working folder {{directory}} does not exist here. Please choose another one.":
-    "{{name}}: Den Arbeitsordner {{directory}} gibt es hier nicht. Bitte wähle einen anderen.",
+  "{{name}}: The working folder {{directory}} does not exist here; {{used}} is used instead. You can change that in the editor.":
+    "{{name}}: Den Arbeitsordner {{directory}} gibt es hier nicht; stattdessen gilt {{used}}. Im Editor kannst du das ändern.",
+  "{{name}}: The lead is missing, so another member leads the team now.":
+    "{{name}}: Die Leitung fehlt, deshalb leitet jetzt ein anderes Mitglied das Team.",
+  "A repair case is open, so the backup would be incomplete. Please restart OpenCode so that it can be resolved, then try again.":
+    "Ein Reparaturfall ist offen, die Sicherung wäre deshalb unvollständig. Bitte starte OpenCode neu, damit er geklärt werden kann, und versuche es dann noch einmal.",
   "{{name}}: {{count}} members are missing.":
     "{{name}}: Es fehlen {{count}} Mitglieder.",
 };

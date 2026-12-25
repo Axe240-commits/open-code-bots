@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import type { AgentView } from "../src/types.js";
+import { createBackup, restoreBackup } from "../src/backup.js";
 import { createHarness, type Harness } from "./harness.js";
 
 let h: Harness | null = null;
@@ -86,7 +87,9 @@ it("restores the rest when something does not fit here", async () => {
   const { agents, teams, problems } = await rpc("importAll", { path: await write(backup) });
   expect([agents, teams]).toEqual([1, 1]);
   expect(problems).toHaveLength(3);
-  expect(problems[0]).toContain("/gibt/es/nicht");
+  const chef = (await rpc("list")).agents[0] as AgentView;
+  // The folder that is used now is named (W282).
+  for (const text of ["Chef", "/gibt/es/nicht", chef.directory!]) expect(problems[0]).toContain(text);
   expect(problems[1]).toMatch(/^Helfer: /);
   expect(problems[2]).toMatch(/^Crew: /);
 });
@@ -114,4 +117,39 @@ it("saves no incomplete backup, and knows the file of a single agent", async () 
   await fs.rm(memory);
   await fs.mkdir(memory);
   await expect(rpc("exportAll")).rejects.toThrow();
+});
+
+it("goes on after single failures, and says when somebody else leads the team (W280)", async () => {
+  const calls: string[] = [];
+  const backup = createBackup(
+    [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+    [{ id: "t", name: "T", memberIDs: ["a", "b"], leadID: "a", board: "Notiz", limits: { dayRuns: 1 }, routines: [routine, routine] }],
+  );
+  const { problems, ...counts } = await restoreBackup(backup, {
+    agents: [],
+    teams: [],
+    isFolder: async () => true,
+    call: async (method, input) => {
+      calls.push(method);
+      if (method === "setLimits" || input.data?.agent.name === "A") throw new Error("kaputt");
+      return { id: "neu", directory: "/x" };
+    },
+  });
+  expect(counts).toEqual({ agents: 1, teams: 1 });
+  expect(calls).toEqual(["importAgent", "importAgent", "saveTeam", "setLimits", "setTeamBoard", "saveRoutine", "saveRoutine"]);
+  expect(problems).toHaveLength(4);
+  expect(problems[2]).toMatch(/lead|Leitung/);
+});
+
+it("saves no backup while a repair case is open (K213)", async () => {
+  const { lead } = await fill();
+  const record = JSON.parse(await fs.readFile(path.join(h!.dataDir, "agents.json"), "utf8")).agents.find((item: AgentView) => item.id === lead.id);
+  const { sessionID, sessionDirectory, previousSessions } = record;
+  const before = { sessionID, sessionDirectory, previousSessions, routine: null, name: "Chef" };
+  const journal = { version: 3, txId: "open-1", agentId: lead.id, createdAt: 1, oldRecord: before, newRecord: { ...before, routine: { ...routine, automationId: null } }, oldAutomationId: null, newAutomationId: null, createdRecord: null, recoveredOldAutomationId: null };
+  const folder = path.join(h!.dataDir, "routine-journals");
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, "open-1.json"), JSON.stringify(journal));
+  expect((await rpc("list")).repairs).toHaveLength(1);
+  await expect(rpc("exportAll")).rejects.toThrow(/Reparaturfall|repair case/);
 });

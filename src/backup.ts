@@ -58,11 +58,9 @@ export async function restoreBackup(backup: Backup, options: RestoreOptions): Pr
     }
   };
   /** Often another computer, where the folder may be missing. */
-  const folderFor = async (item: Data): Promise<string | null> => {
-    if (typeof item.directory !== "string" || !item.directory) return null;
-    if (await options.isFolder(item.directory)) return item.directory;
-    result.problems.push(say("{{name}}: The working folder {{directory}} does not exist here. Please choose another one.", { name: item.name, directory: item.directory }));
-    return null;
+  const folderFor = async (item: Data): Promise<string | null> => (typeof item.directory === "string" && item.directory && (await options.isFolder(item.directory)) ? item.directory : null);
+  const tellFolder = (item: Data, wanted: string | null, created: Data): void => {
+    if (item.directory && !wanted) result.problems.push(say("{{name}}: The working folder {{directory}} does not exist here; {{used}} is used instead. You can change that in the editor.", { name: item.name, directory: String(item.directory), used: String(created.directory) }));
   };
   const setLimits = async (item: Data, target: Data) => {
     if (isObject(item.limits) && Object.keys(item.limits).length > 0) await attempt(item.name, () => options.call("setLimits", { ...target, limits: item.limits }));
@@ -81,6 +79,7 @@ export async function restoreBackup(backup: Backup, options: RestoreOptions): Pr
       const created = await options.call("importAgent", { data: { agent: { ...agent, directory } } });
       ids.set(id, created.id);
       result.agents++;
+      tellFolder(item, directory, created);
       await setLimits(item, { agentId: created.id });
       if (created.routineError) throw new Error(created.routineError);
     });
@@ -94,8 +93,12 @@ export async function restoreBackup(backup: Backup, options: RestoreOptions): Pr
     const directory = await folderFor(item);
     await attempt(item.name, async () => {
       const { name, emoji, color, description, goal } = item;
-      const { id } = await options.call("saveTeam", { input: { name, emoji, color, description, goal, memberIDs, leadID: ids.get(item.leadID) ?? null, directory } });
+      const leadID = ids.get(item.leadID) ?? null;
+      const created = await options.call("saveTeam", { input: { name, emoji, color, description, goal, memberIDs, leadID, directory } });
+      const { id } = created;
       result.teams++;
+      tellFolder(item, directory, created);
+      if (!leadID) result.problems.push(say("{{name}}: The lead is missing, so another member leads the team now.", { name }));
       await setLimits(item, { teamId: id });
       if (typeof item.board === "string" && item.board) await attempt(name, () => options.call("setTeamBoard", { id, board: item.board }));
       for (const routine of Array.isArray(item.routines) ? item.routines : []) {

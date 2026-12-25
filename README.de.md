@@ -173,7 +173,7 @@ opencode pair --url https://<rechner>.<dein-tailnet>.ts.net     # Link und QR-Co
 
 **Sicherung oder Umzug auf einen anderen Rechner.** Der Knopf zum Importieren und Exportieren über der Liste speichert alle Agenten und Teams in einer Datei, mit Aufgaben, Memory, eigenen Skills, Routinen, Team-Boards und Limits. Nicht enthalten sind Chats, Laufhistorie, der heutige Verbrauch, Nachrichten zwischen Teammitgliedern und Zugangsdaten von Diensten. Die Datei ist nicht verschlüsselt, und Memory und Aufgaben können Privates enthalten.
 
-Der Import fügt nur hinzu: Was schon da ist, bleibt, wie es ist, und du siehst vorher, was dazukommt. Auf einem anderen Rechner legt ein zweiter Import derselben Datei alles doppelt an. Routinen starten ausgeschaltet. Fehlt ein Arbeitsordner, sagt dir das Plugin Bescheid, und du kannst einen anderen wählen.
+Der Import fügt nur hinzu: Was schon da ist, bleibt, wie es ist, und du siehst vorher, was dazukommt. Auf einem anderen Rechner legt ein zweiter Import derselben Datei alles doppelt an. Routinen starten ausgeschaltet. Fehlt ein Arbeitsordner, nennt der Import den Ordner, der stattdessen gilt; im Editor kannst du ihn ändern. Solange ein Reparaturfall offen ist, entsteht keine Sicherung, weil sie unvollständig wäre.
 
 Plugin-Datenhaltung bleibt lokal im Plugin-Datenordner:
 

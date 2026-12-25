@@ -13431,6 +13431,10 @@ Regeln für dich:
         withLock(async () => {
           const unusable = routines.error();
           if (unusable) throw new Error(unusable);
+          // What is shown then is not what is stored, and an agent may exist only half.
+          if (incompleteRecords.size > 0 || unresolvedJournals.length > 0 || (await listRoutineJournals()).length > 0 || teamLeadJournals.size > 0 || (await listOpenDeletionIntentsForMutation()).length > 0) {
+            throw new Error(say("A repair case is open, so the backup would be incomplete. Please restart OpenCode so that it can be resolved, then try again."));
+          }
           const agents = [];
           for (const record of records) agents.push({ id: record.id, ...(await exportedAgent(record)), limits: await exportedLimits(limitKey({ agentId: record.id, teamId: null })) });
           const saved = [];
