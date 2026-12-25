@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { say } from "./server-i18n.js";
-import type { RunInfo, RunOwner, RunTrigger, RunUsage } from "./types.js";
+import type { RunInfo, RunOwner, RunUsage } from "./types.js";
 
 export const MAX_RUNS_PER_OWNER = 100;
 export const MAX_RUNS = 500;
@@ -39,8 +39,8 @@ type Options = {
   write: (content: string) => Promise<void>;
   /** Undefined when the session does not exist any more. */
   session: (sessionID: string) => Promise<Session | undefined>;
-  /** Whether the prompt of the run that began at `started` came from an automation; null when it cannot be found. */
-  startedByRoutine: (sessionID: string, owner: RunOwner, started: number) => Promise<boolean | null>;
+  /** Whether the prompt of the run that began at `started` came from an automation, or the ID of its routine; null when it cannot be found. */
+  startedByRoutine: (sessionID: string, owner: RunOwner, started: number) => Promise<boolean | string | null>;
   owner: (sessionID: string) => RunOwner | null;
   /** Whether the session itself confirms this owner; a stored ID alone is no proof. */
   owns: (owner: RunOwner, sessionID: string, session: unknown) => boolean;
@@ -127,6 +127,7 @@ function isRun(run: unknown): run is StoredRun {
     (needsTeam ? isID(run.teamId) : run.teamId === null) &&
     typeof run.name === "string" &&
     TRIGGERS.includes(run.trigger) &&
+    isOptionalText(run.routineId) &&
     (number(run.started) ?? -1) >= 0 &&
     (run.ended === null || (run.outcome !== "running" && (number(run.ended) ?? -1) >= run.started)) &&
     OUTCOMES.includes(run.outcome) &&
@@ -291,10 +292,11 @@ export function createRunHistory(options: Options) {
     return earlier.some((prompt) => prompt.during === connection && !prompt.joins && prompt.time < at) ? "manual" : null;
   }
 
-  async function findTrigger(sessionID: string, owner: RunOwner, started: number, began: "manual" | "chat" | null): Promise<RunTrigger | null> {
-    if (owner.kind === "member") return "delegation";
+  async function findTrigger(sessionID: string, owner: RunOwner, started: number, began: "manual" | "chat" | null): Promise<Pick<RunInfo, "trigger" | "routineId">> {
+    if (owner.kind === "member") return { trigger: "delegation" };
     const routine = await ask(() => options.startedByRoutine(sessionID, owner, started)).catch(() => null);
-    return routine === null ? null : routine ? "routine" : began;
+    if (typeof routine === "string") return { trigger: "routine", routineId: routine };
+    return { trigger: routine === null ? null : routine ? "routine" : began };
   }
 
   /** Remembers the totals of a session without an active run. */
@@ -332,7 +334,7 @@ export function createRunHistory(options: Options) {
       id: randomUUID(),
       sessionID,
       ...owner,
-      trigger: await findTrigger(sessionID, owner, started, began),
+      ...(await findTrigger(sessionID, owner, started, began)),
       started,
       ended: null,
       outcome: "running",
@@ -379,8 +381,10 @@ export function createRunHistory(options: Options) {
       seenIn.set(known.id, during);
       const change: Partial<StoredRun> = {};
       beganAs.set(known.id, began);
-      const trigger = known.trigger ?? (await findTrigger(sessionID, owner, known.started, began));
-      if (trigger !== known.trigger) change.trigger = trigger;
+      if (known.trigger === null) {
+        const found = await findTrigger(sessionID, owner, known.started, began);
+        if (found.trigger !== null) Object.assign(change, found);
+      }
       if (base && known.outcome === "running" && !known.base) change.base = base;
       const missing = incomplete.get(known.id);
       if (base && missing && !missing.base) {
@@ -451,11 +455,11 @@ export function createRunHistory(options: Options) {
       ...(error ? { error } : {}),
     };
     // The prompt may not have been there yet when the run began.
-    const trigger = run.trigger ?? (await findTrigger(sessionID, run, run.started, beganAs.get(run.id) ?? null));
+    const found = run.trigger === null ? await findTrigger(sessionID, run, run.started, beganAs.get(run.id) ?? null) : null;
     // With another run in the session's totals, only the usage events up to here still belong to this one.
     if (open) finish(run, result, (current ? usageOf(session) : null) ?? totals.get(sessionID) ?? null);
     else update(run.id, { ...result, usage: (current ? usageBetween(missing?.base, usageOf(session)) : null) ?? run.usage });
-    if (trigger !== run.trigger) update(run.id, { trigger });
+    if (found && found.trigger !== null) update(run.id, found);
     incomplete.delete(run.id);
     await save();
   }

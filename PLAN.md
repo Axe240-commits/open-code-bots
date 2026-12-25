@@ -307,8 +307,8 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [ ] Trigger-Art MCP-Event: wartet auf OpenCode. Der Host lehnt sie für Plugins und über HTTP ab (gemessen mit 2.6.7, siehe `docs/OPENCODE-API.md`); nur ein Modell darf sie im Chat anlegen.
 - [x] Teams erhalten eigene Routinen (z. B. wöchentlicher Team-Bericht).
 - [x] Routine-Ansicht: letzter Lauf, Ergebnis, nächster Termin, pausieren, sofort starten.
-- [ ] Alle Runs landen in der Historie aus Goal 2.
-- [ ] Fehlerzustände: ungültiger Cron, Trigger nicht erreichbar, Doppelauslösung verhindern.
+- [x] Alle Runs landen in der Historie aus Goal 2.
+- [x] Fehlerzustände: ungültiger Cron, Trigger nicht erreichbar, Doppelauslösung verhindern.
 
 **Fertig, wenn:** Eine Routine läuft zuverlässig, ist pausierbar, und ein Trigger-Fehler ist sichtbar statt still zu scheitern.
 

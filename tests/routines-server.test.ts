@@ -651,3 +651,61 @@ describe("routines for changed files", () => {
     expect(tasks()).toEqual([]);
   });
 });
+
+it.each(["failed", "interrupted", "succeeded"])("shows at exactly the right routine that its last run has %s (K203)", async (outcome) => {
+  await start();
+  await add("Eins");
+  await add("Zwei");
+  const at = Date.now();
+  const [first, second] = [...h!.automations.values()] as any[];
+  for (const item of [first, second]) Object.assign(item, { lastRunAt: at, lastOutcome: "fired" });
+  const run = async (automation: any, began: number, result: string, count: number) => {
+    const session = h!.sessions.get("ses-eins")! as any;
+    session.messages.push({ type: "synthetic", time: { created: began + 1 }, metadata: { source: "automation", automation: { id: automation.id } } });
+    h!.emitHostEvent("session.execution.started", { sessionID: "ses-eins" }, began);
+    h!.emitHostEvent(`session.execution.${result}`, { sessionID: "ses-eins" }, began + 10);
+    await vi.waitFor(async () => {
+      const { runs } = (await h!.rpc("listRuns", { agentId: BOT })) as any;
+      expect([runs.length, runs[0]?.outcome, runs[0]?.trigger]).toEqual([count, result, "routine"]);
+    });
+  };
+  // Both begin within seconds, the second one a while after its time.
+  await run(first, at + 5, outcome, 1);
+  await run(second, at + 8_000, "succeeded", 2);
+  const shown = async () => ((await h!.rpc("list")) as { agents: AgentView[] }).agents[0]!.routines;
+  await vi.waitFor(async () => expect((await shown()).every((item) => item.lastRunAt)).toBe(true));
+  expect((await shown()).map((item) => item.lastOutcome)).toEqual([outcome === "succeeded" ? "fired" : outcome, "fired"]);
+  expect((await read("runs.json")).runs.map((item: any) => item.routineId)).toEqual((await shown()).map((item) => item.id));
+  // An earlier run says nothing about a later start.
+  Object.assign(first, { lastRunAt: at + 60_000 });
+  await vi.waitFor(async () => expect((await shown())[0]!.lastRunAt).toBe(new Date(at + 60_000).toISOString()), 5_000);
+  expect((await shown())[0]!.lastOutcome).toBe("fired");
+});
+
+it("shows how the run ended that a second start of the same routine has joined (W257)", async () => {
+  await start();
+  const { id, agent } = await add("Prüfe", { trigger: { type: "files", patterns: ["docs"] } });
+  const began = Date.now() - 5_000;
+  const session = h!.sessions.get("ses-eins")! as any;
+  session.messages.push({ type: "synthetic", time: { created: began + 1 }, metadata: { source: "automation", routine: id } });
+  h!.emitHostEvent("session.execution.started", { sessionID: "ses-eins" }, began);
+  await vi.waitFor(async () => expect((await h!.rpc("listRuns", { agentId: BOT })) as any).toMatchObject({ runs: [{ routineId: id, outcome: "running" }] }));
+  await h!.rpc("startRoutine", { agentId: BOT, routineId: id, base: agent.routines[0] });
+  expect((await view()).routines[0]!.lastOutcome).toBeUndefined();
+  h!.emitHostEvent("session.execution.failed", { sessionID: "ses-eins" }, Date.now() + 10);
+  await vi.waitFor(async () => expect((await view()).routines[0]!.lastOutcome).toBe("failed"));
+});
+
+it("goes back when the host refuses a changed routine", async () => {
+  await start();
+  const { id, agent } = await add("Alt");
+  const { automation } = h!.ctx.experimental;
+  const original = automation.create;
+  automation.create = async (input: any) => {
+    if (input.action.prompt === "Neu") throw Object.assign(new Error("nie"), { _tag: "Automation.InvalidError" });
+    return original(input);
+  };
+  await expect(add("Neu", {}, id, agent.routines[0])).rejects.toThrow("nie");
+  expect((await view()).routines).toMatchObject([{ prompt: "Alt", status: "active" }]);
+  expect(live()).toEqual([["Alt", "ses-eins"]]);
+});

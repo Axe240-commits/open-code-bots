@@ -71,6 +71,8 @@ Give an agent up to 20 routines, each with its own schedule (cron or interval) a
 
 Routines use OpenCode's automations and only run while OpenCode is running. If you change a paused routine or start a new chat for its agent, it is switched off, so that it does not start again unnoticed. Copied and imported agents start with their routines switched off.
 
+A schedule with a mistake is refused, and the routine keeps running as before. If the last run failed or was stopped, the routine shows it.
+
 A routine can also wait for changed files. Name folders or patterns in the working folder, such as `docs` or `**/*.md`; `.git` and `node_modules` never count. It starts once nothing has changed for about 5 seconds, or after a minute at the latest, and then at most once a minute and 12 times an hour. The task names the changed files. What changes during a run of the agent itself does not count, nor does anything that happens while OpenCode is closed. The home folder as a whole cannot be watched. OpenCode does not let plugins set up triggers for MCP events.
 
 Teams can have routines as well: the lead gets the task on schedule, delegates subtasks and reports in the team chat. Every such run may delegate up to 8 subtasks.

@@ -435,6 +435,37 @@ try {
     await rpc("remove", { id: watcher.id });
   });
 
+  await step("Ein Tippfehler im Zeitplan lässt die Routine stehen, ein gescheiterter Lauf ist an ihr zu sehen", async () => {
+    const reporter = await rpc("save", { input: agentInput("Reporter") });
+    const daily = { ...routine("FEHLER"), name: "Bericht" };
+    const { id, agent } = await rpc("saveRoutine", { agentId: reporter.id, routine: daily });
+    const [first] = agent.routines;
+    for (const trigger of [{ type: "cron", cron: "99 9 * * *" }, { type: "every", every: "2 Stunden" }]) {
+      await assert.rejects(rpc("saveRoutine", { agentId: reporter.id, routineId: id, routine: { ...daily, trigger }, base: first }), /Cron-Ausdruck|Intervall/);
+    }
+    assert.ok((await automations()).some((item) => item.id === first.automationId));
+    // Was nur OpenCode als falsch erkennt, wird rückgängig gemacht.
+    await assert.rejects(rpc("saveRoutine", { agentId: reporter.id, routineId: id, routine: { ...daily, trigger: { type: "cron", cron: "0 9 * FOO *" } }, base: first }), /nimmt diese Routine so nicht an/);
+    const [restored] = (await view(reporter.id)).routines;
+    assert.deepEqual([restored.status, restored.trigger], ["active", first.trigger]);
+    Object.assign(first, restored);
+    // Was hier als richtig gilt, nimmt auch OpenCode an.
+    for (const trigger of [{ type: "cron", cron: "*/5 0-6,22 1,15 * MON-FRI", tz: "Europe/Berlin" }, { type: "every", every: "90 seconds" }, { type: "every", every: "1 day" }]) {
+      const added = await rpc("saveRoutine", { agentId: reporter.id, routine: { ...daily, trigger } });
+      const entry = added.agent.routines.find((item) => item.id === added.id);
+      assert.deepEqual([entry.status, entry.error], ["active", null], JSON.stringify(trigger));
+      await rpc("removeRoutine", { agentId: reporter.id, routineId: added.id, base: entry });
+    }
+    assert.equal((await request("POST", `/api/experimental/automation/${first.automationId}/run`, {})).status, 200);
+    assert.equal((await waitForRun(reporter.id, 1, "failed")).trigger, "routine");
+    const deadline = Date.now() + 10_000;
+    while ((await view(reporter.id)).routines[0].lastOutcome !== "failed") {
+      if (Date.now() > deadline) throw new Error(JSON.stringify((await view(reporter.id)).routines));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    await rpc("remove", { id: reporter.id });
+  });
+
   const waitForRequests = async (count) => {
     const deadline = Date.now() + 15_000;
     for (;;) {

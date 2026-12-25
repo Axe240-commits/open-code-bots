@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRoutines, UnpreparedError, type LegacyRoutine, type RoutineConfig, type RoutineOwner } from "../src/routines.js";
+import { createRoutines, RefusedError, UnpreparedError, type LegacyRoutine, type RoutineConfig, type RoutineOwner } from "../src/routines.js";
 import { MAX_ROUTINES } from "../src/types.js";
 
 const BOT: RoutineOwner = { agentId: "bot-a", teamId: null };
@@ -14,6 +14,7 @@ function world(content: unknown = null) {
     watched: new Map<string, string[]>(),
     sent: [] as string[][],
     problem: null as string | null,
+    refuses: "",
     disk: content === null ? null : JSON.stringify(content),
     items: [] as Array<Record<string, any> & { id: string }>,
     /** Every change at the host, in order. */
@@ -53,6 +54,7 @@ function world(content: unknown = null) {
           },
           create: async (input) => {
             if (w.fail.create === "before") throw new Error("refused");
+            if ((input.trigger as { cron?: string }).cron === w.refuses) throw new RefusedError("nie");
             await w.beforeCreate?.();
             const id = `auto-${++next}`;
             w.items.push({ ...structuredClone(input), id, status: "active" });
@@ -1171,4 +1173,53 @@ describe("routines for changed files", () => {
     for (const patterns of [[], ["../x"]]) await expect(r.put(BOT, { ...files, trigger: { type: "files", patterns } })).rejects.toThrow();
     expect(r.list()).toEqual([]);
   });
+});
+
+it("keeps a routine that works when a schedule with a slip is saved, and lets a broken one be switched off", async () => {
+  const w = world();
+  const r = await w.start();
+  const id = await r.put(BOT, daily);
+  const broken = { ...daily, trigger: { type: "cron" as const, cron: "0 99 * * *" } };
+  await expect(r.put(BOT, broken, id)).rejects.toThrow("99");
+  expect([w.log, r.list()[0]]).toMatchObject([["create auto-1"], { status: "active", trigger: daily.trigger }]);
+  await r.put(BOT, { ...broken, enabled: false }, id);
+  expect(r.list()[0]!.status).toBe("off");
+  await expect(r.put(BOT, broken, id)).rejects.toThrow("99");
+});
+
+it("sets up the old one again when OpenCode refuses what looked right (K201, K202)", async () => {
+  const w = world();
+  const r = await w.start();
+  const id = await r.put(BOT, daily);
+  w.refuses = "0 9 * FOO *";
+  const odd = { ...daily, name: "Neu", prompt: "Neu", trigger: { type: "cron" as const, cron: w.refuses } };
+  await expect(r.put(BOT, odd, id)).rejects.toThrow("nie");
+  expect(r.list()).toMatchObject([{ ...daily, status: "active", automationId: "auto-2", pending: false }]);
+  expect(w.items).toMatchObject([{ id: "auto-2", trigger: daily.trigger, action: { prompt: daily.prompt } }]);
+  // One that never worked is kept with its error.
+  await r.put(TEAM, odd);
+  expect(r.list(TEAM)).toMatchObject([{ status: "error", error: "nie", trigger: odd.trigger }]);
+});
+
+it("goes back as well when the routine showed an error although it was running (K204)", async () => {
+  const w = world();
+  const r = await w.start();
+  const id = await r.put(BOT, daily);
+  w.chat = null;
+  await r.reconcile();
+  expect([r.list()[0]!.status, w.items.length]).toEqual(["error", 1]);
+  w.chat = "ses-1";
+  w.refuses = "0 9 * FOO *";
+  await expect(r.put(BOT, { ...daily, trigger: { type: "cron", cron: w.refuses } }, id)).rejects.toThrow("nie");
+  expect(r.list()[0]).toMatchObject({ ...daily, status: "active" });
+  expect(w.items).toMatchObject([{ trigger: daily.trigger }]);
+});
+
+it("does not go back when OpenCode is only out of reach", async () => {
+  const w = world();
+  const r = await w.start();
+  const id = await r.put(BOT, daily);
+  w.fail.create = "before";
+  await r.put(BOT, { ...daily, prompt: "Neu" }, id);
+  expect(r.list()[0]).toMatchObject({ status: "error", prompt: "Neu" });
 });

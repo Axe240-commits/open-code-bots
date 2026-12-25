@@ -219,6 +219,8 @@ export type RunInfo = RunOwner & {
   sessionID: string;
   /** Null when it could not be determined. */
   trigger: RunTrigger | null;
+  /** The routine that has started it, if known. */
+  routineId?: string;
   started: number;
   /** Null while running, or when the end was missed. */
   ended: number | null;

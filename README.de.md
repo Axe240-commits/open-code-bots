@@ -99,6 +99,7 @@ Presets:
 - Bis zu 20 Routinen pro Agent, jede mit eigenem Zeitplan (Cron-Ausdruck oder Intervall) und Auftrag
 - **Routinen** im `⋯`-Menü zeigt für jede Routine Status, letzten Lauf, nächsten Lauf und Fehler; dort lässt sie sich sofort starten, pausieren, ändern oder entfernen. Änderungen werden sofort gespeichert
 - Nutzt OpenCodes eingebaute Automations; läuft, solange OpenCode läuft
+- Ein fehlerhafter Zeitplan wird abgelehnt, die Routine läuft dann unverändert weiter. Ist der letzte Lauf gescheitert oder abgebrochen worden, steht das an der Routine
 - Statt nach Zeitplan kann eine Routine auch starten, wenn sich Dateien im Arbeitsordner ändern, etwa in `docs` oder nach dem Muster `**/*.md`; `.git` und `node_modules` zählen nie. Sie startet nach etwa 5 Sekunden Ruhe, spätestens nach einer Minute, dann höchstens einmal pro Minute und 12-mal pro Stunde. Der Auftrag nennt die geänderten Dateien. Änderungen während eines eigenen Laufs zählen nicht, ebenso wenig Änderungen, solange OpenCode geschlossen ist. Der ganze Benutzerordner lässt sich nicht beobachten
 - Auslöser für MCP-Ereignisse lässt OpenCode für Plugins nicht zu
 - Vorbereitete Routinen aus Vorlagen, Kopien und Importen sind zunächst ausgeschaltet

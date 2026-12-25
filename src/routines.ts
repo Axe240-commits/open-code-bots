@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { dataVersion, unknownFields } from "./data-format.js";
 import { fileMatcher, type FileTriggers } from "./file-watch.js";
+import { scheduleProblem } from "./schedule.js";
 import { say } from "./server-i18n.js";
 import { MAX_ROUTINES, type RemovingRoutine, type Trigger } from "./types.js";
 
@@ -78,13 +79,16 @@ export type RoutineOptions = {
   /** Watches files for routines that wait for changes. */
   files: Pick<FileTriggers, "set" | "keep" | "problem" | "close">;
   /** Starts a run of a routine that has no automation. */
-  send: (owner: RoutineOwner, sessionID: string, routine: RoutineConfig, files: string[]) => Promise<void>;
+  send: (owner: RoutineOwner, sessionID: string, routine: RoutineConfig & { id: string }, files: string[]) => Promise<void>;
   changed: () => void;
   now?: () => number;
 };
 
 /** Thrown by `target`: a run in this chat would work with outdated settings. */
 export class UnpreparedError extends Error {}
+
+/** Thrown by `automations.create`: OpenCode does not accept it as it is, so trying again is no use. */
+export class RefusedError extends Error {}
 
 const ANSWER_WITHIN = 10_000;
 /** Kept in the state of an automation, which the host stores and returns unchanged. */
@@ -188,6 +192,8 @@ export function createRoutines(options: RoutineOptions) {
   const states = new Map<string, RoutineState>();
   /** Why the automations of deleted routines are still there. */
   const removals = new Map<string, string>();
+  /** Why OpenCode does not accept a routine as it is, and whether one that was running had to go for it. */
+  const refused = new Map<string, { reason: string; wasRunning: boolean }>();
   /** The chat each routine was last set up for. */
   const targets = new Map<string, string>();
   let queue: Promise<unknown> = Promise.resolve();
@@ -455,6 +461,7 @@ export function createRoutines(options: RoutineOptions) {
       await change(id, { known: [{ id: null, sessions: [target.sessionID], directory: target.directory, verified: false, foreign: false }], pending: true });
       const { name, trigger, prompt } = get();
       let failure: unknown = null;
+      refused.delete(id);
       await ask(() => {
         creating.add(id);
         return Promise.resolve()
@@ -470,6 +477,7 @@ export function createRoutines(options: RoutineOptions) {
       }).catch((error: unknown) => void (failure = error));
       // The list decides: an answer may get lost although the automation was created.
       kept = (await survey(id, target.directory)).own.find((item) => matches(item, get(), target.sessionID));
+      if (!kept && failure instanceof RefusedError) refused.set(id, { reason: failure.message, wasRunning: [...taken.values()].includes("active") });
       if (!kept) throw failure ?? new Error(say("The automation was not created."));
     }
     const { id: automationID } = kept;
@@ -484,7 +492,7 @@ export function createRoutines(options: RoutineOptions) {
     const seen = () => JSON.stringify([[...states], data.removed.map((item) => item.id), [...removals]]);
     const before = seen();
     await work();
-    for (const map of [states, targets]) for (const id of map.keys()) if (!data.routines.some((item) => item.id === id)) map.delete(id);
+    for (const map of [states, targets, refused]) for (const id of map.keys()) if (!data.routines.some((item) => item.id === id)) map.delete(id);
     options.files.keep(new Set(data.routines.filter((item) => item.enabled && item.trigger.type === "files").map((item) => item.id)));
     for (const id of removals.keys()) if (!data.removed.some((item) => item.id === id)) removals.delete(id);
     if (seen() !== before) options.changed();
@@ -516,6 +524,9 @@ export function createRoutines(options: RoutineOptions) {
   function check(config: RoutineConfig): RoutineConfig {
     if (!isTrigger(config.trigger)) throw new Error(say("The trigger of the routine is invalid."));
     if (config.trigger.type === "files") fileMatcher(config.trigger.patterns);
+    // One that is switched off may be as it is, or it could not be switched off.
+    const problem = config.enabled ? scheduleProblem(config.trigger) : null;
+    if (problem) throw new Error(problem);
     if (!isText(config.prompt)) throw new Error(say("The routine has no task."));
     const trigger = structuredClone(config.trigger);
     return { name: config.name.trim() || say("Routine"), enabled: config.enabled, trigger, prompt: config.prompt };
@@ -612,7 +623,17 @@ export function createRoutines(options: RoutineOptions) {
         const status = states.get(id)?.status;
         next.pending = next.enabled && (known.pending || !sameConfig(known, next) || status === "missing" || status === "error");
         await store({ routines: data.routines.map((item) => (item === known ? next : item)) });
+        refused.delete(id);
         await reconcile(owner);
+        const refusal = refused.get(id);
+        // An error does not mean that nothing was running.
+        if (refusal && known.enabled && (status === "active" || refusal.wasRunning)) {
+          // The one that worked had to go first, so it is set up again.
+          const { name, trigger, prompt } = known;
+          await store({ routines: data.routines.map((item) => (item.id === id ? { ...item, name, trigger, prompt, enabled: true, pending: true } : item)) });
+          await reconcile(owner);
+          throw new Error(say("OpenCode does not accept this routine, so nothing was changed: {{error}}", { error: refusal.reason }));
+        }
       }),
     /** Starts a routine that waits for changed files, because of `files` or, without any, because the user wants it. */
     start: (id: string, files: string[] = [], owner?: RoutineOwner, base?: RoutineConfig): Promise<void> =>
@@ -625,9 +646,11 @@ export function createRoutines(options: RoutineOptions) {
         if (!target) throw new Error(say("There is no chat this routine could write to."));
         assertOpen();
         targets.set(id, target.sessionID);
+        // Its run begins before the answer arrives.
+        const at = now();
         await options.send(routine, target.sessionID, routine, files);
         // The run has begun, whatever becomes of this note.
-        await change(id, { lastStart: now() }).catch(() => undefined);
+        await change(id, { lastStart: at }).catch(() => undefined);
         options.changed();
       }),
     remove: (owner: RoutineOwner, id: string, base?: RoutineConfig): Promise<void> =>

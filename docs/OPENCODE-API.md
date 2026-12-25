@@ -63,6 +63,9 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 - `PATCH` ändert eine Automation am Ort und behält ID, Session und Zähler. Das wäre deutlich einfacher als das heutige Löschen und Neuanlegen, steht dem Server-Teil aber nicht zur Verfügung.
 - `Automation.Info` enthält `lastRunAt`, `lastOutcome` (`fired`, `late`, `skipped`, `disabled`, `failed`, `expired`), `lastOutput`, `nextDueAt`, `runCount` und `running`. Damit lässt sich „letzter Lauf“ und „nächster Termin“ ohne eigene Buchführung anzeigen.
 - Das Feld `state` bleibt über Läufe (Aktion `prompt`) und Neustarts unverändert, gemessen im Host-Smoke-Test. Das Plugin legt dort die Kennung der Routine ab.
+- **Ungültige Zeitpläne** lehnt der Host erst beim Anlegen ab, mit englischer Meldung (gemessen: falsche Teile oder Werte, unbekannte Zeitzone, Tage, die es nie gibt, weniger als 1 Minute). Das Plugin prüft das Eindeutige vorher selbst (`src/schedule.ts`), weil die alte Automation dann schon entfernt wäre.
+- **Doppelt ausgelöst:** Wird eine Automation während ihres eigenen Laufs erneut gestartet, tritt der Auftrag diesem Lauf bei; von zwei gleichzeitigen Starten wurde einer als `skipped` vermerkt. Es entstand kein zweiter Lauf.
+- `lastOutcome: "fired"` heißt nur, dass gestartet wurde, auch wenn der Lauf scheiterte. Das Ergebnis steht in der Historie.
 - Jede Automation hat höchstens einen Auslöser. Mehrere Routinen je Bot sind also mehrere Automationen.
 
 ## Integrationen und MCP (Goal 5)

@@ -154,6 +154,8 @@ function outcomeNote(outcome: string | undefined): string | undefined {
       return t("skipped");
     case "failed":
       return t("failed");
+    case "interrupted":
+      return t("stopped");
     case "expired":
       return t("expired");
     case "disabled":
