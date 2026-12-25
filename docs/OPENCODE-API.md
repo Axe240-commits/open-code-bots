@@ -124,8 +124,8 @@ Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem l
 
 ## Dauerbetrieb und Handy (Goal 6, gemessen mit 2.6.7 am isolierten Host)
 
-- **Weboberfläche:** Der Server liefert sie selbst aus. Sie bietet dieses Plugin zum Einschalten an und führt es aus, auch bei 390 × 844 Punkten mit Touch; das Panel steht dort unter „More...“. Die Doku sagt für die Web-Fassung noch das Gegenteil. Nachricht senden, Freigabe in der Zentrale und Läufe funktionierten. Die Eingabetaste schickte dort nichts ab, der Knopf „Send“ schon.
+- **Weboberfläche:** Der Server liefert sie selbst aus. Sie bietet dieses Plugin zum Einschalten an und führt es aus, auch bei 390 × 844 Punkten mit Touch; das Panel steht dort unter „More...“. Die Doku sagt für die Web-Fassung noch das Gegenteil. Nachricht senden, Freigabe in der Zentrale, Läufe sowie Routinen pausieren und fortsetzen funktionierten. Die Eingabetaste schickte dort nichts ab, der Knopf „Send“ schon.
 - **Kopplung:** `POST /api/pair` oder `opencode pair` liefert einen Code für `/auth/connect/{code}`, der einmal gilt. Das so erhaltene Token überlebt einen Neustart des Dienstes und wird mit einem neuen Passwort ungültig. Im Log stand es nicht.
-- **Ohne Anmeldung** antworten `/api/*` und `/openapi.json` mit 401, nur die leere Weboberfläche lädt. 30 falsche Passwörter hintereinander wurden weder gebremst noch gesperrt.
+- **Ohne Anmeldung** antworten alle 214 beschriebenen Endpunkte und `/openapi.json` mit 401, nur die leere Weboberfläche lädt. Eine fremde Website bekommt keine CORS-Freigabe. Passwort und Kopplungscode standen in keiner Datei des Hosts. 30 falsche Passwörter hintereinander wurden weder gebremst noch gesperrt.
 - **Dienst:** `opencode service start` ist wiederholbar. Nach einem Absturz startet er nicht von selbst wieder.
 - **Das Plugin lädt erst, wenn jemand es braucht.** Nach einem Neustart ohne verbundene App bleiben Datei-Auslöser stumm, und die Änderung wird nicht nachgeholt. Ein RPC-Aufruf (oder ein Lauf nach Zeitplan) lädt es; danach blieb es auch nach 6 Minuten ohne Client wach. Läufe nach Zeitplan starten ohne App, landen im Verlauf und werden durch Limits aufgehalten.
