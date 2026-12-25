@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { dataVersion, unknownFields } from "./data-format.js";
 import { fileMatcher, type FileTriggers } from "./file-watch.js";
+import { scheduleProblem } from "./schedule.js";
 import { say } from "./server-i18n.js";
 import { MAX_ROUTINES, type RemovingRoutine, type Trigger } from "./types.js";
 
@@ -516,6 +517,9 @@ export function createRoutines(options: RoutineOptions) {
   function check(config: RoutineConfig): RoutineConfig {
     if (!isTrigger(config.trigger)) throw new Error(say("The trigger of the routine is invalid."));
     if (config.trigger.type === "files") fileMatcher(config.trigger.patterns);
+    // One that is switched off may be as it is, or it could not be switched off.
+    const problem = config.enabled ? scheduleProblem(config.trigger) : null;
+    if (problem) throw new Error(problem);
     if (!isText(config.prompt)) throw new Error(say("The routine has no task."));
     const trigger = structuredClone(config.trigger);
     return { name: config.name.trim() || say("Routine"), enabled: config.enabled, trigger, prompt: config.prompt };
@@ -625,9 +629,11 @@ export function createRoutines(options: RoutineOptions) {
         if (!target) throw new Error(say("There is no chat this routine could write to."));
         assertOpen();
         targets.set(id, target.sessionID);
+        // Its run begins before the answer arrives.
+        const at = now();
         await options.send(routine, target.sessionID, routine, files);
         // The run has begun, whatever becomes of this note.
-        await change(id, { lastStart: now() }).catch(() => undefined);
+        await change(id, { lastStart: at }).catch(() => undefined);
         options.changed();
       }),
     remove: (owner: RoutineOwner, id: string, base?: RoutineConfig): Promise<void> =>

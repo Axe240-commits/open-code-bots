@@ -1172,3 +1172,15 @@ describe("routines for changed files", () => {
     expect(r.list()).toEqual([]);
   });
 });
+
+it("keeps a routine that works when a schedule with a slip is saved, and lets a broken one be switched off", async () => {
+  const w = world();
+  const r = await w.start();
+  const id = await r.put(BOT, daily);
+  const broken = { ...daily, trigger: { type: "cron" as const, cron: "0 99 * * *" } };
+  await expect(r.put(BOT, broken, id)).rejects.toThrow("99");
+  expect([w.log, r.list()[0]]).toMatchObject([["create auto-1"], { status: "active", trigger: daily.trigger }]);
+  await r.put(BOT, { ...broken, enabled: false }, id);
+  expect(r.list()[0]!.status).toBe("off");
+  await expect(r.put(BOT, broken, id)).rejects.toThrow("99");
+});

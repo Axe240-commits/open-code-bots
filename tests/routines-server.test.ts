@@ -651,3 +651,21 @@ describe("routines for changed files", () => {
     expect(tasks()).toEqual([]);
   });
 });
+
+it.each(["failed", "interrupted", "succeeded"])("shows at the routine that its last run has %s", async (outcome) => {
+  await start();
+  await add("Prüfe");
+  const at = Date.now();
+  Object.assign([...h!.automations.values()][0]!, { lastRunAt: at, lastOutcome: "fired" });
+  Object.assign(h!.sessions.get("ses-eins")!, { messages: [{ type: "synthetic", time: { created: at + 1 }, metadata: { source: "automation" } }] });
+  h!.emitHostEvent("session.execution.started", { sessionID: "ses-eins" }, at);
+  h!.emitHostEvent(`session.execution.${outcome}`, { sessionID: "ses-eins" }, at + 10);
+  await vi.waitFor(async () => expect((await h!.rpc("listRuns", { agentId: BOT })) as any).toMatchObject({ runs: [{ outcome, trigger: "routine" }] }));
+  const shown = async () => ((await h!.rpc("list")) as { agents: AgentView[] }).agents[0]!.routines[0]!;
+  await vi.waitFor(async () => expect((await shown()).lastRunAt).toBeDefined());
+  expect((await shown()).lastOutcome).toBe(outcome === "succeeded" ? "fired" : outcome);
+  // An earlier run says nothing about a later start.
+  Object.assign([...h!.automations.values()][0]!, { lastRunAt: at + 60_000 });
+  await vi.waitFor(async () => expect((await shown()).lastRunAt).toBe(new Date(at + 60_000).toISOString()), 5_000);
+  expect((await shown()).lastOutcome).toBe("fired");
+});

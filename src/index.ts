@@ -18,6 +18,7 @@ import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js"
 import { shellPolicyEffect } from "./shell-policy.js";
 import { createSubagentGuard, type Evaluation } from "./subagent-permissions.js";
 import type {
+  RunInfo,
   RunOwner,
   AgentInput,
   AgentRecord,
@@ -224,6 +225,8 @@ const CHAT_ANSWER = 10_000;
 const ROUTINE_RETRY = 60_000;
 /** Changed files that are named in the task of a run. */
 const SHOWN_FILES = 20;
+/** A run that began this close to the start of a routine is its run; in ms. */
+const SAME_START = 5_000;
 const LOOKUP_LIFETIME = 15_000;
 
 function customSkillGlobalId(agentID: string, skillID: string): string {
@@ -7518,6 +7521,17 @@ export default Plugin.define({
       if (await fs.stat(dataFile()).catch(() => null)) await dropLeftRoutines();
     }
     function routineEntries(owner: RoutineOwner): RoutineEntry[] {
+      const { runs } = runHistory.list(owner.teamId === null ? { agentId: owner.agentId } : { teamId: owner.teamId });
+      /** OpenCode only tells that a run was started, the history also what became of it. */
+      const outcomeOf = ({ lastRunAt, lastOutcome }: { lastRunAt: unknown; lastOutcome: string | null }): string | undefined => {
+        const at = new Date(toIso(lastRunAt) ?? NaN).getTime();
+        if (Number.isNaN(at) || (lastOutcome !== null && lastOutcome !== "fired" && lastOutcome !== "late")) return lastOutcome ?? undefined;
+        const distance = (run: RunInfo) => Math.abs(run.started - at);
+        const [run] = runs
+          .filter((item) => item.kind !== "member" && (item.kind === "team") === (owner.teamId !== null) && item.trigger === "routine" && distance(item) <= SAME_START)
+          .sort((a, b) => distance(a) - distance(b));
+        return run?.outcome === "failed" || run?.outcome === "interrupted" ? run.outcome : (lastOutcome ?? undefined);
+      };
       return routines.list(owner).map((item) => ({
         id: item.id,
         name: item.name,
@@ -7529,7 +7543,7 @@ export default Plugin.define({
         error: item.error,
         nextDueAt: toIso(item.nextDueAt),
         lastRunAt: toIso(item.lastRunAt),
-        lastOutcome: item.lastOutcome ?? undefined,
+        lastOutcome: outcomeOf(item),
       }));
     }
     /** What a client sent, with everything filled in that may be left out. */
