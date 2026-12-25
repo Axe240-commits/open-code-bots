@@ -134,6 +134,8 @@ function makeEditor(initial = "", editors?: FakeEditor[]): FakeEditor {
 
 type FakeRpcHandler = (input: any) => any | Promise<any>;
 type FakeHostOptions = {
+  /** Whether the keyboard is in the side panel. */
+  inPanel?: boolean;
   locale?: string;
   agents?: AgentView[];
   teams?: TeamView[];
@@ -296,6 +298,8 @@ function setupFakeHost(options: FakeHostOptions = {}) {
           PanelState: () => (visible ? "visible" : "closed"),
           TogglePanel: (panelId: string, opts: any) => dialogCalls.push({ method: "TogglePanel", args: [panelId, opts] }),
           OpenPanel: (panelId: string, opts: any) => dialogCalls.push({ method: "OpenPanel", args: [panelId, opts] }),
+          RegionFocused: () => options.inPanel ?? true,
+          Focus: (key: string) => dialogCalls.push({ method: "Focus", args: [key] }),
         };
       }
       if (name === "Dialog") {
@@ -1290,6 +1294,139 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(await shown({ agents: [fresh("a")] })).toContain("a ist bereit");
     expect(await shown({ agents: [fresh("a"), fresh("b")] })).not.toContain("ist bereit");
     expect(await shown({ agents: [agent("a", "a")] })).not.toContain("ist bereit");
+  });
+
+  it("uses only colors for text that are easy to read", () => {
+    // Measured against the backgrounds in use: text-weak 2.7–3.7:1, text-weaker 1.5–2.7:1, status-warning 2.2–2.5:1 in the light scheme. 4.5:1 is needed.
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, "../gui/init.ts"), "utf8");
+    expect(source.match(/color: "(text-weak|text-weaker|text-faint|status-warning|status-danger)"/g)).toBeNull();
+    // text-base only reaches 4.49:1 there.
+    expect(source).not.toContain('fill: "surface-2"');
+  });
+
+  it("continues with the keyboard at the right entry after saving and deleting", async () => {
+    const entries = [agent("a", "Anna"), agent("b", "Bert"), agent("c", "Carl")];
+    const setup = async (options: FakeHostOptions = {}) => {
+      const host: ReturnType<typeof setupFakeHost> = setupFakeHost({
+        agents: [...entries],
+        teams: [],
+        confirm: async () => true,
+        rpc: {
+          save: ({ id, input }: any) => {
+            const saved = { ...agent(id ?? "new", input.name), sessionID: null };
+            if (!id) host.data.agents = [...host.data.agents, saved];
+            return saved;
+          },
+          remove: ({ id }: any) => void (host.data.agents = host.data.agents.filter((item: any) => item.id !== id)),
+        },
+        ...options,
+      });
+      installTaskStub();
+      (await loadGui()).setup(host.ctx);
+      await flushPromises();
+      const press = async (label: string, index = 0) => {
+        const buttons = collect(host.panels[0].render(host.view, host.props)).filter((node) => node.type === "button" && node.args?.[0]?.text === label);
+        buttons[index]!.args[0].onPress();
+        await flushPromises(8);
+      };
+      const focused = () => host.dialogCalls.filter((call: any) => call.method === "Focus").map((call: any) => call.args[0]);
+      return { host, press, focused };
+    };
+
+    const { press, focused } = await setup();
+    await press("Details", 1);
+    await press("Speichern");
+    await press("Details", 1);
+    await press("Löschen");
+    await press("Details", 1);
+    await press("Löschen");
+    await press("Details");
+    await press("Löschen");
+    // The one that moved up, then the one before, and finally the button for a new one.
+    expect(focused()).toEqual(["edit-b", "edit-c", "edit-a", "new-entry"]);
+
+    const first = await setup({ agents: [] });
+    await first.press("Mit „Recherche-Bote“ anfangen");
+    await first.press("Speichern");
+    expect(first.focused()).toEqual(["first-chat"]);
+
+    // Whoever writes in the chat in the meantime is not interrupted.
+    const elsewhere = await setup({ inPanel: false });
+    await elsewhere.press("Details");
+    await elsewhere.press("Speichern");
+    expect(elsewhere.focused()).toEqual([]);
+  });
+
+  it("does the same for teams and routines (H208, W297, H207, H210)", async () => {
+    const alpha = { ...agent("a", "Anna"), sessionID: null, routines: [entry()] };
+    const host = setupFakeHost({
+      agents: [alpha],
+      teams: [],
+      confirm: async () => true,
+      rpc: {
+        get: () => alpha,
+        getTeamBoard: () => ({ board: "" }),
+        saveRoutine: ({ routineId }: any) => ({ id: routineId ?? "routine-2", agent: alpha }),
+        removeRoutine: () => ({ agent: alpha }),
+        save: ({ id, input }: any) => ({ ...alpha, id: id ?? "new", name: input.name }),
+        saveTeam: ({ id }: any) => {
+          const saved = team(id ?? "team-new", "Crew", "a");
+          host.data.teams = [saved];
+          return saved;
+        },
+        removeTeam: () => void (host.data.teams = []),
+      },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const press = async (label: string) => {
+      findButton(host, label).onPress();
+      await flushPromises(8);
+    };
+    const target = () => host.dialogCalls.filter((call: any) => call.method === "Focus").at(-1)?.args[0];
+    const keys = () => collect(host.panels[0].render(host.view, host.props)).map((node) => node.args?.[0]?.key);
+
+    // The only agent has no chat yet, but it is not new.
+    await press("Details");
+    await press("Speichern");
+    expect(target()).toBe("edit-a");
+
+    await press("Details");
+    await press("Bearbeiten");
+    await press("Speichern");
+    expect(target()).toBe("edit-routine-1");
+    await press("Bearbeiten");
+    await press("Entfernen");
+    expect(target()).toBe("add-routine");
+    await press("Routine hinzufügen");
+    await press("Speichern");
+    expect(target()).toBe("edit-routine-2");
+    await press("Zurück");
+
+    // Routines of an agent that is not saved yet have no id.
+    await press("Neuer Agent");
+    collect(host.panels[0].render(host.view, host.props)).find((node) => /Leerer/.test(node.args?.[0]?.label ?? ""))!.args[0].onPress();
+    await flushPromises();
+    await press("Routine hinzufügen");
+    await press("Übernehmen");
+    expect(target()).toBe("edit-new-0");
+    expect(keys()).toContain("edit-new-0");
+    await press("Bearbeiten");
+    expect(findButton(host, "Abbrechen").focusReturn).toBe("edit-new-0");
+    await press("Entfernen");
+    expect(target()).toBe("add-routine");
+    await press("Zurück");
+
+    collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs")!.args[0].onChange({ value: "teams" });
+    host.data.teams = [team("team-new", "Crew", "a")];
+    await press("Aktualisieren");
+    await press("Team Crew bearbeiten");
+    await press("Speichern");
+    expect(target()).toBe("edit-team-new");
+    await press("Team Crew bearbeiten");
+    await press("Team löschen");
+    expect(target()).toBe("new-entry");
   });
 
   it("gives every control a name for screen readers", async () => {
