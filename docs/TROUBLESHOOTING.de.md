@@ -11,9 +11,9 @@ Meldungen des Plugins stehen hier so, wie sie in einer deutschen Oberfläche ers
 In der Titelleiste fehlt der Knopf **Agents**.
 
 1. Öffne in OpenCode **Einstellungen → Extensions → Plugins**. Das Plugin muss dort stehen und eingeschaltet sein. Nach einem Update fragt OpenCode eventuell erneut um Erlaubnis.
-2. Steht es nicht dort, prüfe: `~/.config/opencode/plugins/agent-sidebar` zeigt auf den Ordner dieses Repos, und dort wurde `npm ci` ausgeführt.
+2. Steht es nicht dort, führe im Terminal `opencode plugin list` aus, zweimal mit einigen Sekunden Abstand: Kurz nach einem Start findet der Befehl nichts. Fehlt das Plugin beide Male, [installiere es erneut](../README.de.md#installation--entwicklung). Nutzt du stattdessen einen Klon, prüfe: `~/.config/opencode/plugins/agent-sidebar` zeigt auf den Ordner dieses Repos, und dort wurde `npm ci` ausgeführt.
 3. Starte vollständig neu.
-4. Fehlt es immer noch, trage den vollen Pfad dieser Verknüpfung unter `plugins` in `~/.config/opencode/opencode.jsonc` ein, zum Beispiel `"plugins": ["/Users/du/.config/opencode/plugins/agent-sidebar"]`, und starte noch einmal vollständig neu.
+4. Fehlt ein Klon immer noch, trage den vollen Pfad dieser Verknüpfung unter `plugins` in `~/.config/opencode/opencode.jsonc` ein, zum Beispiel `"plugins": ["/Users/du/.config/opencode/plugins/agent-sidebar"]`, und starte noch einmal vollständig neu.
 
 ## Die Agenten sind gesperrt
 
@@ -31,7 +31,7 @@ Starte vollständig neu. Das Plugin hat nichts überschrieben. Ändere die Daten
 
 > … stammt aus einer neueren Version dieses Plugins (Datenversion …, unterstützt bis …). Es wurde nichts verändert. Bitte das Plugin aktualisieren.
 
-Die Daten stammen von einer neueren Version des Plugins, als jetzt installiert ist. Führe in seinem Ordner `git pull` und `npm ci` aus und starte vollständig neu.
+Die Daten stammen von einer neueren Version des Plugins, als jetzt installiert ist. Führe `opencode plugin update` aus, bei einem Klon in seinem Ordner `git pull` und `npm ci`, und starte vollständig neu. Hast du einen bestimmten Stand installiert (`#<commit>`), ändert `update` ihn nicht; [füge das Plugin ohne Stand hinzu](../README.de.md#aktualisieren-und-zurückgehen).
 
 > Agent-Daten konnten nicht geladen werden: …
 

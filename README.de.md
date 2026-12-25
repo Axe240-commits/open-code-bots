@@ -32,9 +32,44 @@ Einzelheiten stehen im [Testplan](docs/TESTPLAN.md).
 
 ## Installation & Entwicklung
 
-**Voraussetzungen:** macOS oder Linux, Node.js 22 LTS **ab 22.19.0** (empfohlen; getestet mit 22.23.5) oder eine von Vitest ausdrücklich unterstützte aktuelle LTS-Version (lokal getestet mit 26.13.1), npm und – für den lokalen Secret-Scan – [gitleaks](https://github.com/gitleaks/gitleaks) (getestet mit 8.30.1). Ohne gitleaks blockiert der pre-commit-Hook bewusst jeden Commit. Für die GUI wird OpenCode Desktop mit Psychoscript-Unterstützung benötigt (getestet mit **OpenCode 2.6.7**, Vertrag `1.23`, `@opencode/plugin` 2.6.7); das frühere Electron-`.cjs`-Bundle wird von OpenCode Desktop nicht mehr geladen.
+**Voraussetzungen:** macOS oder Linux, OpenCode Desktop mit Psychoscript-Unterstützung (getestet mit **OpenCode 2.6.7**, Vertrag `1.23`), [Git](https://git-scm.com) und der Befehl `opencode` im Terminal.
 
-Das Plugin liegt standardmäßig unter `~/.config/opencode/plugins/agent-sidebar`. Dort findet OpenCode es von selbst; ein Eintrag unter `plugins` in `opencode.jsonc` war im Test mit Server und Weboberfläche nicht nötig. Fehlt das Plugin in der Desktop-App, hilft die [Fehlerhilfe](docs/TROUBLESHOOTING.de.md#das-plugin-erscheint-nicht). Der lokale Entwicklungsstand wird per Symlink eingebunden:
+```bash
+opencode plugin add github:Axe240-commits/open-code-bots
+```
+
+Danach OpenCode vollständig neu starten: App beenden, `opencode service stop`, App wieder öffnen. OpenCode fragt um Erlaubnis und listet, welche Fähigkeiten das Plugin anfordert. Fehlt das Plugin, hilft die [Fehlerhilfe](docs/TROUBLESHOOTING.de.md#das-plugin-erscheint-nicht). Dieser Weg ist mit Server und Weboberfläche geprüft, noch nicht in der Desktop-App.
+
+### Aktualisieren und zurückgehen
+
+```bash
+opencode plugin check      # gibt es etwas Neueres?
+opencode plugin update     # einspielen
+```
+
+Kurz nach dem Start von OpenCode melden beide eventuell einige Sekunden lang, es gebe kein Plugin oder kein Update. Wiederhole `check`, bis `agent-sidebar` dort steht.
+
+Automatische Updates gibt es nicht: Eine neue Version bekommt dieselben Rechte auf deinem Rechner, deshalb entscheidest du über den Zeitpunkt. OpenCode fragt eventuell erneut um Erlaubnis. Danach vollständig neu starten.
+
+Zum Zurückgehen nennst du den gewünschten Stand und startest vollständig neu:
+
+```bash
+opencode plugin remove github:Axe240-commits/open-code-bots
+opencode plugin add "github:Axe240-commits/open-code-bots#<commit>"
+```
+
+Den jetzigen Commit zeigt `opencode plugin check`; notiere ihn vor einem Update. Ein genannter Stand bleibt, auch `update` ändert ihn nicht. So folgst du wieder dem neuesten:
+
+```bash
+opencode plugin remove "github:Axe240-commits/open-code-bots#<commit>"
+opencode plugin add github:Axe240-commits/open-code-bots
+```
+
+Deine Agenten liegen in `~/.config/opencode/agent-sidebar` und bleiben bei alldem erhalten. Hat eine neuere Version die Daten umgestellt, versteht eine ältere sie eventuell nicht; sie ändert dann nichts und meldet das. Wer auch dann zurück will, kopiert diesen Ordner vor dem Update, während OpenCode beendet ist. Beim Zurückgehen dann OpenCode beenden, den jetzigen Ordner beiseitelegen und die Kopie an seine Stelle setzen, bevor die ältere Version startet. Was seit der Kopie dazukam, fehlt dann.
+
+### Aus einem Klon (Entwicklung)
+
+Zusätzlich nötig: Node.js 22 LTS **ab 22.19.0** (empfohlen; getestet mit 22.23.5) oder eine von Vitest ausdrücklich unterstützte aktuelle LTS-Version (lokal getestet mit 26.13.1), npm und für den lokalen Secret-Scan [gitleaks](https://github.com/gitleaks/gitleaks) (getestet mit 8.30.1). Ohne gitleaks blockiert der pre-commit-Hook bewusst jeden Commit.
 
 ```bash
 git clone https://github.com/Axe240-commits/open-code-bots.git ~/Projekte/open-code-bots
@@ -45,7 +80,7 @@ mkdir -p ~/.config/opencode/plugins
 ln -s ~/Projekte/open-code-bots ~/.config/opencode/plugins/agent-sidebar
 ```
 
-Danach OpenCode vollständig neu starten: App beenden, `opencode service stop`, App wieder öffnen.
+OpenCode findet die Verknüpfung von selbst; ein Eintrag unter `plugins` in `opencode.jsonc` war im Test mit Server und Weboberfläche nicht nötig. Nutze entweder den Klon oder das Paket, nicht beides. Zum Wechseln auf das Paket die Verknüpfung löschen (`rm ~/.config/opencode/plugins/agent-sidebar`), ebenso einen Eintrag dafür unter `plugins` in `opencode.jsonc`, dann `opencode plugin add`; die Agenten bleiben.
 
 **Erste Schritte:** Die [Anleitung](docs/GUIDE.de.md) führt zum ersten Agenten und zeigt vier weitere Beispiele.
 
@@ -61,6 +96,8 @@ npm test           # vitest run
 Nach Änderungen an der GUI (Zero-Build unter `gui/`, Manifest `plugin.toml`): in OpenCode **Einstellungen → Extensions → Plugins → Reload**; bei geändertem Datei-Hash fragt OpenCode erneut um Erlaubnis und listet die angeforderten Capabilities. Die GUI-Quellen werden von OpenCode Desktop direkt geladen, ein separates Bundle gibt es nicht mehr.
 
 Host-Test gegen einen isolierten echten OpenCode-Server (keine Modellaufrufe, keine eigenen Daten): `npm run test:host`
+
+Installieren, Aktualisieren und Zurückgehen als Paket, ebenso isoliert: `npm run test:package`
 
 Secret-Scan lokal aktivieren (einmalig pro Clone):
 
@@ -171,7 +208,7 @@ Im Editor eines Agenten oder Teams kannst du unter **Limits** festlegen, wie vie
 
 ## Dauerbetrieb und Handy
 
-**Dauerbetrieb.** Routinen laufen, solange der Hintergrunddienst von OpenCode läuft, auch ohne offene App. Nach einem Neustart des Rechners oder einem Absturz muss er wieder gestartet werden, und Routinen, die auf geänderte Dateien reagieren, warten, bis etwas das Plugin weckt. Beides erledigt dieses Skript, bei jeder Anmeldung und dann alle fünf Minuten:
+**Dauerbetrieb.** Routinen laufen, solange der Hintergrunddienst von OpenCode läuft, auch ohne offene App. Nach einem Neustart des Rechners oder einem Absturz muss er wieder gestartet werden, und Routinen, die auf geänderte Dateien reagieren, warten, bis etwas das Plugin weckt. Beides erledigt dieses Skript, bei jeder Anmeldung und dann alle fünf Minuten. Es liegt im Repo; [klone es](#aus-einem-klon-entwicklung) also und behalte den Ordner. Ist das Paket installiert, braucht es weder `npm ci` noch die Verknüpfung:
 
 ```bash
 node scripts/always-on.mjs install   # macOS (launchd) und Linux (systemd); "remove" macht es rückgängig
@@ -279,7 +316,7 @@ Die [Anleitung](docs/GUIDE.de.md) zeigt erste Schritte, Beispiele und häufige F
 
 ## Plugin deaktivieren
 
-Einen Plugin-Eintrag in `~/.config/opencode/opencode.jsonc` entfernen, falls vorhanden, den Symlink löschen (`rm ~/.config/opencode/plugins/agent-sidebar`) und OpenCode neu starten. Die Daten unter `~/.config/opencode/agent-sidebar/` bleiben erhalten.
+`opencode plugin remove github:Axe240-commits/open-code-bots` ausführen (mit `#<commit>`, falls so hinzugefügt), bei einem Klon stattdessen den Symlink löschen (`rm ~/.config/opencode/plugins/agent-sidebar`) und OpenCode neu starten. Die Daten unter `~/.config/opencode/agent-sidebar/` bleiben erhalten.
 
 ## Lizenz
 

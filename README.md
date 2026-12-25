@@ -28,8 +28,44 @@ The [test plan](docs/TESTPLAN.md) (German) has the details.
 
 - macOS or Linux
 - OpenCode Desktop with GUI plugin support (tested with **2.6.7**, contract `1.23`)
-- Node.js **22.19.0 or later** in the 22 LTS line (tested with 22.23.5), or 26 (tested with 26.13.1), and npm
-- [gitleaks](https://github.com/gitleaks/gitleaks), only if you want to commit with the repository's hook
+- [Git](https://git-scm.com) and the `opencode` command in the terminal
+
+```bash
+opencode plugin add github:Axe240-commits/open-code-bots
+```
+
+Then restart OpenCode completely: quit the app, run `opencode service stop` and open the app again. OpenCode asks for permission and lists the capabilities the plugin requests. If the plugin is missing, see [Troubleshooting](docs/TROUBLESHOOTING.md#the-plugin-does-not-appear). This way of installing was tested with the server and the web interface, not in the desktop app yet.
+
+### Update and go back
+
+```bash
+opencode plugin check      # is there something newer?
+opencode plugin update     # install it
+```
+
+Right after OpenCode has started, both may say for a few seconds that there is no plugin or no update. Repeat `check` until it lists `agent-sidebar`.
+
+There are no automatic updates: a new version gets the same rights on your computer, so you decide when. OpenCode may ask for permission again. Restart completely afterwards.
+
+To go back, name the version you want and restart completely:
+
+```bash
+opencode plugin remove github:Axe240-commits/open-code-bots
+opencode plugin add "github:Axe240-commits/open-code-bots#<commit>"
+```
+
+`opencode plugin check` shows the commit you have now; write it down before an update. A named version stays as it is, and `update` does not change it. To follow the newest one again:
+
+```bash
+opencode plugin remove "github:Axe240-commits/open-code-bots#<commit>"
+opencode plugin add github:Axe240-commits/open-code-bots
+```
+
+Your agents are kept in `~/.config/opencode/agent-sidebar` and survive all of this. An older version may not understand data that a newer one has converted; it then changes nothing and says so. To be able to go back in that case too, copy that folder before updating, while OpenCode is stopped. When going back, stop OpenCode, move the current folder aside and put the copy in its place before you start the older version. What changed since the copy is then missing.
+
+### From a clone, for development
+
+You also need Node.js **22.19.0 or later** in the 22 LTS line (tested with 22.23.5), or 26 (tested with 26.13.1), npm, and [gitleaks](https://github.com/gitleaks/gitleaks) if you want to commit with the repository's hook.
 
 ```bash
 git clone https://github.com/Axe240-commits/open-code-bots.git
@@ -39,7 +75,7 @@ mkdir -p ~/.config/opencode/plugins
 ln -s "$PWD" ~/.config/opencode/plugins/agent-sidebar
 ```
 
-Then restart OpenCode completely: quit the app, run `opencode service stop` and open the app again. OpenCode finds the plugin in that folder; an entry under `plugins` in `opencode.jsonc` was not needed in our test with the server and the web interface. If the plugin is missing in the desktop app, see [Troubleshooting](docs/TROUBLESHOOTING.md#the-plugin-does-not-appear). It asks for permission and lists the capabilities the plugin requests.
+Use either the clone or the package, not both. To switch to the package, delete the link (`rm ~/.config/opencode/plugins/agent-sidebar`) and an entry for it under `plugins` in `opencode.jsonc`, if there is one, before `opencode plugin add`; the agents stay.
 
 **First steps:** the [guide](docs/GUIDE.md) leads you to your first agent and shows four more setups.
 
@@ -132,7 +168,7 @@ In the editor of an agent or team, **Limits** sets how many tokens and how much 
 
 ## Always on, and on your phone
 
-**Always on.** Routines run while the background service of OpenCode runs, even without an open app. After a restart of the computer or a crash it has to be started again, and routines that react to changed files wait until something wakes the plugin. This script does both, at every login and then every five minutes:
+**Always on.** Routines run while the background service of OpenCode runs, even without an open app. After a restart of the computer or a crash it has to be started again, and routines that react to changed files wait until something wakes the plugin. This script does both, at every login and then every five minutes. It is part of the repository, so [clone it](#from-a-clone-for-development) and keep the folder; with the package installed, neither `npm ci` nor the link is needed:
 
 ```bash
 node scripts/always-on.mjs install   # macOS (launchd) and Linux (systemd); "remove" undoes it
@@ -181,13 +217,7 @@ Tests never touch your real plugin data. `main` is protected: changes go through
 
 ## Removing it
 
-Delete the link and restart OpenCode completely. If you have entered the plugin in `~/.config/opencode/opencode.jsonc`, remove it there as well.
-
-```bash
-rm ~/.config/opencode/plugins/agent-sidebar
-```
-
-This only removes the link. The cloned repository stays, and your data in `~/.config/opencode/agent-sidebar/` is kept.
+Run `opencode plugin remove github:Axe240-commits/open-code-bots` (with `#<commit>` if you added it that way). With a clone, delete the link instead (`rm ~/.config/opencode/plugins/agent-sidebar`), and an entry for it under `plugins` in `opencode.jsonc` if there is one. Then restart OpenCode completely. The data in `~/.config/opencode/agent-sidebar/` stays until you delete it.
 
 ## License
 
