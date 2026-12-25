@@ -835,6 +835,7 @@ export default plugin.defineWindow((ctx) => {
     if (!target) {
       state.newRoutines = draft.index < 0 ? [...state.newRoutines, value] : state.newRoutines.map((item, i) => (i === draft.index ? value : item));
       closeRoutine();
+      continueAt(newRoutineKey(draft.index < 0 ? state.newRoutines.length - 1 : draft.index));
       return;
     }
     void finishRoutine(draft, () => storeRoutine(target, draft.id, value, draft.base));
@@ -857,6 +858,7 @@ export default plugin.defineWindow((ctx) => {
     if (!target) {
       state.newRoutines = state.newRoutines.filter((_, i) => i !== draft.index);
       closeRoutine();
+      continueAt("add-routine");
       return;
     }
     if (!id || !base) return;
@@ -1065,7 +1067,7 @@ export default plugin.defineWindow((ctx) => {
         state.editingId = null;
         state.view = { mode: "list" };
         notify();
-        continueAt(firstChatNote() ? "first-chat" : cardKey(saved.id));
+        continueAt(!editingId && firstChatNote() ? "first-chat" : cardKey(saved.id));
         const failed = editingId ? undefined : saved.routines?.find((item) => item.status === "error");
         toastSaved(t("Agent saved"), failed ? { ...saved, routineError: failed.error ?? undefined } : saved);
       } catch (err) {
@@ -1984,10 +1986,13 @@ export default plugin.defineWindow((ctx) => {
     const id = view.mode === "routines" ? ("teamId" in view.target ? view.target.teamId : view.target.agentId) : view.mode === "edit" ? state.editingId : view.mode === "team-edit" ? state.editingTeamId : null;
     const target = view.mode === "routine" ? state.routineDraft?.id : id;
     if (target) return cardKey(target);
+    if (view.mode === "routine" && state.routineDraft && state.routineDraft.index >= 0) return newRoutineKey(state.routineDraft.index);
     return view.mode === "routine" ? "add-routine" : view.mode === "edit" || view.mode === "team-edit" ? "new-entry" : undefined;
   }
 
   const cardKey = (id: string) => `edit-${id}`;
+  /** Routines of an agent that is not saved yet have no id. */
+  const newRoutineKey = (index: number) => cardKey(`new-${index}`);
 
   /** Save and Delete lose the keyboard, because OpenCode takes it from a button that is disabled. Whoever has moved on to the chat stays there. */
   function continueAt(key: string) {
@@ -3026,7 +3031,7 @@ export default plugin.defineWindow((ctx) => {
         statusBadge({ kind: "idle", label: routine.enabled ? t("Active") : t("Off") }),
         ownRoutineName(routine.name) ? describeTrigger(routine.trigger) : "",
         null,
-        [ui.button({ text: t("Edit"), icon: "pencil-line", size: "small", variant: "ghost-muted", disabled: state.saving, onPress: () => openRoutine(null, routine, index) })],
+        [ui.button({ key: newRoutineKey(index), text: t("Edit"), icon: "pencil-line", size: "small", variant: "ghost-muted", disabled: state.saving, onPress: () => openRoutine(null, routine, index) })],
       ),
     );
     // One that a template brings can still be removed, so that the agent can be created without it.
@@ -3199,7 +3204,7 @@ export default plugin.defineWindow((ctx) => {
                 ? ui.row({ w: "full", gap: 8, align: "center" }, [
                     ui.text(t("The team board could not be loaded. You can edit it once it has loaded."), {
                       size: 11,
-                      color: "status-danger",
+                      color: "status-danger-strong",
                       wrap: true,
                       grow: 1,
                     }),
