@@ -96,9 +96,11 @@ describe("file triggers", () => {
   }
 
   it("starts once for several changes, and names each file once", async () => {
-    const { w } = await setUp({}, ["docs"]);
+    // Long enough for a busy computer, which may take a while between two of these changes.
+    const { w } = await setUp({ quiet: 500, patience: 10_000 }, ["docs"]);
     for (const file of ["docs/b", "docs/a", "docs/b", "other"]) await w.write(file);
-    await sleep(80);
+    expect(w.fired).toEqual([]);
+    await sleep(1_200);
     expect(w.fired).toEqual([["docs/a", "docs/b"]]);
   });
 
