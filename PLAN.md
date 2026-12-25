@@ -303,7 +303,8 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 **Ziel:** Bots und Teams arbeiten selbstständig, ohne dass der Nutzer jeden Lauf anstößt.
 
 - [x] Routine wird eine Liste von Routinen pro Agent/Team; bestehende Einzelroutine migrieren.
-- [ ] Trigger-Arten: Zeitplan (Cron/Intervall), MCP-Event, Dateiänderung (konfigurierte Pfade/Globs, debounced).
+- [x] Trigger-Arten: Zeitplan (Cron/Intervall) und Dateiänderung (konfigurierte Pfade/Globs, debounced).
+- [ ] Trigger-Art MCP-Event: wartet auf OpenCode. Der Host lehnt sie für Plugins und über HTTP ab (gemessen mit 2.6.7, siehe `docs/OPENCODE-API.md`); nur ein Modell darf sie im Chat anlegen.
 - [x] Teams erhalten eigene Routinen (z. B. wöchentlicher Team-Bericht).
 - [x] Routine-Ansicht: letzter Lauf, Ergebnis, nächster Termin, pausieren, sofort starten.
 - [ ] Alle Runs landen in der Historie aus Goal 2.

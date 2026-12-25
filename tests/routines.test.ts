@@ -11,11 +11,14 @@ const hourly = { name: "Stündlich", enabled: true, trigger: { type: "every" as 
 function world(content: unknown = null) {
   let next = 0;
   const w = {
+    watched: new Map<string, string[]>(),
+    sent: [] as string[][],
+    problem: null as string | null,
     disk: content === null ? null : JSON.stringify(content),
     items: [] as Array<Record<string, any> & { id: string }>,
     /** Every change at the host, in order. */
     log: [] as string[],
-    fail: {} as { hang?: boolean; list?: boolean; write?: boolean; create?: "before" | "after"; delete?: (id: string) => boolean },
+    fail: {} as { watch?: boolean; send?: boolean; hang?: boolean; list?: boolean; write?: boolean; create?: "before" | "after"; delete?: (id: string) => boolean },
     chat: "ses-1" as string | null,
     hidden: false,
     failAfterCreate: false,
@@ -71,6 +74,21 @@ function world(content: unknown = null) {
           w.targets++;
           if (w.unprepared) throw new UnpreparedError("Modell fehlt");
           return w.chat ? { sessionID: w.chat, directory: "/work" } : null;
+        },
+        files: {
+          set: async (id, directory, patterns) => {
+            if (w.fail.watch) throw new Error("Ordner fehlt");
+            w.watched.set(id, [directory, ...patterns]);
+          },
+          keep: (ids) => {
+            for (const id of w.watched.keys()) if (!ids.has(id)) w.watched.delete(id);
+          },
+          problem: () => w.problem,
+          close: () => w.watched.clear(),
+        },
+        send: async (_, sessionID, routine, files) => {
+          if (w.fail.send) throw new Error("Limit erreicht");
+          w.sent.push([sessionID, routine.prompt, ...files]);
         },
         answerWithin: 40,
         changed: () => undefined,
@@ -1061,5 +1079,96 @@ describe("routines.json", () => {
     const r = await w.start();
     await r.put(BOT, { ...daily, name: "Neu" }, "r1");
     expect(w.stored()).toMatchObject({ later: { a: 1 }, routines: [{ name: "Neu", extra: true }] });
+  });
+});
+
+describe("routines for changed files", () => {
+  const files = { name: "Bei Änderung", enabled: true, trigger: { type: "files" as const, patterns: ["docs"] }, prompt: "Prüfe" };
+
+  it("watches instead of creating an automation, also after a restart", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, files);
+    expect(r.list()[0]).toMatchObject({ status: "active", automationId: null, known: [], pending: false });
+    expect([[...w.watched], w.log]).toEqual([[[id, ["/work", "docs"]]], []]);
+    await r.close(0);
+    expect(w.watched.size).toBe(0);
+    const again = await w.start();
+    await again.reconcile();
+    expect([[...w.watched.keys()], again.isUnfinished()]).toEqual([[id], false]);
+  });
+
+  it("switches between a schedule and files without leaving anything behind", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    await r.put(BOT, files, id);
+    expect([w.items, w.watched.size, r.list()[0]!.status]).toEqual([[], 1, "active"]);
+    await r.put(BOT, daily, id);
+    expect([w.items.length, w.watched.size]).toEqual([1, 0]);
+  });
+
+  it("does not watch as long as the old automation may still run", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, daily);
+    w.fail.delete = () => true;
+    await r.put(BOT, files, id);
+    expect([w.items.length, w.watched.size, r.list()[0]!.status, r.isUnfinished()]).toEqual([1, 0, "error", true]);
+    w.fail = {};
+    await r.reconcile();
+    expect([w.items.length, w.watched.size, r.list()[0]!.status]).toEqual([0, 1, "active"]);
+  });
+
+  it.each(["off", "removed"])("stops watching once it is %s", async (what) => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(BOT, files);
+    await (what === "off" ? r.put(BOT, { ...files, enabled: false }, id) : r.remove(BOT, id));
+    expect(w.watched.size).toBe(0);
+    await expect(r.start(id, ["docs/a"])).rejects.toThrow();
+    expect(w.sent).toEqual([]);
+  });
+
+  it("sends the task with the files and remembers when", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(TEAM, files);
+    await r.start(id, ["docs/a"]);
+    expect(w.sent).toEqual([["ses-1", "Prüfe", "docs/a"]]);
+    expect(r.list()[0]!.lastRunAt).toBe(1);
+    expect(w.stored().routines[0].lastStart).toBe(1);
+    await expect(r.start(id, [], BOT)).rejects.toThrow();
+    await expect(r.start(id, [], TEAM, { ...files, prompt: "Alt" })).rejects.toThrow();
+  });
+
+  it("does not run in a chat that is not ready, and starts none that has an automation", async () => {
+    const w = world();
+    const r = await w.start();
+    const id = await r.put(TEAM, files);
+    w.unprepared = true;
+    await expect(r.start(id)).rejects.toThrow("Modell fehlt");
+    w.unprepared = false;
+    const other = await r.put(BOT, daily);
+    await expect(r.start(other)).rejects.toThrow();
+    expect(w.sent).toEqual([]);
+  });
+
+  it("shows when watching fails and what kept a run from starting", async () => {
+    const w = world();
+    const r = await w.start();
+    w.fail.watch = true;
+    await r.put(BOT, files);
+    expect(r.list()[0]).toMatchObject({ status: "error", error: "Ordner fehlt" });
+    w.fail = {};
+    await r.reconcile();
+    w.problem = "Zu oft";
+    expect(r.list()[0]).toMatchObject({ status: "active", error: "Zu oft" });
+  });
+
+  it("refuses patterns that cannot be used", async () => {
+    const r = await world().start();
+    for (const patterns of [[], ["../x"]]) await expect(r.put(BOT, { ...files, trigger: { type: "files", patterns } })).rejects.toThrow();
+    expect(r.list()).toEqual([]);
   });
 });

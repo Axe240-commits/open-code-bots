@@ -36,6 +36,7 @@ export const CRON_PRESETS: CronPreset[] = [
 
 export function triggerPresetId(trigger: Trigger | undefined): string {
   if (!trigger) return "weekly-mon-9";
+  if (trigger.type === "files") return "files";
   if (trigger.type === "every") {
     const match = CRON_PRESETS.find((preset) => preset.trigger.type === "every" && preset.trigger.every === trigger.every);
     return match?.id ?? "custom-cron";
@@ -48,6 +49,7 @@ export function triggerPresetId(trigger: Trigger | undefined): string {
 
 export function describeTrigger(trigger: Trigger | undefined): string {
   if (!trigger) return t("No schedule");
+  if (trigger.type === "files") return t("When files change: {{patterns}}", { patterns: trigger.patterns.join(", ") });
   if (trigger.type === "every") {
     const preset = CRON_PRESETS.find((item) => item.trigger.type === "every" && item.trigger.every === trigger.every);
     return preset ? t(preset.label) : t("Every {{interval}}", { interval: trigger.every });
@@ -173,11 +175,11 @@ export function routineTimes(routine: RoutineEntry): string {
 }
 
 export function routineSummary(agent: Pick<AgentView, "routines" | "removingRoutines"> & Partial<Pick<AgentView, "routine">>): string | undefined {
-  const routines: Array<RoutineInput & { status?: string }> = agent.routines.length > 0 ? agent.routines : agent.routine ? [agent.routine] : [];
+  const routines: Array<RoutineInput & { status?: string; error?: string | null }> = agent.routines.length > 0 ? agent.routines : agent.routine ? [agent.routine] : [];
   const parts: string[] = [];
   if (agent.removingRoutines?.length) parts.push(t("Removed routine may still run"));
   if (routines.length > 1) parts.push(t("{{count}} routines", { count: routines.length }));
-  if (routines.some((item) => item.status === "error")) parts.push(t("Routine with an error"));
+  if (routines.some((item) => item.status === "error" || item.error)) parts.push(t("Routine with an error"));
   else if (routines.some((item) => item.enabled && item.status === "missing")) parts.push(t("Routine missing"));
   else if (routines.length === 1) {
     const [routine] = routines;

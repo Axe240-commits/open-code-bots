@@ -406,6 +406,35 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   };
+  await step("Geänderte Dateien starten genau einen Lauf, die eigenen Änderungen des Bots keinen", async () => {
+    const watched = dir("beobachtet");
+    await fs.mkdir(path.join(watched, "docs"), { recursive: true });
+    const watcher = await rpc("save", { input: agentInput("Wächter", { preset: "autonomous", directory: watched }) });
+    const before = (await automations()).length;
+    // Von Hand gestartet, ändert der Bot in seinem Lauf selbst eine beobachtete Datei. Das ist der erste Start,
+    // also hält ihn auch kein Mindestabstand auf.
+    const files = { enabled: true, name: "Bei Änderung", trigger: { type: "files", patterns: ["docs"] }, prompt: "Prüfe" };
+    const writing = `WERKZEUG${JSON.stringify({ name: "write", input: { path: path.join(watched, "docs/antwort.md"), content: "neu" } })}`;
+    const { id, agent } = await rpc("saveRoutine", { agentId: watcher.id, routine: { ...files, prompt: writing } });
+    assert.equal((await automations()).length, before);
+    await rpc("startRoutine", { agentId: watcher.id, routineId: id, base: agent.routines[0] });
+    await waitForRun(watcher.id, 1, "succeeded");
+    assert.equal(await fs.readFile(path.join(watched, "docs/antwort.md"), "utf8"), "neu");
+    await new Promise((resolve) => setTimeout(resolve, 8_000));
+    assert.equal((await runsOf(watcher.id)).length, 1);
+
+    const [current] = (await rpc("list")).agents.find((item) => item.id === watcher.id).routines;
+    await rpc("saveRoutine", { agentId: watcher.id, routineId: id, routine: files, base: current });
+    for (const name of ["egal.txt", "docs/a.md", "docs/b.md"]) await fs.writeFile(path.join(watched, name), "x");
+    assert.equal((await waitForRun(watcher.id, 2, "succeeded")).trigger, "routine");
+    const { sessionID, routines: after } = (await rpc("list")).agents.find((item) => item.id === watcher.id);
+    assert.deepEqual([after[0].status, after[0].error], ["active", null]);
+    const context = await request("GET", `/api/session/${sessionID}/context`);
+    const task = (context.data.data ?? context.data).findLast((item) => item.type === "synthetic");
+    assert.match(task.text, /^Prüfe\n\n.*\n- "docs\/a\.md"\n- "docs\/b\.md"$/);
+    await rpc("remove", { id: watcher.id });
+  });
+
   const waitForRequests = async (count) => {
     const deadline = Date.now() + 15_000;
     for (;;) {

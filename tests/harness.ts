@@ -402,6 +402,9 @@ export async function createHarness(options: HarnessOptions = {}) {
       if (onPrompt) await onPrompt(session, String(text ?? ""));
       else addAssistantMessage(session, `Antwort von ${session.agent}: ${String(text ?? "").slice(0, 30)}`);
     },
+    synthetic: async ({ sessionID, text, description, metadata }: any) => {
+      requireSession(sessionID).messages.push({ type: "synthetic", time: { created: Date.now() }, text, description, metadata } as unknown as SessionMessage);
+    },
     wait: async ({ sessionID }: any) => {
       const session = requireSession(sessionID);
       if (onWait) await onWait(session);

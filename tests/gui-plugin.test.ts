@@ -2148,6 +2148,23 @@ describe("several routines", () => {
     expect(w.host.toasts.map((item) => item.title)).toEqual(["Routine gestartet"]);
   });
 
+  it("offers a routine for changed files its own way to start and switch off", async () => {
+    const files = entry({ automationId: null, trigger: { type: "files", patterns: ["docs", "*.md"] }, error: "Zu oft" });
+    const w = await open([files], { rpc: { saveRoutine: () => answer(files), startRoutine: () => ({}) } });
+    expect(w.shown().some((text) => text.includes("Routine mit Fehler"))).toBe(true);
+    await w.menu("routines");
+    expect(w.shown()).toEqual(expect.arrayContaining(["Wenn sich Dateien ändern: docs, *.md", "Zu oft"]));
+    await w.press("Jetzt starten");
+    await w.press("Ausschalten");
+    expect(w.posts()).toEqual([]);
+    expect(w.sent("startRoutine")).toMatchObject([{ agentId: "agent-alpha", routineId: files.id, base: { trigger: files.trigger } }]);
+    expect(w.sent("saveRoutine")).toMatchObject([{ routine: { enabled: false, trigger: files.trigger }, base: { enabled: true } }]);
+    await w.press("Bearbeiten");
+    w.type("docs\n*.md", " docs \n\nsrc/**");
+    await w.press("Speichern");
+    expect(w.sent("saveRoutine")[1]).toMatchObject({ routine: { trigger: { type: "files", patterns: ["docs", "src/**"] } } });
+  });
+
   it("changes one routine from the editor of its bot and keeps the input there", async () => {
     const second = entry({ id: "routine-2", name: "Bericht", prompt: "Berichte", trigger: { type: "every", every: "2 hours", tz: "Europe/Berlin" } });
     const w = await open([entry(), second], { rpc: { saveRoutine: () => answer(second) } });

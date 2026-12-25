@@ -180,6 +180,10 @@ export function createRunHistory(options: Options) {
   const settledTotals = new Map<string, Settled & { previous?: Settled }>();
   /** Sessions with a run going on, as far as events have arrived; ahead of `runs`, which waits for the queue. */
   const active = new Set<string>();
+  /** How many starts and ends per session have arrived but are not recorded yet. */
+  const arriving = new Map<string, number>();
+  /** Whose chat it was when that happened; a subtask may be forgotten before its run is recorded. */
+  const owners = new Map<string, RunOwner>();
   /** Runs closed without their end event, with their totals; events still on their way complete them. */
   const incomplete = new Map<string, { base: RunUsage | null; total: RunUsage | null }>();
   /** Counts the connections to the event stream; each begins with `sync`. */
@@ -675,9 +679,16 @@ export function createRunHistory(options: Options) {
       }
       const session = readSession(sessionID);
       const during = connection;
+      arriving.set(sessionID, (arriving.get(sessionID) ?? 0) + 1);
+      if (owner) owners.set(sessionID, owner);
       return enqueue(async () => {
         if (!starts) await onEnded(sessionID, owner, event, created, await session, during);
         else if (owner) await onStarted(sessionID, owner, created, await session, began, during);
+      }).finally(() => {
+        const left = arriving.get(sessionID)! - 1;
+        if (left > 0) arriving.set(sessionID, left);
+        else arriving.delete(sessionID);
+        if (left <= 0 && !active.has(sessionID)) owners.delete(sessionID);
       });
     },
     /** Catches up on what happened while no events arrived; to be called once for every new connection. */
@@ -687,6 +698,12 @@ export function createRunHistory(options: Options) {
     },
     /** Whether the host has not told yet what became of this session since the last connection. */
     isUnread: (sessionID: string) => unread.has(sessionID),
+    /** Whether a run of this bot or team is going on in any chat, or one is not completely recorded yet. Matches like `list`. */
+    isActive: ({ agentId, teamId }: { agentId?: string; teamId?: string }): boolean =>
+      [...active, ...arriving.keys()].some((sessionID) => {
+        const owner = owners.get(sessionID) ?? options.owner(sessionID);
+        return !!owner && (agentId === undefined || owner.agentId === agentId) && (teamId === undefined || owner.teamId === teamId);
+      }),
     /** Resolves when everything received so far has been recorded. */
     settled: () => enqueue(async () => undefined),
     /** Records what has been received; only answers of the host are not waited for longer than `patience`. */
