@@ -69,7 +69,7 @@ npm ci
 npm run check
 mkdir -p ~/.config/opencode/plugins
 ln -s ~/Projekte/open-code-bots ~/.config/opencode/plugins/agent-sidebar
-# Ein Eintrag in opencode.jsonc ist nicht nötig: OpenCode findet das Plugin in diesem Ordner.
+# Ohne Eintrag in opencode.jsonc geprüft mit Server und Weboberfläche, nicht in der Desktop-App (siehe TROUBLESHOOTING.de.md).
 ```
 
 Plugin neu laden; der Tab **Agents** erscheint in der Seitenleiste.
