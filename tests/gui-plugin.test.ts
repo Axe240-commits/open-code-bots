@@ -432,7 +432,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     focus(inFront: boolean) {
       for (const callback of focusCallbacks) callback(inFront);
     },
-    show(sessionID: string) {
+    show(sessionID: string | null) {
       visible = sessionID;
     },
     emitEvent(prefix: string, event: any) {
@@ -2472,6 +2472,7 @@ describe("integrations", () => {
 
   it("asks only for the folder on screen, and again after coming back (K208)", async () => {
     const { host, inputs } = await open(() => view);
+    host.show("session-a");
     const first = inputs[0].directory;
     await flushPromises();
     host.props.directory = "/zwei";
@@ -2517,6 +2518,7 @@ describe("integrations", () => {
     expect([box("wetter").checked, box("defekt").checked]).toEqual([false, false]);
     expect(box("wetter").description).toBe("Wetterdienst · Verbunden");
     // A change of state shows up here too (W265).
+    host.show("session-a");
     const waits: Array<() => void> = [];
     (globalThis as any).task.wait = () => new Promise<void>((resolve) => waits.push(resolve));
     host.emitEvent("mcp.status.changed", { type: "mcp.status.changed", serverId: "local", data: { server: "wetter" } });
@@ -2580,7 +2582,8 @@ describe("integrations", () => {
   it("shows in the control center only what does not work, without a notice or a number", async () => {
     installTaskStub();
     const gui = await loadGui();
-    const off = { name: "aus", title: null, status: "disabled", error: null, integrationId: null, accounts: [] };
+    // Switched off is no problem, even if its sign-in has expired (W274).
+    const off = { name: "aus", title: null, status: "disabled", error: null, integrationId: "mcp_2", accounts: [{ id: "cred_2", label: "Alt", kind: "oauth", problem: "vorbei" }] };
     let answer: any = { ...view, servers: [...view.servers, off] };
     let asked = 0;
     const host = setupFakeHost({ rpc: { listIntegrations: () => (asked++, answer) } });
@@ -2598,6 +2601,7 @@ describe("integrations", () => {
     expect(tabsOf().items.find((item: any) => item.id === "control").badge).toBeFalsy();
     expect(host.notifications).toEqual([]);
     // Repaired meanwhile.
+    host.show("session-a");
     answer = { ...view, servers: [view.servers[0], off], services: [] };
     const waits: Array<() => void> = [];
     (globalThis as any).task.wait = () => new Promise<void>((resolve) => waits.push(resolve));
@@ -2610,6 +2614,24 @@ describe("integrations", () => {
     for (const go of waits.splice(0)) go();
     await flushPromises();
     expect(texts(host)).toContain("Nicht alle Integrationen konnten geprüft werden: weg");
+    // Something breaks while another tab is open: coming back asks again at once (W275).
+    tabsOf().onChange({ value: "agents" });
+    answer = { ...view, services: [] };
+    const before = asked;
+    host.emitEvent("mcp.status.changed", { type: "mcp.status.changed", serverId: "local", data: { server: "defekt" } });
+    for (const go of waits.splice(0)) go();
+    await flushPromises();
+    expect(asked).toBe(before);
+    tabsOf().onChange({ value: "control" });
+    await flushPromises();
+    expect(texts(host)).toContain("defekt");
+    expect(asked).toBe(before + 1);
+    // Nobody looks at a closed panel (W276).
+    host.show(null);
+    host.emitEvent("mcp.status.changed", { type: "mcp.status.changed", serverId: "local", data: { server: "defekt" } });
+    for (const go of waits.splice(0)) go();
+    await flushPromises();
+    expect(asked).toBe(before + 1);
     findButton(host, "Integrationen öffnen").onPress();
     await flushPromises();
     expect(texts(host)).toContain("MCP-Server");

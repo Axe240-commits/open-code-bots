@@ -42,6 +42,7 @@ export function accountText(account: ConnectedAccount): string {
 export function integrationProblems(view: IntegrationsView): Array<{ key: string; name: string; status: { kind: string; label: string }; error: string | null }> {
   return [
     ...view.servers
+      .filter((item) => item.status !== "disabled")
       .filter((item) => item.status === "failed" || item.status === "needs_auth" || item.accounts.some((account) => account.problem !== null))
       .map((item) => ({
         key: `mcp:${item.name}`,

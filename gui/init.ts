@@ -371,8 +371,7 @@ export default plugin.defineWindow((ctx) => {
     if (used) focused = true;
     // An unreadable history does not show the errors.
     if (state.runsLoadError || state.runsFileError || !focused || state.tab !== "control" || state.view.mode !== "list") return;
-    const session = Sessions.Routed();
-    if (session && Layout.PanelState("agents", session.id) === "visible" && notices.seen()) notify();
+    if (isPanelVisible() && notices.seen()) notify();
   }
 
   /** What the open panel and the title bar point to: approvals first, then errors. */
@@ -463,7 +462,13 @@ export default plugin.defineWindow((ctx) => {
     if (shown() !== before) notify();
   }
 
+  function isPanelVisible(): boolean {
+    const session = Sessions.Routed();
+    return !!session && Layout.PanelState("agents", session.id) === "visible";
+  }
+
   function reloadIntegrations() {
+    if (!isPanelVisible()) return;
     if (state.view.mode === "integrations" || (state.view.mode === "list" && state.tab === "control")) void loadIntegrations(baseDirectory());
     // The servers a bot may use are being chosen.
     else if (state.view.mode === "edit" && state.draft?.mcpServers) void loadIntegrations(state.draft.directory || baseDirectory());
@@ -653,6 +658,8 @@ export default plugin.defineWindow((ctx) => {
     state.view = { mode: "list" };
     notify();
     markFailuresSeen(true);
+    // Changes were not followed while something else was on screen.
+    if (next === "control") void loadIntegrations(baseDirectory());
   }
 
   function startFromTemplate(template: AgentTemplate) {
