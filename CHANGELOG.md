@@ -17,7 +17,8 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 - Use from a phone through the web interface of OpenCode (tested in a browser of that size, not on a real phone yet)
 - A guided start: without a chat, the Agents button creates your first agent or lets you choose whose chat to open; without agents, the panel leads to the first chat in three steps
 - Installation, updates and going back with `opencode plugin`, without a clone
-- Names, headings and groups for screen readers; after going back or canceling while editing an existing entry, the keyboard continues where the editor was opened
+- Names, headings and groups for screen readers; after going back or canceling while editing an existing entry, the keyboard continues where the editor was opened, and after saving or deleting at the saved or next entry
+- Text in the panel is darker and easier to read, in the light and the dark scheme
 
 ### Changed
 

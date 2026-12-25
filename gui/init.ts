@@ -805,13 +805,14 @@ export default plugin.defineWindow((ctx) => {
   }
 
   /** Runs a change of the open routine and goes back, unless the user has left it in the meantime. */
-  async function finishRoutine(draft: RoutineDraft, work: () => Promise<void>) {
+  async function finishRoutine(draft: RoutineDraft, work: () => Promise<string | void>) {
     draft.saving = true;
     state.error = null;
     notify();
     let failure: unknown = null;
+    let stored: string | void = undefined;
     try {
-      await work();
+      stored = await work();
     } catch (err) {
       failure = err;
     }
@@ -823,6 +824,7 @@ export default plugin.defineWindow((ctx) => {
     else if (failure) state.error = errorMessage(failure);
     else if (isOpen) closeRoutine();
     notify();
+    if (isOpen && !failure) continueAt(stored ? cardKey(stored) : "add-routine");
   }
 
   function saveRoutineDraft() {
@@ -845,6 +847,7 @@ export default plugin.defineWindow((ctx) => {
     // It is stored, but OpenCode has not accepted it.
     if (entry?.status === "error") toast(routine.enabled ? t("The routine was saved, but could not be set up in OpenCode") : t("The routine is switched off, but may still run"), entry.error ?? undefined, "error");
     else toast(t("Routine saved"), routineTitle(routine), "success");
+    return saved.id;
   }
 
   async function removeRoutine() {
@@ -1062,6 +1065,7 @@ export default plugin.defineWindow((ctx) => {
         state.editingId = null;
         state.view = { mode: "list" };
         notify();
+        continueAt(firstChatNote() ? "first-chat" : cardKey(saved.id));
         const failed = editingId ? undefined : saved.routines?.find((item) => item.status === "error");
         toastSaved(t("Agent saved"), failed ? { ...saved, routineError: failed.error ?? undefined } : saved);
       } catch (err) {
@@ -1112,6 +1116,7 @@ export default plugin.defineWindow((ctx) => {
         state.tab = "teams";
         state.view = { mode: "list" };
         notify();
+        continueAt(cardKey(saved.id));
         toast(t("Team saved"), saved.name, "success");
       } catch (err) {
         await refresh(false);
@@ -1405,7 +1410,7 @@ export default plugin.defineWindow((ctx) => {
       ui.button({ text: t("Reload"), icon: "refresh", size: "small", variant: "neutral", onPress: () => void refresh(true) }),
       ...(state.rawFiles.length
         ? [
-            ui.text(t("The files stay as they are. Save a copy before you repair them. After the repair, restart OpenCode completely."), { size: 12, color: "text-weak", wrap: true }),
+            ui.text(t("The files stay as they are. Save a copy before you repair them. After the repair, restart OpenCode completely."), { size: 12, color: "text-base", wrap: true }),
             ...state.rawFiles.map((file) =>
               ui.button({
                 key: `raw-${file}`,
@@ -1453,10 +1458,12 @@ export default plugin.defineWindow((ctx) => {
         destructive: true,
       });
       if (!confirmed) return;
+      const index = state.agents.findIndex((item) => item.id === agent.id);
       await rpcCall("remove", { id: agent.id });
       clearMark(agent.id);
       await refresh(false);
       onDeleted?.();
+      continueNear(state.agents, index);
       toast(t("Agent deleted"), agent.name, "success");
     });
   }
@@ -1618,10 +1625,12 @@ export default plugin.defineWindow((ctx) => {
         destructive: true,
       });
       if (!confirmed) return;
+      const index = state.teams.findIndex((item) => item.id === team.id);
       await rpcCall("removeTeam", { id: team.id });
       clearMark(`team:${team.id}`);
       await refresh(false);
       onDeleted?.();
+      continueNear(state.teams, index);
       toast(t("Team deleted"), team.name, "success");
     });
   }
@@ -1858,19 +1867,19 @@ export default plugin.defineWindow((ctx) => {
       ui.col({ w: "full", gap: 10, pad: 16 }, [
         ui.text(t("Custom skill"), { weight: "semibold", size: 15 }),
         ui.col({ role: "group", label: "Name", gap: 4 }, [
-          ui.text("Name", { size: 12, color: "text-weak" }),
+          ui.text("Name", { size: 12, color: "text-base" }),
           ui.field({ label: "Name", editor: skillNameEd, placeholder: t("e.g. Source check"), w: "full" }),
         ]),
         ui.col({ role: "group", label: "ID (optional)", gap: 4 }, [
-          ui.text("ID (optional)", { size: 12, color: "text-weak" }),
+          ui.text("ID (optional)", { size: 12, color: "text-base" }),
           ui.field({ label: "ID (optional)", editor: skillIdEd, placeholder: t("e.g. source-check"), w: "full" }),
         ]),
         ui.col({ role: "group", label: t("Description"), gap: 4 }, [
-          ui.text(t("Description"), { size: 12, color: "text-weak" }),
+          ui.text(t("Description"), { size: 12, color: "text-base" }),
           ui.field({ label: t("Description"), editor: skillDescEd, placeholder: t("When should the agent use this skill?"), w: "full" }),
         ]),
         ui.col({ role: "group", label: t("Content"), gap: 4 }, [
-          ui.text(t("Content"), { size: 12, color: "text-weak" }),
+          ui.text(t("Content"), { size: 12, color: "text-base" }),
           ui.field({ label: t("Content"), editor: skillContentEd, placeholder: t("Instructions, checklist or rules …"), multiline: true, w: "full" }),
         ]),
         ui.row({ w: "full", gap: 8, justify: "end" }, [
@@ -1935,7 +1944,7 @@ export default plugin.defineWindow((ctx) => {
 
   function section(title: string, children: (UiNode | null | undefined | false)[], hint?: string): UiNode {
     const body: (UiNode | null | undefined | false)[] = [ui.text(title, { role: "heading", weight: "semibold", size: 13 })];
-    if (hint) body.push(ui.text(hint, { size: 11, color: "text-weaker", wrap: true }));
+    if (hint) body.push(ui.text(hint, { size: 11, color: "text-base", wrap: true }));
     body.push(...children);
     return ui.frame({ w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 12, gap: 8 }, body);
   }
@@ -1943,15 +1952,15 @@ export default plugin.defineWindow((ctx) => {
   function labeled(label: string, control: UiNode, hint?: string): UiNode {
     // OpenCode 2.6.7 names a text field after its placeholder; the group gives it its real name.
     return ui.col({ role: "group", label, w: "full", gap: 4 }, [
-      ui.text(label, { size: 12, weight: "medium", color: "text-weak" }),
+      ui.text(label, { size: 12, weight: "medium", color: "text-base" }),
       control,
-      ...(hint ? [ui.text(hint, { size: 11, color: "text-weaker", wrap: true })] : []),
+      ...(hint ? [ui.text(hint, { size: 11, color: "text-base", wrap: true })] : []),
     ]);
   }
 
   function infoNote(text: string): UiNode {
-    return ui.box({ w: "full", fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 8, px: 10, py: 8 }, [
-      ui.text(text, { size: 11, color: "text-weak", wrap: true }),
+    return ui.box({ w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 8, px: 10, py: 8 }, [
+      ui.text(text, { size: 11, color: "text-base", wrap: true }),
     ]);
   }
 
@@ -1971,9 +1980,24 @@ export default plugin.defineWindow((ctx) => {
   /** Where the keyboard continues after leaving a view: the card it was opened from. OpenCode only follows it from a button whose key the next view does not have, and not from one that is disabled or loading, such as Save. */
   function openedCard(): string | undefined {
     const { view } = state;
+    if (view.mode === "templates") return "new-entry";
     const id = view.mode === "routines" ? ("teamId" in view.target ? view.target.teamId : view.target.agentId) : view.mode === "edit" ? state.editingId : view.mode === "team-edit" ? state.editingTeamId : null;
     const target = view.mode === "routine" ? state.routineDraft?.id : id;
-    return target ? `edit-${target}` : undefined;
+    if (target) return cardKey(target);
+    return view.mode === "routine" ? "add-routine" : view.mode === "edit" || view.mode === "team-edit" ? "new-entry" : undefined;
+  }
+
+  const cardKey = (id: string) => `edit-${id}`;
+
+  /** Save and Delete lose the keyboard, because OpenCode takes it from a button that is disabled. Whoever has moved on to the chat stays there. */
+  function continueAt(key: string) {
+    if (Layout.RegionFocused()) Layout.Focus(key);
+  }
+
+  /** After an entry is gone: the one that took its place, or else the button for a new one. */
+  function continueNear(entries: { id: string }[], index: number) {
+    const next = entries[Math.min(index, entries.length - 1)];
+    continueAt(next ? cardKey(next.id) : "new-entry");
   }
 
   function header(title: string, count: number | undefined, actions: UiNode[], back?: () => void): UiNode {
@@ -2094,11 +2118,11 @@ export default plugin.defineWindow((ctx) => {
       if (state.loadError) {
         return loadErrorView();
       }
-      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading agents …"), { size: 12, color: "text-weak" })]);
+      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading agents …"), { size: 12, color: "text-base" })]);
     }
     if (state.agents.length === 0) {
       const first = firstTemplate();
-      const step = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
+      const step = (text: string) => ui.text(text, { size: 12, color: "text-base", wrap: true });
       return ui.col({ w: "full", grow: 1, center: true, gap: 10, pad: 24 }, [
         errorBanner(),
         ui.text("🧩", { size: 32 }),
@@ -2147,10 +2171,10 @@ export default plugin.defineWindow((ctx) => {
               ]),
               ui.text(safeText(agent.description, t("No description.")), {
                 size: 12,
-                color: "text-weak",
+                color: "text-base",
                 maxLines: 2,
               }),
-              ui.text(metaParts.join(" · "), { size: 11, color: "text-weaker", truncate: true }),
+              ui.text(metaParts.join(" · "), { size: 11, color: "text-base", truncate: true }),
             ]),
           ]),
           ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
@@ -2185,7 +2209,7 @@ export default plugin.defineWindow((ctx) => {
       if (state.loadError) {
         return loadErrorView();
       }
-      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading teams …"), { size: 12, color: "text-weak" })]);
+      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading teams …"), { size: 12, color: "text-base" })]);
     }
     if (state.teams.length === 0) {
       return ui.col({ w: "full", grow: 1, center: true, gap: 10, pad: 24 }, [
@@ -2193,7 +2217,7 @@ export default plugin.defineWindow((ctx) => {
         ui.text(t("No teams yet"), { weight: "semibold", size: 14 }),
         ui.text(t("Group several agents into a team with a lead, a shared team board and messages."), {
           size: 12,
-          color: "text-weak",
+          color: "text-base",
           textAlign: "center",
         }),
         ui.button({ text: t("New team"), icon: "plus", variant: "contrast", onPress: () => startNewTeam() }),
@@ -2231,14 +2255,14 @@ export default plugin.defineWindow((ctx) => {
             ui.col({ gap: 4, grow: 1, minW: 0 }, [
               ui.row({ gap: 6, align: "center" }, [ui.text(team.name, { weight: "semibold", size: 14, truncate: true, grow: 1 }), statusBadge(status)]),
               ...(team.description || team.goal
-                ? [ui.text(team.description || team.goal, { size: 12, color: "text-weak", maxLines: 2 })]
+                ? [ui.text(team.description || team.goal, { size: 12, color: "text-base", maxLines: 2 })]
                 : []),
               ui.row({ gap: 4, wrap: true }, [
                 ...(lead ? [ui.badge({ text: `👑 Lead: ${lead.name}`, variant: "accent" })] : []),
                 ui.badge({ text: t("{{count}} members", { count: members.length }), variant: "neutral" }),
               ]),
-              ...(routine ? [ui.text(routine, { size: 11, color: "text-weaker", truncate: true })] : []),
-              ui.row({ gap: 8, wrap: true }, members.map((member) => ui.row({ key: member.id, gap: 4, align: "center" }, [avatarNode(member.emoji, member.color, member.avatar, 18), ui.text(member.name, { size: 11, color: "text-weak" })]))),
+              ...(routine ? [ui.text(routine, { size: 11, color: "text-base", truncate: true })] : []),
+              ui.row({ gap: 8, wrap: true }, members.map((member) => ui.row({ key: member.id, gap: 4, align: "center" }, [avatarNode(member.emoji, member.color, member.avatar, 18), ui.text(member.name, { size: 11, color: "text-base" })]))),
             ]),
           ]),
           ui.row({ w: "full", gap: 6, align: "center" }, [
@@ -2269,16 +2293,16 @@ export default plugin.defineWindow((ctx) => {
 
   function outdatedNote(): UiNode | null {
     if (!state.outdated || !state.loaded || state.error) return null;
-    return ui.text(t("OpenCode does not answer right now. You see the last known state; it is updated automatically."), { role: "status", size: 12, color: "text-weak", wrap: true });
+    return ui.text(t("OpenCode does not answer right now. You see the last known state; it is updated automatically."), { role: "status", size: 12, color: "text-base", wrap: true });
   }
 
   function renderRepairs(): UiNode | null {
     if (state.repairs.length === 0) return null;
     return ui.box({ w: "full", fill: "status-warning-bg", border: "status-warning", borderWidth: 1, radius: 8, px: 10, py: 8, mb: 8 }, [
       ui.col({ gap: 4 }, [
-        ui.text(t("Open repair cases"), { size: 12, weight: "semibold", color: "status-warning" }),
+        ui.text(t("Open repair cases"), { size: 12, weight: "semibold" }),
         ...state.repairs.map((repair) =>
-          ui.text(`• ${repair.label}`, { key: `repair-${repair.kind}-${repair.id}`, size: 11, color: "text-weak", wrap: true }),
+          ui.text(`• ${repair.label}`, { key: `repair-${repair.kind}-${repair.id}`, size: 11, color: "text-strong", wrap: true }),
         ),
       ]),
     ]);
@@ -2286,8 +2310,8 @@ export default plugin.defineWindow((ctx) => {
 
   function runDetail(label: string, value: string): UiNode {
     return ui.row({ w: "full", gap: 8 }, [
-      ui.text(label, { size: 11, color: "text-weaker", w: 110, shrink: false }),
-      ui.text(value, { size: 11, color: "text-weak", wrap: true, grow: 1 }),
+      ui.text(label, { size: 11, color: "text-base", w: 110, shrink: false }),
+      ui.text(value, { size: 11, color: "text-base", wrap: true, grow: 1 }),
     ]);
   }
 
@@ -2303,9 +2327,9 @@ export default plugin.defineWindow((ctx) => {
       running ? null : runDetail(t("End"), run.ended === null ? t("Not observed") : formatTime(run.ended)),
       run.reason ? runDetail(t("Reason"), reasonLabel(run.reason)) : null,
       run.error ? runDetail(t("Kind of error"), run.error) : null,
-      unreachable ? ui.text(t("OpenCode gives no answer for this chat. Whether the run still goes on is unknown."), { size: 11, color: "status-warning", wrap: true }) : null,
+      unreachable ? ui.text(t("OpenCode gives no answer for this chat. Whether the run still goes on is unknown."), { size: 11, color: "text-strong", wrap: true }) : null,
       ...(running
-        ? [ui.text(t("Usage is shown after the run ends, if it could be determined."), { size: 11, color: "text-weaker", wrap: true })]
+        ? [ui.text(t("Usage is shown after the run ends, if it could be determined."), { size: 11, color: "text-base", wrap: true })]
         : [
             runDetail(t("Cost"), costLabel(run)),
             ...(usage
@@ -2315,14 +2339,14 @@ export default plugin.defineWindow((ctx) => {
                   runDetail(t("Reasoning tokens"), formatNumber(usage.reasoning)),
                   runDetail(t("Cache tokens"), t("{{read}} read, {{write}} written", { read: formatNumber(usage.cacheRead), write: formatNumber(usage.cacheWrite) })),
                 ]
-              : [ui.text(t("The usage could not be determined for certain, for example because the connection to OpenCode was interrupted."), { size: 11, color: "text-weaker", wrap: true })]),
-            run.kind === "team" ? ui.text(t("Without the members' subtasks; they are listed as runs of their own."), { size: 11, color: "text-weaker", wrap: true }) : null,
+              : [ui.text(t("The usage could not be determined for certain, for example because the connection to OpenCode was interrupted."), { size: 11, color: "text-base", wrap: true })]),
+            run.kind === "team" ? ui.text(t("Without the members' subtasks; they are listed as runs of their own."), { size: 11, color: "text-base", wrap: true }) : null,
           ]),
       hasChat
         ? ui.row({ w: "full" }, [
             ui.button({ text: t("Open chat"), size: "small", variant: "neutral", disabled: state.busyId === `run:${run.id}`, onPress: () => void openSessionChat(`run:${run.id}`, run.sessionID) }),
           ])
-        : ui.text(t("Subtasks run in a temporary chat that is deleted afterwards."), { size: 11, color: "text-weaker", wrap: true }),
+        : ui.text(t("Subtasks run in a temporary chat that is deleted afterwards."), { size: 11, color: "text-base", wrap: true }),
     ]);
   }
 
@@ -2360,8 +2384,8 @@ export default plugin.defineWindow((ctx) => {
             ui.text(emoji, { size: 18 }),
             ui.col({ gap: 2, grow: 1, minW: 0 }, [
               ui.row({ gap: 6, align: "center" }, [ui.text(name, { weight: "semibold", size: 13, truncate: true, grow: 1 }), statusBadge(status)]),
-              ui.text([triggerLabel(run), ...(run.kind === "member" && team ? [team.name] : []), started, ...(duration ? [duration] : [])].join(" · "), { size: 11, color: "text-weak", truncate: true }),
-              running ? null : ui.text(usageSummary(run), { size: 11, color: "text-weaker", truncate: true }),
+              ui.text([triggerLabel(run), ...(run.kind === "member" && team ? [team.name] : []), started, ...(duration ? [duration] : [])].join(" · "), { size: 11, color: "text-base", truncate: true }),
+              running ? null : ui.text(usageSummary(run), { size: 11, color: "text-base", truncate: true }),
             ]),
             ui.icon(open ? "chevron-down" : "chevron-right", { size: 14 }),
           ]),
@@ -2380,7 +2404,7 @@ export default plugin.defineWindow((ctx) => {
     // The last answer of the server is outdated; allowing waits until it can be asked again.
     const stale = !!state.requestsError;
     const code = (text: string) =>
-      ui.box({ w: "full", maxH: 220, scrollY: true, fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 8, pad: 8 }, [
+      ui.box({ w: "full", maxH: 220, scrollY: true, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 8, pad: 8 }, [
         ui.text(text, { size: 11, mono: true, selectable: true, wrap: true }),
       ]);
     return ui.frame({ key: `request-${request.id}`, w: "full", fill: "surface-1", border: "status-warning", borderWidth: 1, radius: 10, pad: 10, gap: 8 }, [
@@ -2388,14 +2412,14 @@ export default plugin.defineWindow((ctx) => {
         ui.text(emoji, { size: 18 }),
         ui.col({ gap: 2, grow: 1, minW: 0 }, [
           ui.text([request.name || t("Unnamed"), ...origin].join(" · "), { weight: "semibold", size: 13, truncate: true }),
-          ui.text(requestTitle(request), { size: 12, color: "text-weak", wrap: true }),
+          ui.text(requestTitle(request), { size: 12, color: "text-base", wrap: true }),
         ]),
       ]),
-      request.directory ? ui.text(t("Folder: {{directory}}", { directory: request.directory }), { size: 11, color: "text-weaker", wrap: true }) : null,
-      request.type === "permission" && request.message ? ui.text(request.message, { size: 12, color: "text-weak", wrap: true }) : null,
-      ...requestDetails(request).flatMap((item) => [ui.text(item.label, { size: 11, color: "text-weaker", wrap: true }), code(item.text || "–")]),
+      request.directory ? ui.text(t("Folder: {{directory}}", { directory: request.directory }), { size: 11, color: "text-base", wrap: true }) : null,
+      request.type === "permission" && request.message ? ui.text(request.message, { size: 12, color: "text-base", wrap: true }) : null,
+      ...requestDetails(request).flatMap((item) => [ui.text(item.label, { size: 11, color: "text-base", wrap: true }), code(item.text || "–")]),
       request.type === "permission" && !request.reviewable
-        ? ui.text(t("Not everything can be shown here. Open the chat to allow this."), { size: 11, color: "status-warning", wrap: true })
+        ? ui.text(t("Not everything can be shown here. Open the chat to allow this."), { size: 11, color: "text-strong", wrap: true })
         : null,
       ui.row({ w: "full", gap: 6, wrap: true, align: "center" }, [
         ...(request.type === "permission"
@@ -2428,7 +2452,7 @@ export default plugin.defineWindow((ctx) => {
       ui.text(t("Needs you"), { role: "heading", weight: "semibold", size: 13 }),
       warning,
       ...state.requests.map(renderRequest),
-      state.requests.length === 0 && empty ? ui.text(empty, { size: 12, color: "text-weak", wrap: true }) : null,
+      state.requests.length === 0 && empty ? ui.text(empty, { size: 12, color: "text-base", wrap: true }) : null,
     ]);
   }
 
@@ -2446,7 +2470,7 @@ export default plugin.defineWindow((ctx) => {
     if (problems.length === 0 && !unknown) return null;
     return ui.col({ w: "full", gap: 8, px: 12, pt: 10 }, [
       ui.text(t("Integrations with problems"), { role: "heading", weight: "semibold", size: 13 }),
-      unknown ? ui.text(t("Not all integrations could be checked: {{error}}", { error: unknown }), { size: 12, color: "text-weak", wrap: true }) : null,
+      unknown ? ui.text(t("Not all integrations could be checked: {{error}}", { error: unknown }), { size: 12, color: "text-base", wrap: true }) : null,
       ...problems.map((item) => connectionCard(item.key, item.name, item.status, [], [item.error], [])),
       ui.button({ text: t("Open integrations"), size: "small", variant: "neutral", onPress: () => openIntegrations() }),
     ]);
@@ -2456,14 +2480,14 @@ export default plugin.defineWindow((ctx) => {
     const failed = state.runsLoadError ? errorBanner(t("The run history could not be loaded: {{error}}", { error: state.runsLoadError })) : null;
     if (!state.runsLoaded) {
       if (failed) return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [failed]);
-      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading runs …"), { size: 12, color: "text-weak" })]);
+      return ui.col({ w: "full", grow: 1, center: true, gap: 8 }, [ui.loader({ size: 20 }), ui.text(t("Loading runs …"), { size: 12, color: "text-base" })]);
     }
     const running = state.runs.filter((run) => run.outcome === "running");
     const finished = state.runs.filter((run) => run.outcome !== "running");
     const stale = !!state.runsLoadError || state.runsInterrupted;
     const incomplete = stale || !!state.runsFileError;
     const title = (text: string) => ui.text(text, { role: "heading", weight: "semibold", size: 13 });
-    const empty = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
+    const empty = (text: string) => ui.text(text, { size: 12, color: "text-base", wrap: true });
     return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [
       // If nothing can be loaded at all, that says enough.
       failed ?? (state.runsInterrupted ? errorBanner(t("The connection to the events of OpenCode is interrupted. Runs may be missing or outdated, and limits may take effect later. It is being restored automatically.")) : null),
@@ -2491,7 +2515,7 @@ export default plugin.defineWindow((ctx) => {
   function connectionCard(key: string, title: string, badge: { kind: string; label: string }, lines: string[], problems: Array<string | null>, actions: UiNode[]): UiNode {
     return ui.frame({ key, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 4 }, [
       ui.row({ w: "full", gap: 6, align: "center" }, [ui.text(title, { size: 13, weight: "medium", wrap: true, grow: 1 }), statusBadge(badge)]),
-      ...lines.map((line) => ui.text(line, { size: 11, color: "text-weak", wrap: true })),
+      ...lines.map((line) => ui.text(line, { size: 11, color: "text-base", wrap: true })),
       ...problems.map((problem) => (problem ? ui.text(problem, { size: 11, color: "status-danger-strong", wrap: true }) : null)),
       actions.length > 0 ? ui.row({ w: "full", gap: 6, pt: 4, wrap: true }, actions) : null,
     ]);
@@ -2525,9 +2549,9 @@ export default plugin.defineWindow((ctx) => {
   function renderAttempt(): UiNode | null {
     const attempt = connector.attempt();
     if (!attempt) return null;
-    return ui.frame({ key: "attempt", w: "full", fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 6 }, [
+    return ui.frame({ key: "attempt", w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 6 }, [
       ui.text(t("Connecting {{name}} …", { name: attempt.service.name }), { size: 13, weight: "medium", wrap: true }),
-      ui.text(attempt.instructions || (attempt.kind === "command" ? t("The command is running …") : t("Please finish signing in in your browser.")), { size: 12, color: "text-weak", wrap: true }),
+      ui.text(attempt.instructions || (attempt.kind === "command" ? t("The command is running …") : t("Please finish signing in in your browser.")), { size: 12, color: "text-base", wrap: true }),
       ui.row({ w: "full", gap: 6, wrap: true }, [
         attempt.url ? ui.button({ text: t("Open browser again"), size: "small", variant: "neutral", onPress: () => connector.reopen() }) : null,
         attempt.takesCode ? connectButton("code", t("Enter code"), () => connector.enterCode()) : null,
@@ -2542,7 +2566,7 @@ export default plugin.defineWindow((ctx) => {
     if (Date.now() - (state.integrations.get(directory)?.asked ?? 0) > INTEGRATIONS_AGE) void loadIntegrations(directory);
     const { view, error } = state.integrations.get(directory)!;
     const title = (text: string) => ui.text(text, { role: "heading", weight: "semibold", size: 13 });
-    const note = (text: string) => ui.text(text, { size: 12, color: "text-weak", wrap: true });
+    const note = (text: string) => ui.text(text, { size: 12, color: "text-base", wrap: true });
     const refreshButton = ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => void loadIntegrations(directory) });
     return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [
       header(t("Integrations"), undefined, [refreshButton], backToList),
@@ -2589,9 +2613,9 @@ export default plugin.defineWindow((ctx) => {
     headActions.push(ui.iconButton({ icon: "mcp", label: t("Integrations"), variant: "ghost-muted", size: "small", onPress: () => openIntegrations() }));
     headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => { void refresh(true); loadControl(); } }));
     if (state.tab === "agents") {
-      headActions.push(ui.iconButton({ icon: "plus", label: t("New agent"), variant: "neutral", size: "small", onPress: () => startNew() }));
+      headActions.push(ui.iconButton({ key: "new-entry", icon: "plus", label: t("New agent"), variant: "neutral", size: "small", onPress: () => startNew() }));
     } else if (state.tab === "teams") {
-      headActions.push(ui.iconButton({ icon: "plus", label: t("New team"), variant: "neutral", size: "small", onPress: () => startNewTeam() }));
+      headActions.push(ui.iconButton({ key: "new-entry", icon: "plus", label: t("New team"), variant: "neutral", size: "small", onPress: () => startNewTeam() }));
     }
     return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [
       state.tab === "control"
@@ -2627,7 +2651,7 @@ export default plugin.defineWindow((ctx) => {
     const groups = templateGroups(localeId()).map((group) =>
       ui.col({ key: group.category, w: "full", gap: 6 }, [
         ui.row({ gap: 6, align: "center" }, [
-          ui.text(group.category, { weight: "semibold", size: 12, color: "text-weak" }),
+          ui.text(group.category, { weight: "semibold", size: 12, color: "text-base" }),
           ui.badge({ text: String(group.templates.length), variant: "subtle" }),
         ]),
         ...group.templates.map((template) => {
@@ -2658,8 +2682,8 @@ export default plugin.defineWindow((ctx) => {
                 ui.col({ gap: 2, grow: 1, minW: 0 }, [
                   ui.text(template.name, { weight: "semibold", size: 13 }),
                   ui.text(template.tagline, { size: 12, color: "text-base" }),
-                  ui.text(template.description, { size: 11, color: "text-weak", maxLines: 3 }),
-                  ui.text(meta, { size: 10, color: "text-weaker", wrap: true }),
+                  ui.text(template.description, { size: 11, color: "text-base", maxLines: 3 }),
+                  ui.text(meta, { size: 10, color: "text-base", wrap: true }),
                 ]),
               ]),
             ],
@@ -2673,7 +2697,7 @@ export default plugin.defineWindow((ctx) => {
         errorBanner(),
         ui.text(t("Every template is a starting point with its own role, matching skills, sensible permissions and an optional routine. You can change everything afterwards."), {
           size: 12,
-          color: "text-weak",
+          color: "text-base",
           wrap: true,
         }),
         ...groups,
@@ -2697,7 +2721,7 @@ export default plugin.defineWindow((ctx) => {
         field("dayRuns", t("Runs per day")),
         field("runCost", t("Costs per run in US dollars")),
         field("dayCost", t("Costs per day in US dollars")),
-        shown?.view?.used ? ui.text(usedToday(shown.view.used), { size: 11, color: "text-weak", wrap: true }) : null,
+        shown?.view?.used ? ui.text(usedToday(shown.view.used), { size: 11, color: "text-base", wrap: true }) : null,
         ui.row({ w: "full" }, [
           shown && !shown.view && shown.error
             ? ui.button({ text: t("Reload"), size: "small", variant: "neutral", icon: "refresh", onPress: () => void loadLimits(shown.target) })
@@ -2709,7 +2733,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function serverList(chosen: string[], directory: string): UiNode[] {
-    const note = (text: string) => ui.text(text, { size: 11, color: "text-weaker", wrap: true });
+    const note = (text: string) => ui.text(text, { size: 11, color: "text-base", wrap: true });
     if (Date.now() - (state.integrations.get(directory)?.asked ?? 0) > INTEGRATIONS_AGE) void loadIntegrations(directory);
     const { view, error } = state.integrations.get(directory)!;
     const problem = error ?? view?.serversError;
@@ -2773,7 +2797,7 @@ export default plugin.defineWindow((ctx) => {
               }),
             ),
           )
-        : ui.text(t("No global skills found. You can create custom skills."), { size: 11, color: "text-weaker" });
+        : ui.text(t("No global skills found. You can create custom skills."), { size: 11, color: "text-base" });
 
     const customSkillsNode =
       draft.customSkills.length > 0
@@ -2781,17 +2805,17 @@ export default plugin.defineWindow((ctx) => {
             { w: "full", gap: 6 },
             draft.customSkills.map((skill, index) =>
               ui.frame(
-                { key: `custom-skill-${index}`, w: "full", fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 8, pad: 8, gap: 6 },
+                { key: `custom-skill-${index}`, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 8, pad: 8, gap: 6 },
                 [
                   ui.row({ w: "full", gap: 6, align: "center" }, [
                     ui.col({ gap: 1, grow: 1, minW: 0 }, [
                       ui.text(skill.name || `Skill ${index + 1}`, { size: 12, weight: "semibold", truncate: true }),
-                      ui.text(skill.id || t("(ID is assigned automatically)"), { size: 10, color: "text-weaker", mono: true, truncate: true }),
+                      ui.text(skill.id || t("(ID is assigned automatically)"), { size: 10, color: "text-base", mono: true, truncate: true }),
                     ]),
                     ui.iconButton({ icon: "pencil-line", label: t("Edit skill"), variant: "ghost-muted", size: "small", onPress: () => openSkillDialog(index) }),
                     ui.iconButton({ icon: "trash", label: t("Remove skill"), variant: "ghost-muted", size: "small", onPress: () => removeCustomSkill(index) }),
                   ]),
-                  ...(skill.description ? [ui.text(skill.description, { size: 11, color: "text-weak", maxLines: 2 })] : []),
+                  ...(skill.description ? [ui.text(skill.description, { size: 11, color: "text-base", maxLines: 2 })] : []),
                 ],
               ),
             ),
@@ -2815,7 +2839,7 @@ export default plugin.defineWindow((ctx) => {
         section(t("General"), [
           ui.row({ w: "full", gap: 10, align: "center" }, [
             avatarNode(agentEmojiEd.Text(), draft.color, draft.avatar, 52),
-            ui.col({ role: "group", label: "Name", gap: 4, grow: 1, minW: 0 }, [ui.text("Name", { size: 12, color: "text-weak" }), ui.field({ label: "Name", editor: agentNameEd, placeholder: t("e.g. Research Scout"), w: "full" })]),
+            ui.col({ role: "group", label: "Name", gap: 4, grow: 1, minW: 0 }, [ui.text("Name", { size: 12, color: "text-base" }), ui.field({ label: "Name", editor: agentNameEd, placeholder: t("e.g. Research Scout"), w: "full" })]),
           ]),
           labeled("Emoji", ui.field({ label: "Emoji", editor: agentEmojiEd, placeholder: "🤖", w: 110 })),
           labeled(t("Color"), colorPalette(draft.color, (color) => updateDraft({ color }))),
@@ -2843,7 +2867,7 @@ export default plugin.defineWindow((ctx) => {
               onChange: (ev: UiEvent) => setModel(ev.value ?? ""),
             }),
           ),
-          draft.model && !selectedModel ? ui.text(t("Currently chosen: {{model}}", { model: `${draft.model.providerID}/${draft.model.id}` }), { size: 11, color: "text-weaker" }) : null,
+          draft.model && !selectedModel ? ui.text(t("Currently chosen: {{model}}", { model: `${draft.model.providerID}/${draft.model.id}` }), { size: 11, color: "text-base" }) : null,
           selectedModel && selectedModel.variants.length > 0
             ? labeled(
                 t("Thinking variant"),
@@ -2864,9 +2888,9 @@ export default plugin.defineWindow((ctx) => {
           ),
         ]),
         section(t("Skills"), [
-          ui.text(t("Available OpenCode skills"), { size: 12, weight: "medium", color: "text-weak" }),
+          ui.text(t("Available OpenCode skills"), { size: 12, weight: "medium", color: "text-base" }),
           skillsNode,
-          ui.text(t("Custom skills for this agent only"), { size: 12, weight: "medium", color: "text-weak" }),
+          ui.text(t("Custom skills for this agent only"), { size: 12, weight: "medium", color: "text-base" }),
           customSkillsNode,
           ui.row({ w: "full" }, [
             ui.button({ text: t("Add custom skill"), icon: "plus", size: "small", variant: "neutral", onPress: () => openSkillDialog(-1) }),
@@ -2879,7 +2903,7 @@ export default plugin.defineWindow((ctx) => {
             options: PRESETS.map((preset) => ({ value: preset.id, label: `${preset.emoji} ${t(PRESET_NAMES[preset.id])}` })),
             onChange: (ev: UiEvent) => updateDraft({ preset: (ev.value ?? "balanced") as PresetId }),
           }),
-          ui.text(t(PRESET_DESCRIPTIONS[draft.preset]), { size: 11, color: "text-weaker", wrap: true }),
+          ui.text(t(PRESET_DESCRIPTIONS[draft.preset]), { size: 11, color: "text-base", wrap: true }),
           draft.preset === "autonomous"
             ? infoNote(
                 t("🛡️ These still ask first: file access outside the working folder, reading and searching protected files (.env, keys), and known risky shell commands (e.g. rm, sudo, git push, git reset --hard, npm publish). This is not complete protection: other shell commands run without asking, even if they read secrets (e.g. cat .env) or have outside effects."),
@@ -2891,7 +2915,7 @@ export default plugin.defineWindow((ctx) => {
           serverChoice,
           ...(chosenServers
             ? serverList(chosenServers, draft.directory || baseDirectory())
-            : [ui.text(isClosedPreset(draft.preset) ? t("With these permissions the agent uses no MCP server unless you choose some.") : t("With these permissions the agent may use every MCP server unless you choose some."), { size: 11, color: "text-weaker", wrap: true })]),
+            : [ui.text(isClosedPreset(draft.preset) ? t("With these permissions the agent uses no MCP server unless you choose some.") : t("With these permissions the agent may use every MCP server unless you choose some."), { size: 11, color: "text-base", wrap: true })]),
         ]),
         section("Memory", [
           ui.field({ label: "Memory", editor: agentMemoryEd, multiline: true, mono: true, w: "full" }),
@@ -2929,9 +2953,9 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function routineCard(key: string, title: string, badge: UiNode, details: string, error: string | null, actions: UiNode[]): UiNode {
-    return ui.frame({ key, w: "full", fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 8, pad: 8, gap: 6 }, [
+    return ui.frame({ key, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 8, pad: 8, gap: 6 }, [
       ui.row({ w: "full", gap: 6, align: "center" }, [ui.text(title, { size: 12, weight: "semibold", truncate: true, grow: 1 }), badge]),
-      ...(details ? [ui.text(details, { size: 11, color: "text-weaker", wrap: true })] : []),
+      ...(details ? [ui.text(details, { size: 11, color: "text-base", wrap: true })] : []),
       ...(error ? [ui.text(error, { size: 11, color: "status-danger-strong", wrap: true })] : []),
       ui.row({ w: "full", gap: 6, align: "center", wrap: true }, actions),
     ]);
@@ -2939,10 +2963,10 @@ export default plugin.defineWindow((ctx) => {
 
   function addRoutineButton(agent: AgentView | TeamView | null, disabled: boolean): UiNode {
     if ((agent?.routines ?? state.newRoutines).length >= MAX_ROUTINES) {
-      return ui.text(t("There can be no more than {{count}} routines.", { count: MAX_ROUTINES }), { size: 11, color: "text-weaker", wrap: true });
+      return ui.text(t("There can be no more than {{count}} routines.", { count: MAX_ROUTINES }), { size: 11, color: "text-base", wrap: true });
     }
     return ui.row({ w: "full" }, [
-      ui.button({ text: t("Add routine"), icon: "plus", size: "small", variant: "neutral", disabled, onPress: () => openRoutine(agent, null) }),
+      ui.button({ key: "add-routine", text: t("Add routine"), icon: "plus", size: "small", variant: "neutral", disabled, onPress: () => openRoutine(agent, null) }),
     ]);
   }
 
@@ -2989,7 +3013,7 @@ export default plugin.defineWindow((ctx) => {
         [],
       ),
     );
-    const empty = cards.length + removing.length === 0 ? [ui.text(t("No routines yet."), { size: 12, color: "text-weak" })] : [];
+    const empty = cards.length + removing.length === 0 ? [ui.text(t("No routines yet."), { size: 12, color: "text-base" })] : [];
     return [...cards, ...removing, ...empty, addRoutineButton(agent, disabled)];
   }
 
@@ -3021,7 +3045,7 @@ export default plugin.defineWindow((ctx) => {
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
         errorBanner(),
         outdatedNote(),
-        ui.text("teamId" in target ? teamRoutineHint() : routineHint(), { size: 11, color: "text-weaker", wrap: true }),
+        ui.text("teamId" in target ? teamRoutineHint() : routineHint(), { size: 11, color: "text-base", wrap: true }),
         ...routineList(agent),
       ]),
     ]);
@@ -3051,24 +3075,24 @@ export default plugin.defineWindow((ctx) => {
           preset === "custom-every"
             ? ui.col({ role: "group", label: t("Custom interval"), w: "full", gap: 4 }, [
                 ui.field({ label: t("Custom interval"), editor: routineEveryEd, placeholder: t("e.g. 2 hours or 30 minutes"), size: "small", w: "full" }),
-                ui.text(t("Interval as number + unit (e.g. “2 hours”, “30 minutes”)."), { size: 11, color: "text-weaker", wrap: true }),
+                ui.text(t("Interval as number + unit (e.g. “2 hours”, “30 minutes”)."), { size: 11, color: "text-base", wrap: true }),
               ])
             : null,
           preset === "files"
             ? ui.col({ role: "group", label: t("When files change"), w: "full", gap: 4 }, [
                 ui.field({ label: t("When files change"), editor: routineFilesEd, placeholder: "docs\n**/*.md", multiline: true, w: "full" }),
-                ui.text(t("One folder or pattern per line, relative to the working folder: “docs” is everything in this folder, “*.md” only files at the top, “**/*.md” also those in subfolders. “.git” and “node_modules” never count."), { size: 11, color: "text-weaker", wrap: true }),
-                ui.text(t("It starts once nothing has changed for a few seconds, at most once a minute and 12 times an hour. What changes during a run of its own does not count, nor does anything while OpenCode is closed."), { size: 11, color: "text-weaker", wrap: true }),
+                ui.text(t("One folder or pattern per line, relative to the working folder: “docs” is everything in this folder, “*.md” only files at the top, “**/*.md” also those in subfolders. “.git” and “node_modules” never count."), { size: 11, color: "text-base", wrap: true }),
+                ui.text(t("It starts once nothing has changed for a few seconds, at most once a minute and 12 times an hour. What changes during a run of its own does not count, nor does anything while OpenCode is closed."), { size: 11, color: "text-base", wrap: true }),
               ])
             : null,
           preset === "custom-cron"
             ? ui.col({ role: "group", label: t("Custom cron expression"), w: "full", gap: 4 }, [
                 ui.field({ label: t("Custom cron expression"), editor: routineCronEd, placeholder: t("Cron expression, e.g. 30 8 * * 1-5"), size: "small", w: "full" }),
-                ui.text(t("Format: minute hour day month weekday (e.g. “0 9 * * 1-5” = weekdays at 09:00)."), { size: 11, color: "text-weaker", wrap: true }),
+                ui.text(t("Format: minute hour day month weekday (e.g. “0 9 * * 1-5” = weekdays at 09:00)."), { size: 11, color: "text-base", wrap: true }),
               ])
             : null,
           labeled(t("Task for every run"), ui.field({ label: t("Task for every run"), editor: routinePromptEd, multiline: true, w: "full" })),
-          !draft.target ? ui.text(t("The routine is saved together with the agent."), { size: 11, color: "text-weaker", wrap: true }) : null,
+          !draft.target ? ui.text(t("The routine is saved together with the agent."), { size: 11, color: "text-base", wrap: true }) : null,
         ]),
       ]),
       ui.divider(),
@@ -3109,7 +3133,7 @@ export default plugin.defineWindow((ctx) => {
               }),
             ),
           )
-        : ui.text(t("There are no agents yet. Create some agents first."), { size: 11, color: "text-weaker" });
+        : ui.text(t("There are no agents yet. Create some agents first."), { size: 11, color: "text-base" });
 
     return ui.col({ w: "full", h: "full" }, [
       header(isNew ? t("New team") : t("Edit team"), undefined, [], backToList),
@@ -3122,7 +3146,7 @@ export default plugin.defineWindow((ctx) => {
               { w: 52, h: 52, center: true, radius: 12, fill: hexColor(draft.color, "24"), border: hexColor(draft.color, "55"), borderWidth: 1, shrink: false },
               [ui.text(teamEmojiEd.Text() || "👥", { size: 25 })],
             ),
-            ui.col({ role: "group", label: t("Team name"), gap: 4, grow: 1, minW: 0 }, [ui.text(t("Team name"), { size: 12, color: "text-weak" }), ui.field({ label: t("Team name"), editor: teamNameEd, placeholder: t("e.g. Research team"), w: "full" })]),
+            ui.col({ role: "group", label: t("Team name"), gap: 4, grow: 1, minW: 0 }, [ui.text(t("Team name"), { size: 12, color: "text-base" }), ui.field({ label: t("Team name"), editor: teamNameEd, placeholder: t("e.g. Research team"), w: "full" })]),
           ]),
           labeled("Emoji", ui.field({ label: "Emoji", editor: teamEmojiEd, placeholder: "👥", w: 110 })),
           labeled(t("Color"), colorPalette(draft.color, (color) => updateTeamDraft({ color }))),
@@ -3144,7 +3168,7 @@ export default plugin.defineWindow((ctx) => {
         section(t("Members & lead"), [
           ui.text(t("Choose the agents that should work together. The lead coordinates, hands out subtasks and summarizes the results."), {
             size: 11,
-            color: "text-weaker",
+            color: "text-base",
             wrap: true,
           }),
           memberNode,
@@ -3164,13 +3188,13 @@ export default plugin.defineWindow((ctx) => {
         ]),
         section(
           t("Routines"),
-          !state.editingTeamId ? [ui.text(t("Save the team first, then you can add routines."), { size: 11, color: "text-weaker", wrap: true })] : original ? routineList(original) : [infoNote(t("This team no longer exists."))],
+          !state.editingTeamId ? [ui.text(t("Save the team first, then you can add routines."), { size: 11, color: "text-base", wrap: true })] : original ? routineList(original) : [infoNote(t("This team no longer exists."))],
           original ? `${teamRoutineHint()} ${t("Changes to routines are saved at once.")}` : teamRoutineHint(),
         ),
         limitsSection(!state.editingTeamId),
         state.editingTeamId
           ? section(t("Team board"), [
-              ui.text(t("Shared progress. The lead and the members read and extend it with their team tools."), { size: 11, color: "text-weaker", wrap: true }),
+              ui.text(t("Shared progress. The lead and the members read and extend it with their team tools."), { size: 11, color: "text-base", wrap: true }),
               state.boardLoadState === "error"
                 ? ui.row({ w: "full", gap: 8, align: "center" }, [
                     ui.text(t("The team board could not be loaded. You can edit it once it has loaded."), {
@@ -3209,8 +3233,8 @@ export default plugin.defineWindow((ctx) => {
               ]),
               state.boardMessages.trim()
                 ? ui.col({ w: "full", gap: 4 }, [
-                    ui.text(t("Team messages"), { size: 12, color: "text-weak" }),
-                    ui.box({ w: "full", maxH: 220, scrollY: true, fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 8, pad: 8 }, [
+                    ui.text(t("Team messages"), { size: 12, color: "text-base" }),
+                    ui.box({ w: "full", maxH: 220, scrollY: true, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 8, pad: 8 }, [
                       ui.text(state.boardMessages, { size: 11, mono: true, selectable: true, wrap: true }),
                     ]),
                   ])
