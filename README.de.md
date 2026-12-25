@@ -167,7 +167,7 @@ opencode pair --url https://<rechner>.<dein-tailnet>.ts.net     # Link und QR-Co
 
 - Ein gekoppeltes Handy darf alles, was OpenCode auf deinem Rechner darf. Geht es verloren, ändere das Passwort mit `opencode service set password` und starte den Dienst wieder; das meldet alle Geräte ab.
 - Wiederholte falsche Passwörter hat OpenCode in unserem Test weder gebremst noch gesperrt. Behalte das lange erzeugte Passwort und stelle den Port nicht offen ins Internet.
-- Bisher getestet: Nachricht senden, Befehl freigeben und den Lauf sehen, in einem Browser in Handygröße auf demselben Rechner. Der Weg über Tailscale, ein echtes Handy, systemd und ein echter Neustart des Rechners sind noch nicht getestet.
+- Bisher getestet: Nachricht senden, Befehl freigeben, den Lauf sehen und eine Routine pausieren und fortsetzen, in einem Browser in Handygröße auf demselben Rechner. Der Weg über Tailscale, ein echtes Handy, systemd und ein echter Neustart des Rechners sind noch nicht getestet.
 
 ## Daten & Datenschutz
 

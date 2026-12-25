@@ -351,12 +351,14 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 **Ziel:** Das System läuft dauerhaft und ist sicher von unterwegs erreichbar.
 
+**Wartet auf den Nutzer** (seit 25.12.2026): Freigabe für den Neustart von OpenCode und für den Zugriff vom Handy über Tailscale. Ohne beides lassen sich das echte Handy, der Fernzugriff und der abschließende Sicherheitscheck nicht prüfen. Bis dahin geht es mit den Punkten von Goal 7 weiter, die keine Entscheidung brauchen.
+
 - [x] Headless-/Server-Betrieb: Setup-Anleitung (README) und Skript `scripts/always-on.mjs` für dauerhaften Betrieb. Auf macOS mit launchd geprüft, unter Linux nur die Units mit `systemd-analyze` in der CI.
 - [x] Gesamt-Export/Import für Agenten, Teams, Memory und Einstellungen.
-- [ ] Bedienung vom Handy: Agentenliste, Chat öffnen, Nachricht senden, Freigaben erteilen, Läufe/Status sehen, Routinen pausieren. **Keine eigene PWA:** Die Weboberfläche von OpenCode lädt dieses Plugin auch in Handygröße. Dort gemessen: Agentenliste, Chat, Nachricht senden, Freigabe in der Zentrale, Läufe. Offen: Routinen pausieren und ein echtes Handy.
+- [ ] Bedienung vom Handy: Agentenliste, Chat öffnen, Nachricht senden, Freigaben erteilen, Läufe/Status sehen, Routinen pausieren. **Keine eigene PWA:** Die Weboberfläche von OpenCode lädt dieses Plugin auch in Handygröße. Dort gemessen: Agentenliste, Chat, Nachricht senden, Freigabe in der Zentrale, Läufe, Routinen pausieren und fortsetzen. Offen: ein echtes Handy.
 - [ ] Zugriffsschutz per Token, standardmäßig nur lokal gebunden; Fernzugriff über Tailscale/Cloudflare Tunnel/Reverse Proxy mit TLS. Anmeldung, lokale Bindung und Kopplung bringt OpenCode mit; der Weg über Tailscale ist beschrieben, aber noch nicht ausprobiert.
 - [ ] Optional: Telegram-/Discord-Bridge für Chat und Freigaben.
-- [ ] Sicherheitscheck: Auth, Rate-Limits, keine offenen Endpunkte, keine Secrets in Logs.
+- [ ] Sicherheitscheck: Auth, Rate-Limits, keine offenen Endpunkte, keine Secrets in Logs. Lokal geprüft (`docs/OPENCODE-API.md`): keine offene Methode laut `/openapi.json`; weder Passwort noch Kopplungscode in den Ordnern des Hosts, auch nicht im Log. Offen: OpenCode bremst falsche Passwörter nicht; Prüfung über den echten Fernzugriff.
 
 **Fertig, wenn:** Ein Lauf vom Handy aus gestartet und eine Freigabe erteilt werden kann, ohne die lokale Sicherheitsgrenze zu verletzen.
 
