@@ -138,6 +138,8 @@ export type FileTriggerOptions = {
 /** Starts within an hour. Without this limit, two bots that react to each other's files would never stop. */
 export const MAX_STARTS_PER_HOUR = 12;
 const HOUR = 3_600_000;
+/** Linux takes the time of a change from a coarser clock, which lags behind by up to one tick; in ms. */
+const CLOCK_LAG = 10;
 /** A change that the end of a run has caused may be reported a little later. */
 const AFTERMATH = 1_500;
 
@@ -179,7 +181,7 @@ export function createFileTriggers(options: FileTriggerOptions) {
 
   /** What the bot does itself is nothing new to it, and would start it over and over. */
   const isOwn = (known: ReturnType<FileTriggerOptions["runs"]>["known"], at: number) =>
-    known.some((run) => at >= run.started && (run.ended === null || at <= run.ended + AFTERMATH));
+    known.some((run) => at >= run.started - CLOCK_LAG && (run.ended === null || at <= run.ended + AFTERMATH));
 
   function report(id: string, problem: string | null): void {
     if ((problems.get(id) ?? null) === problem) return;
