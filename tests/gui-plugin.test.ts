@@ -2215,6 +2215,20 @@ describe("several routines", () => {
     expect(shown.find((text) => text.includes("Nächster Lauf"))).toMatch(/^Jeden Tag um 09:00 · .*Letzter Lauf: .*\(fehlgeschlagen\)$/);
   });
 
+  it("tells an empty list of routines from one that could not be loaded (W287)", async () => {
+    const empty = await open([]);
+    await empty.menu("routines");
+    expect(empty.shown()).toContain("Noch keine Routinen.");
+    expect(empty.has("Routine hinzufügen")).toBe(true);
+
+    const broken = await open([], { repairs: [{ kind: "routines", id: "routines.json", label: "Nicht lesbar" }] });
+    expect(broken.shown().some((text) => text.includes("Nicht lesbar"))).toBe(true);
+    await broken.menu("routines");
+    expect(broken.shown()).toContain("Nicht lesbar");
+    expect(broken.shown()).not.toContain("Noch keine Routinen.");
+    expect(broken.has("Routine hinzufügen")).toBe(false);
+  });
+
   it("starts, pauses and resumes exactly the chosen routine", async () => {
     const w = await open([entry({ status: "off", enabled: false, automationId: null }), entry({ id: "routine-2", automationId: "aut-2" })]);
     await w.menu("routines");

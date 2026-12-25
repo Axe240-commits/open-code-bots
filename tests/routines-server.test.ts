@@ -81,6 +81,7 @@ describe("moving the single routine to the list", () => {
     expect((await read("agents.json")).agents[0].routine).toMatchObject({ automationId: "aut-old" });
     expect((await view()).routine).toMatchObject({ automationId: "aut-old" });
     await expect(add("Neu")).rejects.toThrow(/routines\.json/);
+    expect((await h!.rpc("list", {}) as any).repairs).toMatchObject([{ kind: "routines", label: expect.stringMatching(/routines\.json/) }]);
     expect([h!.createdAutomations, h!.deletedAutomations]).toEqual([[], []]);
     expect(await fs.readFile(path.join(h!.dataDir, "routines.json"), "utf8")).toBe('{"version":1,"routines":[{}]}');
   });

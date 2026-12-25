@@ -36,6 +36,10 @@ An older version of the plugin is installed than the one you used before. Run `g
 
 A data file is damaged or cannot be read. The view offers to save a copy of it; do that first. How to repair it or go back to a backup is described in [Datenformat (German)](DATA-FORMAT.md#beschädigte-datei-reparieren).
 
+> The routines could not be loaded and are not shown. Those that were set up may still run. After the repair, restart OpenCode completely. …
+
+Only `routines.json` is affected. Quit OpenCode, run `opencode service stop`, copy the file somewhere safe, then repair it. Do not delete it: the plugin would lose track of the routines that OpenCode still runs.
+
 ## A repair case is open
 
 > This agent has an open routine repair case (…). Please fix it first, or restart OpenCode so that it can be resolved.

@@ -2177,6 +2177,11 @@ export default plugin.defineWindow((ctx) => {
     return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [errorBanner(), ...rows]);
   }
 
+  function outdatedNote(): UiNode | null {
+    if (!state.outdated || !state.loaded || state.error) return null;
+    return ui.text(t("OpenCode does not answer right now. You see the last known state; it is updated automatically."), { size: 12, color: "text-weak", wrap: true });
+  }
+
   function renderRepairs(): UiNode | null {
     if (state.repairs.length === 0) return null;
     return ui.box({ w: "full", fill: "status-warning-bg", border: "status-warning", borderWidth: 1, radius: 8, px: 10, py: 8, mb: 8 }, [
@@ -2520,9 +2525,7 @@ export default plugin.defineWindow((ctx) => {
           ? ui.box({ w: "full", px: 12, pt: 8 }, [renderRepairs()!])
           : null,
         // The control center reports its own connection; an error already says enough.
-        state.outdated && state.loaded && !state.error && state.tab !== "control"
-          ? ui.box({ w: "full", px: 12, pt: 8 }, [ui.text(t("OpenCode does not answer right now. You see the last known state; it is updated automatically."), { size: 12, color: "text-weak", wrap: true })])
-          : null,
+        state.tab !== "control" && outdatedNote() ? ui.box({ w: "full", px: 12, pt: 8 }, [outdatedNote()!]) : null,
         state.tab === "agents" ? renderAgentsList() : state.tab === "teams" ? renderTeamsList() : renderControlCenter(),
       ]),
     ]);
@@ -2852,6 +2855,8 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function routineList(agent: AgentView | TeamView): UiNode[] {
+    const unusable = state.repairs.find((repair) => repair.kind === "routines");
+    if (unusable) return [errorBanner(unusable.label)!];
     if (isUnsettled(agent)) return [infoNote(t("The routine of this agent cannot be changed at the moment. Please settle the open repair case first."))];
     const disabled = state.saving || state.busyId === busyKey(agent);
     const cards = agent.routines.map((routine) => {
@@ -2887,7 +2892,8 @@ export default plugin.defineWindow((ctx) => {
         [],
       ),
     );
-    return [...cards, ...removing, addRoutineButton(agent, disabled)];
+    const empty = cards.length + removing.length === 0 ? [ui.text(t("No routines yet."), { size: 12, color: "text-weak" })] : [];
+    return [...cards, ...removing, ...empty, addRoutineButton(agent, disabled)];
   }
 
   /** Routines of a bot that is being created; they are saved together with it. */
@@ -2916,6 +2922,7 @@ export default plugin.defineWindow((ctx) => {
       header(t("Routines – {{name}}", { name: agent.name }), undefined, [], backToList),
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
         errorBanner(),
+        outdatedNote(),
         ui.text("teamId" in target ? teamRoutineHint() : routineHint(), { size: 11, color: "text-weaker", wrap: true }),
         ...routineList(agent),
       ]),
