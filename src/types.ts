@@ -20,7 +20,9 @@ export type ModelChoice = {
 
 export type Trigger =
   | { type: "cron"; cron: string; tz?: string }
-  | { type: "every"; every: string; tz?: string };
+  | { type: "every"; every: string; tz?: string }
+  /** Files in the working folder have changed; watched by the plugin itself. */
+  | { type: "files"; patterns: string[]; tz?: undefined };
 
 export type RoutineInput = {
   enabled: boolean;

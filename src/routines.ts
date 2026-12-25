@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { dataVersion, unknownFields } from "./data-format.js";
+import { fileMatcher, type FileTriggers } from "./file-watch.js";
 import { say } from "./server-i18n.js";
 import { MAX_ROUTINES, type RemovingRoutine, type Trigger } from "./types.js";
 
@@ -30,6 +31,8 @@ export type StoredRoutine = RoutineConfig &
     known: KnownAutomation[];
     /** The user wants an automation as configured here. Without it, one that is gone stays gone. */
     pending: boolean;
+    /** When changed files or a button have started it last. For the others OpenCode knows that. */
+    lastStart?: number;
   };
 
 export type RoutineState = {
@@ -72,6 +75,10 @@ export type RoutineOptions = {
   answerWithin?: number;
   /** The chat a routine writes to, with its folder; null when there is none. Calls `assertOpen` before it changes anything. */
   target: (owner: RoutineOwner, assertOpen: () => void) => Promise<{ sessionID: string; directory: string } | null>;
+  /** Watches files for routines that wait for changes. */
+  files: Pick<FileTriggers, "set" | "keep" | "problem" | "close">;
+  /** Starts a run of a routine that has no automation. */
+  send: (owner: RoutineOwner, sessionID: string, routine: RoutineConfig, files: string[]) => Promise<void>;
   changed: () => void;
   now?: () => number;
 };
@@ -96,6 +103,7 @@ const isID = (value: unknown): value is string | null => value === null || isTex
 
 function isTrigger(value: unknown): value is Trigger {
   if (!isObject(value) || (value.tz !== undefined && typeof value.tz !== "string")) return false;
+  if (value.type === "files") return Array.isArray(value.patterns) && value.patterns.length > 0 && value.patterns.every(isText);
   return (value.type === "cron" && isText(value.cron)) || (value.type === "every" && isText(value.every));
 }
 
@@ -119,6 +127,7 @@ const isRoutine = (value: unknown): value is StoredRoutine =>
   typeof value.created === "number" &&
   isKnown(value.known) &&
   typeof value.pending === "boolean" &&
+  (value.lastStart === undefined || typeof value.lastStart === "number") &&
   isOwner(value);
 
 type Stored = {
@@ -151,7 +160,9 @@ function parse(raw: unknown): { file: Record<string, unknown>; data: Stored } {
 }
 
 const sameTrigger = (a: Trigger, b: unknown): boolean =>
-  isTrigger(b) && a.type === b.type && (a.tz ?? "") === (b.tz ?? "") && (a.type === "cron" ? a.cron === (b as { cron?: string }).cron : a.every === (b as { every?: string }).every);
+  isTrigger(b) &&
+  (a.tz ?? "") === (b.tz ?? "") &&
+  (a.type === "cron" ? b.type === "cron" && a.cron === b.cron : a.type === "every" ? b.type === "every" && a.every === b.every : b.type === "files" && JSON.stringify(a.patterns) === JSON.stringify(b.patterns));
 
 const sameConfig = (a: RoutineConfig, b: RoutineConfig): boolean =>
   a.name === b.name && a.enabled === b.enabled && a.prompt === b.prompt && sameTrigger(a.trigger, b.trigger);
@@ -206,7 +217,7 @@ export function createRoutines(options: RoutineOptions) {
     data = all;
     unsaved = false;
   }
-  const change = (id: string, next: Partial<Pick<StoredRoutine, "known" | "pending" | "enabled">>) =>
+  const change = (id: string, next: Partial<Pick<StoredRoutine, "known" | "pending" | "enabled" | "lastStart">>) =>
     store({ routines: data.routines.map((item) => (item.id === id ? { ...item, ...next } : item)) });
 
   /** Asks the host. Nothing is asked any more once the plugin is closing, and no answer is waited for forever. */
@@ -398,6 +409,15 @@ export function createRoutines(options: RoutineOptions) {
     });
     if (!target) throw new Error(say("There is no chat this routine could write to."));
     targets.set(id, target.sessionID);
+    const { trigger: wanted } = get();
+    if (wanted.type === "files") {
+      // It may have run on a schedule before.
+      await vacate(id);
+      if (get().known.length > 0 || get().pending) await change(id, { known: [], pending: false });
+      await options.files.set(id, target.directory, wanted.patterns);
+      states.set(id, stateOf("active"));
+      return;
+    }
     const seen = await survey(id, target.directory);
     const isKnownID = (item: Automation) => get().known.some((entry) => entry.id === item.id);
     const right = seen.own.filter((item) => matches(item, get(), target.sessionID));
@@ -465,6 +485,7 @@ export function createRoutines(options: RoutineOptions) {
     const before = seen();
     await work();
     for (const map of [states, targets]) for (const id of map.keys()) if (!data.routines.some((item) => item.id === id)) map.delete(id);
+    options.files.keep(new Set(data.routines.filter((item) => item.enabled && item.trigger.type === "files").map((item) => item.id)));
     for (const id of removals.keys()) if (!data.removed.some((item) => item.id === id)) removals.delete(id);
     if (seen() !== before) options.changed();
   }
@@ -494,6 +515,7 @@ export function createRoutines(options: RoutineOptions) {
 
   function check(config: RoutineConfig): RoutineConfig {
     if (!isTrigger(config.trigger)) throw new Error(say("The trigger of the routine is invalid."));
+    if (config.trigger.type === "files") fileMatcher(config.trigger.patterns);
     if (!isText(config.prompt)) throw new Error(say("The routine has no task."));
     const trigger = structuredClone(config.trigger);
     return { name: config.name.trim() || say("Routine"), enabled: config.enabled, trigger, prompt: config.prompt };
@@ -536,6 +558,9 @@ export function createRoutines(options: RoutineOptions) {
           let state = states.get(item.id) ?? stateOf("waiting");
           // Already while that is still being stored.
           if (last?.foreign && isConfirmed(state)) state = stateOf("error", foreignError(last.id!).message);
+          if (item.trigger.type === "files") {
+            state = { ...state, lastRunAt: item.lastStart ?? null, error: state.error ?? options.files.problem(item.id) };
+          }
           // Only a confirmed one may be offered for pausing and the like.
           return { ...structuredClone(item), automationId: isConfirmed(state) ? (last?.id ?? null) : null, ...state };
         }),
@@ -588,6 +613,22 @@ export function createRoutines(options: RoutineOptions) {
         next.pending = next.enabled && (known.pending || !sameConfig(known, next) || status === "missing" || status === "error");
         await store({ routines: data.routines.map((item) => (item === known ? next : item)) });
         await reconcile(owner);
+      }),
+    /** Starts a routine that waits for changed files, because of `files` or, without any, because the user wants it. */
+    start: (id: string, files: string[] = [], owner?: RoutineOwner, base?: RoutineConfig): Promise<void> =>
+      enqueue(async () => {
+        assertUsable();
+        const routine = owner ? current(owner, id, base) : data.routines.find((item) => item.id === id);
+        // Switched off or changed while its start was waiting.
+        if (!routine || !routine.enabled || routine.trigger.type !== "files") throw new Error(say("The routine has changed in the meantime. Please check it and try again."));
+        const target = await options.target({ agentId: routine.agentId, teamId: routine.teamId } as RoutineOwner, assertOpen);
+        if (!target) throw new Error(say("There is no chat this routine could write to."));
+        assertOpen();
+        targets.set(id, target.sessionID);
+        await options.send(routine, target.sessionID, routine, files);
+        // The run has begun, whatever becomes of this note.
+        await change(id, { lastStart: now() }).catch(() => undefined);
+        options.changed();
       }),
     remove: (owner: RoutineOwner, id: string, base?: RoutineConfig): Promise<void> =>
       enqueue(async () => {
@@ -687,6 +728,7 @@ export function createRoutines(options: RoutineOptions) {
     /** From now on nothing is asked or written; waits a little for what is under way. */
     async close(patience: number): Promise<void> {
       closing = true;
+      options.files.close();
       await Promise.race([
         queue,
         new Promise((resolve) => {

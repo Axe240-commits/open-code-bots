@@ -186,6 +186,8 @@ export default plugin.defineWindow((ctx) => {
     dayCost: ctx.CreateEditor(""),
     dayRuns: ctx.CreateEditor(""),
   };
+  /** One pattern per line. */
+  const routineFilesEd = ctx.CreateEditor("");
   const routineNameEd = ctx.CreateEditor("");
   /** Limits of the bot or team in the editor; they are saved on their own. */
   let limitsShown: { target: { agentId: string } | { teamId: string }; view: LimitsView | null; error: string | null; saving: boolean } | null = null;
@@ -504,6 +506,7 @@ export default plugin.defineWindow((ctx) => {
     let next: Trigger = trigger;
     if (preset === "custom-cron") next = { type: "cron", cron: routineCronEd.Text().trim() || (trigger.type === "cron" ? trigger.cron : "0 9 * * *"), ...zone };
     else if (preset === "custom-every") next = { type: "every", every: routineEveryEd.Text().trim() || (trigger.type === "every" ? trigger.every : "1 hour"), ...zone };
+    else if (preset === "files") next = { type: "files", patterns: routineFilesEd.Text().split("\n").map((line) => line.trim()).filter(Boolean) };
     // An empty field keeps the name that the server has given.
     const given = draft.base?.name;
     const name = routineNameEd.Text().trim() || (given && !ownRoutineName(given) ? given : "");
@@ -669,6 +672,7 @@ export default plugin.defineWindow((ctx) => {
     routinePromptEd.SetText(value.prompt);
     routineCronEd.SetText(value.trigger.type === "cron" ? value.trigger.cron : "0 9 * * *");
     routineEveryEd.SetText(value.trigger.type === "every" ? value.trigger.every : "1 hour");
+    routineFilesEd.SetText(value.trigger.type === "files" ? value.trigger.patterns.join("\n") : "");
     state.error = null;
     state.view = { mode: "routine" };
     notify();
@@ -692,17 +696,17 @@ export default plugin.defineWindow((ctx) => {
     const draft = state.routineDraft;
     if (!draft) return;
     draft.preset = presetId;
-    if (presetId === "custom-cron" || presetId === "custom-every") {
+    if (presetId === "custom-cron" || presetId === "custom-every" || presetId === "files") {
       const { trigger } = readRoutineDraft(draft);
       if (trigger.type === "cron") routineCronEd.SetText(trigger.cron);
-      else routineEveryEd.SetText(trigger.every);
+      else if (trigger.type === "every") routineEveryEd.SetText(trigger.every);
       updateRoutine({ trigger });
       return;
     }
     const preset = CRON_PRESETS.find((item) => item.id === presetId);
     if (!preset) return;
     const tz = draft.value.trigger.tz;
-    updateRoutine({ trigger: { ...clone(preset.trigger), ...(tz ? { tz } : {}) } });
+    updateRoutine({ trigger: { ...clone(preset.trigger), ...(tz ? { tz } : {}) } as Trigger });
   }
 
   /** Runs a change of the open routine and goes back, unless the user has left it in the meantime. */
@@ -1347,12 +1351,24 @@ export default plugin.defineWindow((ctx) => {
     });
   }
 
-  /** Switches a routine on, or sets it up once more after an error. */
-  async function setUpRoutine(agent: AgentView | TeamView, routine: RoutineEntry) {
+  /** Starts a routine that waits for changed files. The plugin server does that itself. */
+  async function startFileRoutine(agent: AgentView | TeamView, routine: RoutineEntry) {
+    await withBusy(busyKey(agent), async () => {
+      try {
+        await rpcCall("startRoutine", { ...targetOf(agent), routineId: routine.id, base: routineInput(routine) });
+        toast(t("Routine started"), routineTitle(routine), "success");
+      } finally {
+        await refresh(false);
+      }
+    });
+  }
+
+  /** Switches a routine on or off, or sets it up once more after an error. */
+  async function setUpRoutine(agent: AgentView | TeamView, routine: RoutineEntry, enabled = true) {
     await withBusy(busyKey(agent), async () => {
       const base = routineInput(routine);
       try {
-        await storeRoutine(targetOf(agent), routine.id, { ...base, enabled: true }, base);
+        await storeRoutine(targetOf(agent), routine.id, { ...base, enabled }, base);
       } finally {
         await refresh(false);
       }
@@ -2541,7 +2557,10 @@ export default plugin.defineWindow((ctx) => {
       const button = (text: string, icon: "refresh" | "stop" | "bolt" | "pencil-line", onPress: () => void) =>
         ui.button({ text, icon, size: "small", variant: "ghost-muted", disabled, onPress });
       const actions: UiNode[] = [];
-      if (routine.automationId && routine.status === "active") {
+      if (routine.trigger.type === "files" && routine.status === "active") {
+        actions.push(button(t("Start now"), "bolt", () => void startFileRoutine(agent, routine)));
+        actions.push(button(t("Switch off"), "stop", () => void setUpRoutine(agent, routine, false)));
+      } else if (routine.automationId && routine.status === "active") {
         actions.push(button(t("Start now"), "bolt", () => void controlRoutine(agent, routine, "run")));
         actions.push(button(t("Pause"), "stop", () => void controlRoutine(agent, routine, "pause")));
       } else if (routine.automationId && routine.status === "paused") {
@@ -2608,6 +2627,7 @@ export default plugin.defineWindow((ctx) => {
     const preset = routinePresetId();
     const presets = [
       ...CRON_PRESETS.filter((item) => item.id !== "custom-cron").map((item) => ({ value: item.id, label: t(item.label) })),
+      { value: "files", label: t("When files change") },
       { value: "custom-every", label: t("Custom interval") },
       { value: "custom-cron", label: t("Custom cron expression") },
     ];
@@ -2617,15 +2637,22 @@ export default plugin.defineWindow((ctx) => {
         errorBanner(),
         section("Routine", [
           ui.row({ w: "full", gap: 8, align: "center" }, [
-            ui.text(t("Run automatically on a schedule"), { size: 13, grow: 1 }),
+            ui.text(t("Run automatically"), { size: 13, grow: 1 }),
             ui.switch({ checked: draft.value.enabled, onChange: (ev: UiEvent) => updateRoutine({ enabled: !!ev.checked }) }),
           ]),
           labeled("Name", ui.field({ editor: routineNameEd, placeholder: t("Optional, e.g. Weekly report"), w: "full" })),
-          labeled(t("Schedule"), ui.select({ value: preset, options: presets, onChange: (ev: UiEvent) => setRoutineTriggerPreset(ev.value ?? "daily-9") })),
+          labeled(t("Trigger"), ui.select({ value: preset, options: presets, onChange: (ev: UiEvent) => setRoutineTriggerPreset(ev.value ?? "daily-9") })),
           preset === "custom-every"
             ? ui.col({ w: "full", gap: 4 }, [
                 ui.field({ editor: routineEveryEd, placeholder: t("e.g. 2 hours or 30 minutes"), size: "small", w: "full" }),
                 ui.text(t("Interval as number + unit (e.g. “2 hours”, “30 minutes”)."), { size: 11, color: "text-weaker", wrap: true }),
+              ])
+            : null,
+          preset === "files"
+            ? ui.col({ w: "full", gap: 4 }, [
+                ui.field({ editor: routineFilesEd, placeholder: "docs\n**/*.md", multiline: true, w: "full" }),
+                ui.text(t("One folder or pattern per line, relative to the working folder: “docs” is everything in this folder, “*.md” only files at the top, “**/*.md” also those in subfolders. “.git” and “node_modules” never count."), { size: 11, color: "text-weaker", wrap: true }),
+                ui.text(t("It starts once nothing has changed for a few seconds, at most once a minute and 12 times an hour. What changes during a run of its own does not count, nor does anything while OpenCode is closed."), { size: 11, color: "text-weaker", wrap: true }),
               ])
             : null,
           preset === "custom-cron"

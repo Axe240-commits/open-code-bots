@@ -22,7 +22,7 @@ const isText = (node: ts.Node): node is ts.StringLiteralLike | ts.TemplateExpres
   ts.isStringLiteralLike(node) || ts.isTemplateExpression(node);
 
 function serverSources() {
-  return ["index", "data-format", "data-owner", "limits", "open-requests", "permissions", "routines", "run-history", "shared-instance", "shell-policy", "subagent-permissions"].map((name) => {
+  return ["index", "data-format", "data-owner", "file-watch", "limits", "open-requests", "permissions", "routines", "run-history", "shared-instance", "shell-policy", "subagent-permissions"].map((name) => {
     const file = path.resolve(import.meta.dirname, `../src/${name}.ts`);
     return ts.createSourceFile(name, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   });

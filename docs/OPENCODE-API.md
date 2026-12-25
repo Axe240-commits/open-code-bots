@@ -26,8 +26,8 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 | Kosten und Tokens | `ctx.session.get`, Event `session.usage.updated` | `GET /api/session/{id}` | möglich, Preis oft 0 |
 | Lauf abbrechen | `ctx.session.interrupt` | `POST /api/session/{id}/interrupt` | möglich |
 | Automation pausieren, fortsetzen, ändern, sofort starten | nicht vorhanden (nur `create`, `list`, `delete`) | `pause`, `resume`, `run` und `PATCH` unter `/api/experimental/automation/{id}` | nur über die GUI |
-| MCP-Event als Auslöser | `create` nimmt den Typ `event` an | ebenso | eingeschränkt, siehe unten |
-| Dateiänderung als Auslöser | Event `filesystem.changed` (`add`, `change`, `unlink`) | – | Abdeckung offen |
+| MCP-Event als Auslöser | `create` lehnt den Typ `event` ab | ebenso | nein, siehe unten |
+| Dateiänderung als Auslöser | Event `filesystem.changed` nur für angemeldete Dateien | – | eigene Beobachtung |
 | MCP-Server | `ctx.mcp.list`, `.transform`, `.reload` | `GET /api/mcp`, verbinden/trennen unter `/api/experimental/mcp/{server}` | möglich |
 | Integrationen | `ctx.integration` | `GET /api/integration`, verbinden per OAuth, Schlüssel oder Befehl | möglich |
 | Fernzugriff | – | Server verlangt Anmeldung; Kopplungscode über `Server.PairAsync` | für Goal 6 gesondert prüfen |
@@ -57,7 +57,9 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 ## Routinen und Auslöser (Goal 3)
 
 - Auslöser: `at`, `every`, `cron` (jeweils mit optionaler Zeitzone) und `event` (MCP-Server mit Push-Unterstützung).
-- **MCP-Event:** Laut Schnittstelle verlangt das Anlegen das Werkzeug `automation_create` in einer lokalen Session; eine Session-ID über HTTP genügt nicht. Ob `ctx.experimental.automation.create` denselben Beschränkungen unterliegt, ist offen.
+- **MCP-Event:** Laut Schnittstelle verlangt das Anlegen das Werkzeug `automation_create` in einer lokalen Session; eine Session-ID über HTTP genügt nicht. Dasselbe gilt für `ctx.experimental.automation.create`: Der Host (2.6.7) lehnt mit und ohne `sessionID` ab: „Create or update an event automation from a tool call in a local session“. Das Plugin kann solche Auslöser also nicht verwalten.
+- **Dateiänderungen:** `filesystem.changed` kommt nur für Dateien, die einzeln über `POST /api/experimental/fs/watch` angemeldet sind. Für neue, geänderte und gelöschte Dateien im Arbeitsordner kam am isolierten Host kein Event, mit und ohne Git. Das Plugin beobachtet Ordner deshalb selbst (`src/file-watch.ts`).
+- **Eigener Start einer Routine:** `ctx.session.synthetic` mit `metadata: { source: "automation" }` startet einen Lauf, den die Historie wie den einer Automation erkennt. Im Host-Smoke-Test geprüft.
 - `PATCH` ändert eine Automation am Ort und behält ID, Session und Zähler. Das wäre deutlich einfacher als das heutige Löschen und Neuanlegen, steht dem Server-Teil aber nicht zur Verfügung.
 - `Automation.Info` enthält `lastRunAt`, `lastOutcome` (`fired`, `late`, `skipped`, `disabled`, `failed`, `expired`), `lastOutput`, `nextDueAt`, `runCount` und `running`. Damit lässt sich „letzter Lauf“ und „nächster Termin“ ohne eigene Buchführung anzeigen.
 - Das Feld `state` bleibt über Läufe (Aktion `prompt`) und Neustarts unverändert, gemessen im Host-Smoke-Test. Das Plugin legt dort die Kennung der Routine ab.
@@ -72,8 +74,8 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 ## Offen, vor der Nutzung zu testen
 
 1. ~~Meldet `ctx.event.subscribe` Läufe aus allen geöffneten Ordnern?~~ Ja, siehe „Gemessen“. Ob das auch für `permission.asked` gilt, ist offen; die Zentrale verlässt sich nicht darauf, sondern fragt zusätzlich alle 30 Sekunden ab.
-2. Für welche Ordner und Dateien kommt `filesystem.changed`?
-3. Lässt sich ein MCP-Event-Auslöser aus dem Server-Teil anlegen?
+2. ~~Für welche Ordner und Dateien kommt `filesystem.changed`?~~ Nur für einzeln angemeldete Dateien, siehe oben.
+3. ~~Lässt sich ein MCP-Event-Auslöser aus dem Server-Teil anlegen?~~ Nein, siehe oben.
 4. ~~Zählt der Verbrauch einer Session ihre Unter-Sessions mit?~~ Nein, siehe „Gemessen“.
 
 ## Gemessen (24.12.2026)

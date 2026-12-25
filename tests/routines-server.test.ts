@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentView, TeamView } from "../src/types.js";
 import { createHarness, type Harness, type HarnessOptions } from "./harness.js";
 
@@ -569,5 +570,39 @@ describe("routines of teams", () => {
     const answers = await Promise.all(Array.from({ length: 10 }, delegate));
     expect(answers.filter((text) => text.includes("Antwort"))).toHaveLength(8);
     expect(await delegate()).toMatch(/Delegationslimit/);
+  });
+});
+
+describe("routines for changed files", () => {
+  const folder = async () => fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "routine-files-")));
+  const onChange = { trigger: { type: "files", patterns: ["docs", " ", "docs"] } };
+  const tasks = () => (h!.sessions.get("ses-eins")!.messages as any[]).filter((item) => item.type === "synthetic");
+
+  it("starts the bot when a file changes, and by hand", async () => {
+    const directory = await folder();
+    await start({ agents: [bot({ directory, sessionDirectory: directory })] });
+    const { id, agent } = await add("Prüfe", onChange);
+    expect(agent.routines[0]).toMatchObject({ status: "active", error: null, automationId: null, trigger: { type: "files", patterns: ["docs"] } });
+    expect(live()).toEqual([]);
+    const started = (await h!.rpc("startRoutine", { agentId: BOT, routineId: id, base: agent.routines[0] })) as AgentView | { agent: AgentView };
+    expect(tasks()).toMatchObject([{ text: "Prüfe", metadata: { source: "automation" } }]);
+    expect(JSON.stringify(started)).toContain("lastRunAt");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await fs.mkdir(path.join(directory, "docs"));
+    await fs.writeFile(path.join(directory, "docs/a \"b\".md"), "x");
+    await vi.waitFor(() => expect(tasks()).toHaveLength(2), 15_000);
+    expect(tasks()[1].text).toMatch(/^Prüfe\n\n.*\n- "docs\/a \\"b\\"\.md"$/);
+    await fs.rm(directory, { recursive: true });
+  }, 20_000);
+
+  it("respects the limits of the bot", async () => {
+    await start();
+    const { id, agent } = await add("Prüfe", onChange);
+    await h!.rpc("setLimits", { agentId: BOT, limits: { dayRuns: 1 } });
+    await h!.rpc("run", { id: BOT });
+    for (const type of ["started", "succeeded"]) h!.emitHostEvent(`session.execution.${type}`, { sessionID: "ses-eins" });
+    await vi.waitFor(async () => expect(((await h!.rpc("getLimits", { agentId: BOT })) as any).used.runs).toBe(1));
+    await expect(h!.rpc("startRoutine", { agentId: BOT, routineId: id, base: agent.routines[0] })).rejects.toThrow(/Zahl der Läufe|number of runs/);
+    expect(tasks()).toEqual([]);
   });
 });
