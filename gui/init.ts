@@ -20,6 +20,7 @@ import {
   routineTitle,
   triggerPresetId,
 } from "../src/gui/helpers.js";
+import { createConnector } from "../src/gui/connect.js";
 import { accountText, serverStatus, serviceStatus } from "../src/gui/integrations.js";
 import { formatNumber, localeId, t, useI18n } from "../src/gui/i18n.js";
 import { createNotices } from "../src/gui/notifications.js";
@@ -33,6 +34,7 @@ import { templateGroups, type AgentTemplate } from "../src/templates.js";
 import type {
   AgentInput,
   AgentView,
+  ConnectedAccount,
   CustomPermissions,
   CustomSkill,
   Effect,
@@ -40,6 +42,7 @@ import type {
   LimitKind,
   Limits,
   LimitsView,
+  McpServerView,
   MetaView,
   ModelOption,
   OpenRequest,
@@ -165,6 +168,7 @@ export default plugin.defineWindow((ctx) => {
   const Menu = ctx.GetService("Menu");
   const Notifications = ctx.GetService("Notifications");
   const Workspace = ctx.GetService("Workspace");
+  const System = ctx.GetService("System");
 
   // Host-owned text fields. Their order is fixed so the host restores them across a hot reload.
   const agentNameEd = ctx.CreateEditor("");
@@ -461,6 +465,21 @@ export default plugin.defineWindow((ctx) => {
     // The servers a bot may use are being chosen.
     else if (state.view.mode === "edit" && state.draft?.mcpServers) void loadIntegrations(state.draft.directory || baseDirectory());
   }
+
+  const connector = createConnector({
+    request: (method, path, body, directory) => Server.RequestAsync(method, path, body, { server: "local", ...(directory ? { directory } : {}) }) as any,
+    openExternal: (url) => System.OpenExternal(url),
+    select: (spec) => Dialog.SelectAsync(spec),
+    prompt: (spec) => Dialog.PromptAsync(spec),
+    confirm: (spec) => Dialog.ConfirmAsync(spec),
+    wait: (seconds) => task.wait(seconds),
+    changed: notify,
+    done: (directory, title, name) => {
+      toast(title, name, "success");
+      void loadIntegrations(directory);
+    },
+    failed: (message) => setError(new Error(message)),
+  });
 
   function openIntegrations() {
     invalidateBoardLoad();
@@ -2284,11 +2303,51 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
-  function connectionCard(key: string, title: string, badge: { kind: string; label: string }, lines: string[], problems: Array<string | null>): UiNode {
+  function connectionCard(key: string, title: string, badge: { kind: string; label: string }, lines: string[], problems: Array<string | null>, actions: UiNode[]): UiNode {
     return ui.frame({ key, w: "full", fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 4 }, [
       ui.row({ w: "full", gap: 6, align: "center" }, [ui.text(title, { size: 13, weight: "medium", wrap: true, grow: 1 }), statusBadge(badge)]),
       ...lines.map((line) => ui.text(line, { size: 11, color: "text-weak", wrap: true })),
       ...problems.map((problem) => (problem ? ui.text(problem, { size: 11, color: "status-danger-strong", wrap: true }) : null)),
+      actions.length > 0 ? ui.row({ w: "full", gap: 6, pt: 4, wrap: true }, actions) : null,
+    ]);
+  }
+
+  /** One thing at a time: most of these ask OpenCode or the user something. */
+  function connectButton(key: string, text: string, work: () => Promise<void>): UiNode {
+    return ui.button({ key, text, size: "small", variant: "neutral", disabled: !!state.busyId, onPress: () => void withBusy(key, work) });
+  }
+
+  function disconnectButtons(name: string, accounts: ConnectedAccount[], directory: string): UiNode[] {
+    return accounts.flatMap((account) =>
+      account.id
+        ? [connectButton(`off:${account.id}`, accounts.length > 1 ? t("Disconnect {{name}}", { name: account.label }) : t("Disconnect"), () => connector.disconnect(name, { id: account.id!, label: account.label }, directory))]
+        : [],
+    );
+  }
+
+  function serverActions(item: McpServerView, directory: string): UiNode[] {
+    const { name, status, integrationId } = item;
+    const set = (text: string, isOn: boolean) => connectButton(`server:${name}`, text, () => connector.switchServer(name, isOn, directory));
+    return [
+      ...(status === "needs_auth" && integrationId ? [connectButton(`sign-in:${name}`, t("Sign in"), () => connector.connect(integrationId, directory))] : []),
+      ...(status === "failed" || status === "needs_auth" ? [set(t("Try again"), true)] : []),
+      ...(status === "disabled" ? [set(t("Switch on"), true)] : []),
+      ...(status === "connected" ? [set(t("Switch off"), false)] : []),
+      ...disconnectButtons(name, item.accounts, directory),
+    ];
+  }
+
+  function renderAttempt(): UiNode | null {
+    const attempt = connector.attempt();
+    if (!attempt) return null;
+    return ui.frame({ key: "attempt", w: "full", fill: "surface-2", border: "border-weak", borderWidth: 1, radius: 10, pad: 10, gap: 6 }, [
+      ui.text(t("Connecting {{name}} …", { name: attempt.service.name }), { size: 13, weight: "medium", wrap: true }),
+      ui.text(attempt.instructions || t("Please finish signing in in your browser."), { size: 12, color: "text-weak", wrap: true }),
+      ui.row({ w: "full", gap: 6, wrap: true }, [
+        attempt.url ? ui.button({ text: t("Open browser again"), size: "small", variant: "neutral", onPress: () => connector.reopen() }) : null,
+        attempt.takesCode ? connectButton("code", t("Enter code"), () => connector.enterCode()) : null,
+        ui.button({ text: t("Cancel"), size: "small", variant: "ghost-muted", onPress: () => void connector.cancel() }),
+      ]),
     ]);
   }
 
@@ -2303,22 +2362,28 @@ export default plugin.defineWindow((ctx) => {
     return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [
       header(t("Integrations"), undefined, [refreshButton], backToList),
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, gap: 8, px: 12, pb: 12 }, [
+        errorBanner(),
+        renderAttempt(),
         error ? errorBanner(t("The integrations could not be loaded: {{error}}", { error })) : null,
         ...(view
           ? [
               title(t("MCP servers")),
-              note(t("They give agents additional tools. You set them up in the configuration of OpenCode.")),
+              note(t("They give agents additional tools. You set them up in the configuration of OpenCode. Switching one on or off here lasts until OpenCode restarts.")),
               view.serversError ? errorBanner(t("The MCP servers could not be loaded: {{error}}", { error: view.serversError })) : null,
               ...view.servers.map((item) =>
-                connectionCard(`mcp:${item.name}`, item.name, serverStatus(item.status), [...(item.title && item.title !== item.name ? [item.title] : []), ...item.accounts.map(accountText)], [item.error, ...item.accounts.map((account) => account.problem)]),
+                connectionCard(`mcp:${item.name}`, item.name, serverStatus(item.status), [...(item.title && item.title !== item.name ? [item.title] : []), ...item.accounts.map(accountText)], [item.error, ...item.accounts.map((account) => account.problem)], serverActions(item, directory)),
               ),
               view.servers.length === 0 && !view.serversError ? note(t("No MCP servers are set up in this folder.")) : null,
               title(t("Connected services")),
               view.servicesError ? errorBanner(t("The services could not be loaded: {{error}}", { error: view.servicesError })) : null,
               ...view.services.map((item) =>
-                connectionCard(`service:${item.id}`, item.name, serviceStatus(item), item.accounts.map(accountText), [item.problem, ...item.accounts.map((account) => account.problem)]),
+                connectionCard(`service:${item.id}`, item.name, serviceStatus(item), item.accounts.map(accountText), [item.problem, ...item.accounts.map((account) => account.problem)], [
+                  ...(serviceStatus(item).kind === "needs" ? [connectButton(`again:${item.id}`, t("Sign in again"), () => connector.connect(item.id, directory))] : []),
+                  ...disconnectButtons(item.name, item.accounts, directory),
+                ]),
               ),
               view.services.length === 0 && !view.servicesError ? note(t("No services are connected.")) : null,
+              connectButton("connect", t("Connect a service"), () => connector.connectAny(directory)),
               view.available > 0 ? note(t("OpenCode knows {{count}} more services that are not connected, most of them model providers.", { count: view.available })) : null,
             ]
           : error

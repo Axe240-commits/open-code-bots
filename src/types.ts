@@ -239,6 +239,8 @@ export type PermissionDecision = "once" | "always" | "reject";
 
 /** A credential OpenCode uses for a service; never the credential itself. */
 export type ConnectedAccount = {
+  /** Only to disconnect it; `null` for an environment variable. */
+  id: string | null;
   label: string;
   kind: "key" | "oauth" | "external" | "env" | null;
   /** Why it has to be renewed; `null` when it works. */
@@ -251,6 +253,8 @@ export type McpServerView = {
   title: string | null;
   status: "connected" | "pending" | "disabled" | "failed" | "needs_auth" | "unknown";
   error: string | null;
+  /** What to sign in to, for servers that need it. */
+  integrationId: string | null;
   accounts: ConnectedAccount[];
 };
 

@@ -9,7 +9,7 @@ afterEach(async () => {
   h = null;
 });
 
-const account = { type: "credential", id: "cred-geheim", label: "Privat", method: "oauth" };
+const account = { type: "credential", id: "cred-1", label: "Privat", method: "oauth" };
 const SERVERS = [
   { name: "wetter", title: "Wetterdienst", status: { status: "connected" } },
   { name: "aus", status: { status: "disabled" } },
@@ -29,20 +29,19 @@ it("lists servers and connected services without any credential", async () => {
   const view = await listIntegrations(host(() => ({ data: SERVERS }), () => ({ data: INTEGRATIONS })), "/tmp");
   expect(view).toEqual({
     servers: [
-      { name: "aus", title: null, status: "disabled", error: null, accounts: [] },
-      { name: "fern", title: null, status: "needs_auth", error: "Bitte https://x.test/mcp öffnen", accounts: [{ label: "Privat", kind: "oauth", problem: null }] },
-      { name: "neu", title: null, status: "unknown", error: null, accounts: [] },
-      { name: "wetter", title: "Wetterdienst", status: "connected", error: null, accounts: [] },
+      { name: "aus", title: null, status: "disabled", error: null, integrationId: null, accounts: [] },
+      { name: "fern", title: null, status: "needs_auth", error: "Bitte https://x.test/mcp öffnen", integrationId: "mcp_1", accounts: [{ id: "cred-1", label: "Privat", kind: "oauth", problem: null }] },
+      { name: "neu", title: null, status: "unknown", error: null, integrationId: null, accounts: [] },
+      { name: "wetter", title: "Wetterdienst", status: "connected", error: null, integrationId: null, accounts: [] },
     ],
     serversError: null,
     services: [
-      { id: "firma", name: "Firma", accounts: [{ label: "Privat", kind: "key", problem: "abgelaufen" }], problem: null },
-      { id: "openai", name: "OpenAI", accounts: [{ label: "OPENAI_API_KEY", kind: "env", problem: null }], problem: null },
+      { id: "firma", name: "Firma", accounts: [{ id: "cred-1", label: "Privat", kind: "key", problem: "abgelaufen" }], problem: null },
+      { id: "openai", name: "OpenAI", accounts: [{ id: null, label: "OPENAI_API_KEY", kind: "env", problem: null }], problem: null },
     ],
     servicesError: null,
     available: 1,
   });
-  expect(JSON.stringify(view)).not.toContain("cred-geheim");
 });
 
 it("shows one list when the other one fails", async () => {

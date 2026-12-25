@@ -61,6 +61,7 @@ async function items(answer: Promise<unknown>): Promise<any[]> {
 function accountsOf(integration: any): ConnectedAccount[] {
   const connections: any[] = Array.isArray(integration.connections) ? integration.connections : [];
   return connections.map((item) => ({
+    id: item?.type === "env" ? null : text(item?.id),
     label: text(item?.type === "env" ? item.name : item?.label) ?? "",
     kind: item?.type === "env" ? "env" : item?.method === "key" || item?.method === "oauth" || item?.method === "external" ? item.method : null,
     problem: problemOf(item?.status),
@@ -93,6 +94,7 @@ export async function listIntegrations(host: Host, directory: string): Promise<I
         title: text(item.title),
         status: STATUSES.includes(item.status?.status) ? item.status.status : "unknown",
         error: withoutSecrets(text(item.status?.error)),
+        integrationId: text(item.integrationID),
         accounts: accountsOf(byID.get(item.integrationID) ?? {}),
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
