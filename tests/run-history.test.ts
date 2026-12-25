@@ -1534,13 +1534,45 @@ it("counts a chat as active until its run is completely recorded (K199)", async 
   } as unknown as Parameters<typeof createRunHistory>[0]);
   await history.load();
   const at = Date.now();
-  expect(history.isActive("ses-lead")).toBe(false);
+  expect(history.isActive({ agentId: LEAD })).toBe(false);
   void history.handle({ type: "session.execution.started", created: at, data: { sessionID: "ses-lead" } } as any);
   const ended = history.handle({ type: "session.execution.succeeded", created: at + 1, data: { sessionID: "ses-lead" } } as any);
   await new Promise((resolve) => setTimeout(resolve, 10));
   // Over already, but not to be found in the list.
-  expect([history.list().runs, history.isActive("ses-lead")]).toEqual([[], true]);
+  expect([history.list().runs, history.isActive({ agentId: LEAD })]).toEqual([[], true]);
   answer(true);
   await ended;
-  expect([history.list().runs.map((run) => run.outcome), history.isActive("ses-lead")]).toEqual([["succeeded"], false]);
+  expect([history.list().runs.map((run) => run.outcome), history.isActive({ agentId: LEAD })]).toEqual([["succeeded"], false]);
+});
+
+it("counts a subtask for its member and its team, also when it is forgotten before it is recorded (K200)", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const known = new Set(["ses-team", "ses-teil"]);
+  const history = createRunHistory({
+    read: async () => null,
+    write: async () => undefined,
+    owner: (id: string) => (!known.has(id) ? null : { kind: id === "ses-team" ? "team" : "member", agentId: id === "ses-team" ? LEAD : HELPER, teamId: TEAM, name: "x" }),
+    owns: () => true,
+    session: async (id: string) => ({ id }),
+    sessions: () => [],
+    startedByRoutine: async () => (await gate, true),
+    changed: () => undefined,
+    processStarted: 0,
+  } as unknown as Parameters<typeof createRunHistory>[0]);
+  await history.load();
+  const at = Date.now();
+  const send = (type: string, sessionID: string) => history.handle({ type: `session.execution.${type}`, created: at, data: { sessionID } } as any);
+  const who = () => [{ agentId: LEAD }, { agentId: HELPER }, { teamId: TEAM }, { agentId: "bot-fremd" }].map(history.isActive);
+  void send("started", "ses-team");
+  // The queue waits for the run of the team, so this one is not in the list.
+  void send("started", "ses-teil");
+  expect([history.list().runs, who()]).toEqual([[], [true, true, true, false]]);
+  void send("succeeded", "ses-teil");
+  known.delete("ses-teil");
+  expect(who()).toEqual([true, true, true, false]);
+  const last = send("succeeded", "ses-team");
+  release();
+  await last;
+  expect(who()).toEqual([false, false, false, false]);
 });

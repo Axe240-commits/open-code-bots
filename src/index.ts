@@ -7316,10 +7316,10 @@ export default Plugin.define({
       runs: (id) => {
         const owner = ownerOfRoutine(id);
         if (!owner) return { isBusy: false, known: [] };
-        const { runs } = runHistory.list(owner.teamId === null ? { agentId: owner.agentId } : { teamId: owner.teamId });
-        const chat = chatOf(owner)?.sessionID;
+        const filter = owner.teamId === null ? { agentId: owner.agentId } : { teamId: owner.teamId };
+        const { runs } = runHistory.list(filter);
         return {
-          isBusy: runs.some((run) => run.outcome === "running") || (!!chat && runHistory.isActive(chat)),
+          isBusy: runs.some((run) => run.outcome === "running") || runHistory.isActive(filter),
           known: runs.map((run) => ({ started: run.started, ended: run.outcome === "running" ? null : (run.ended ?? run.started) })),
         };
       },
