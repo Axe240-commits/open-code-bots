@@ -141,17 +141,49 @@ it("goes on after single failures, and says when somebody else leads the team (W
   expect(problems[2]).toMatch(/lead|Leitung/);
 });
 
-it("saves no backup while a repair case is open (K213)", async () => {
+it.each([
+  ["open", {}, false],
+  ["settled", { completed: true }, true],
+])("saves a backup only when no change of a routine is left half done: %s (K213)", async (_, state, isSaved) => {
   const { lead } = await fill();
   const record = JSON.parse(await fs.readFile(path.join(h!.dataDir, "agents.json"), "utf8")).agents.find((item: AgentView) => item.id === lead.id);
   const { sessionID, sessionDirectory, previousSessions } = record;
   const before = { sessionID, sessionDirectory, previousSessions, routine: null, name: "Chef" };
-  const journal = { version: 3, txId: "open-1", agentId: lead.id, createdAt: 1, oldRecord: before, newRecord: { ...before, routine: { ...routine, automationId: null } }, oldAutomationId: null, newAutomationId: null, createdRecord: null, recoveredOldAutomationId: null };
+  const journal = { version: 3, txId: "open-1", agentId: lead.id, createdAt: 1, oldRecord: before, newRecord: { ...before, routine: { ...routine, automationId: null } }, oldAutomationId: null, newAutomationId: null, createdRecord: null, recoveredOldAutomationId: null, ...state };
   const folder = path.join(h!.dataDir, "routine-journals");
   await fs.mkdir(folder, { recursive: true });
   await fs.writeFile(path.join(folder, "open-1.json"), JSON.stringify(journal));
-  expect((await rpc("list")).repairs).toHaveLength(1);
-  await expect(rpc("exportAll")).rejects.toThrow(/Reparaturfall|repair case/);
+  expect((await rpc("list")).repairs).toHaveLength(isSaved ? 0 : 1);
+  if (isSaved) expect(JSON.parse((await rpc("exportAll")).data).agents).toHaveLength(2);
+  else await expect(rpc("exportAll")).rejects.toThrow(/Reparaturfall|repair case/);
+});
+
+it("saves a backup after a finished change of the lead and finished deletions (H189)", async () => {
+  const { lead, helper, team } = await fill();
+  await rpc("teamSession", { id: team.id });
+  await rpc("saveTeam", { id: team.id, input: { ...team, leadID: helper.id } });
+  await rpc("remove", { id: lead.id });
+  const saved = JSON.parse((await rpc("exportAll")).data);
+  expect(saved.teams).toMatchObject([{ leadID: helper.id, memberIDs: [helper.id] }]);
+  await rpc("removeTeam", { id: team.id });
+  expect(JSON.parse((await rpc("exportAll")).data)).toMatchObject({ agents: [{ name: "Helfer" }], teams: [] });
+});
+
+it("saves no backup when it is unclear what was being deleted (H189)", async () => {
+  await fill();
+  const folder = path.join(h!.dataDir, "deletion-intents");
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, "del-1.json"), "{");
+  await expect(rpc("exportAll")).rejects.toThrow(/del-1/);
+});
+
+it.each(["limits.json", "routines.json"])("saves no backup without a readable %s (H188)", async (name) => {
+  await fill();
+  const files: Record<string, string> = {};
+  for (const file of ["agents.json", "teams.json", "limits.json", "routines.json"]) files[file] = await fs.readFile(path.join(h!.dataDir, file), "utf8");
+  await h!.cleanup();
+  h = await createHarness({ files: { ...files, [name]: "{" } });
+  await expect(rpc("exportAll")).rejects.toThrow();
 });
 
 it.each([

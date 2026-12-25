@@ -903,6 +903,8 @@ export const MESSAGES_DE: Record<string, string> = {
     "„{{name}}“ hat diesen Subagenten gestartet und darf das nicht, deshalb darf es auch der Subagent nicht.",
   "routines.json contains invalid data. Nothing was changed.":
     "routines.json enthält ungültige Daten. Es wurde nichts geändert.",
+  "The routines could not be loaded and are not shown. Those that were set up may still run. After the repair, restart OpenCode completely. {{error}}":
+    "Die Routinen konnten nicht geladen werden und werden nicht angezeigt. Eingerichtete laufen eventuell trotzdem weiter. Starte OpenCode nach der Reparatur vollständig neu. {{error}}",
   "The routines are not loaded yet.":
     "Die Routinen sind noch nicht geladen.",
   "The old automation could not be removed: {{error}}":

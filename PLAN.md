@@ -370,7 +370,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 - [ ] Designsystem und konsistente Komponenten für alle Ansichten.
 - [ ] Onboarding: erster Bot in unter 15 Minuten, geführter Einstieg.
-- [ ] Leere, ladende, fehlerhafte und Offline-Zustände für alle Kernansichten.
+- [x] Leere, ladende, fehlerhafte und Offline-Zustände für alle Kernansichten. Am Code durchgesehen: Agenten, Teams, Zentrale, Integrationen, Routinen und Team-Board. Ergänzt wurde der Hinweis auf veraltete Listen, wenn OpenCode nicht antwortet, und die Meldung bei unlesbarer `routines.json`. Editoren und Team-Board zeigen eine fehlende Verbindung erst beim Laden oder Speichern.
 - [ ] Tastaturbedienung und Barrierefreiheit der Kernabläufe.
 - [ ] Performance-Budgets: Startzeit, Polling, große Listen, Speicherverbrauch.
 - [ ] E2E-/Praxis-Testplan für macOS, Windows und Linux.

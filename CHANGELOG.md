@@ -24,6 +24,8 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Fixed
 
+- Damaged routines are reported instead of silently disappearing from the list
+- The lists of agents and teams say when OpenCode does not answer and they may be outdated
 - Damaged data files can be saved from the interface before they are repaired
 - A typing error in the schedule no longer removes a working routine
 - An interrupted change of a team's lead no longer locks the team for ever when its chat has been deleted

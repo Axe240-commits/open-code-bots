@@ -1286,6 +1286,76 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(view()).not.toContain("Daten gesperrt");
   });
 
+  it("says quietly that the lists are outdated while OpenCode does not answer", async () => {
+    const gui = await loadGui();
+    let isDown = false;
+    const down = () => {
+      if (isDown) throw new Error("Verbindung weg");
+    };
+    const host = setupFakeHost({
+      list: async () => {
+        down();
+        return undefined;
+      },
+      rpc: {
+        rawFile: () => {
+          down();
+          return { blocked: false, files: [] };
+        },
+      },
+    });
+    installTaskStub();
+    let tick = () => {};
+    (globalThis as any).task.wait = (seconds: number) => new Promise<void>((resolve) => {
+      if (seconds === 30) tick = resolve;
+    });
+    const tree = () => host.panels[0].render(host.view, host.props);
+    const view = () => JSON.stringify(tree());
+    const next = async () => {
+      tick();
+      await flushPromises(8);
+    };
+    const hint = "OpenCode antwortet gerade nicht";
+    gui.setup(host.ctx);
+    await flushPromises();
+    isDown = true;
+    await next();
+    expect(view()).not.toContain(hint);
+    await next();
+    expect(view()).toContain(hint);
+    expect(view()).toContain("Alpha");
+    const tab = (value: string) => collect(tree()).find((item) => item.type === "tabs")!.args[0].onChange({ value });
+    tab("teams");
+    expect(view()).toContain(hint);
+    // It has its own messages.
+    tab("control");
+    expect(view()).not.toContain(hint);
+    tab("agents");
+    expect(host.toasts).toEqual([]);
+    // After asking by hand the reason is shown instead, not both.
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises(8);
+    expect(view()).toContain("Verbindung weg");
+    expect(view()).not.toContain(hint);
+    isDown = false;
+    await next();
+    expect(view()).not.toContain(hint);
+    expect(view()).not.toContain("Verbindung weg");
+    isDown = true;
+    await next();
+    expect(view()).not.toContain(hint);
+  });
+
+  it("shows no number of agents and teams before they are loaded", async () => {
+    const gui = await loadGui();
+    const host = setupFakeHost({ list: () => new Promise(() => undefined) });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    const tabs = collect(host.panels[0].render(host.view, host.props)).find((item) => item.type === "tabs")!.args[0];
+    expect(tabs.items.slice(0, 2).map((item: any) => item.badge)).toEqual([undefined, undefined]);
+  });
+
   it("keeps the error of the first load after changing the tab", async () => {
     const gui = await loadGui();
     const host = setupFakeHost({
@@ -2143,6 +2213,34 @@ describe("several routines", () => {
     const shown = w.shown();
     expect(shown).toEqual(expect.arrayContaining(["Bericht", "Jeden Tag um 09:00", "Cron ungültig", "Ihre Automation wurde in OpenCode gelöscht."]));
     expect(shown.find((text) => text.includes("Nächster Lauf"))).toMatch(/^Jeden Tag um 09:00 · .*Letzter Lauf: .*\(fehlgeschlagen\)$/);
+  });
+
+  it("tells an empty list of routines from one that could not be loaded (W287)", async () => {
+    const empty = await open([]);
+    await empty.menu("routines");
+    expect(empty.shown()).toContain("Noch keine Routinen.");
+    expect(empty.has("Routine hinzufügen")).toBe(true);
+
+    const broken = await open([], { repairs: [{ kind: "routines", id: "routines.json", label: "Nicht lesbar" }] });
+    expect(broken.shown().some((text) => text.includes("Nicht lesbar"))).toBe(true);
+    await broken.menu("routines");
+    expect(broken.shown()).toContain("Nicht lesbar");
+    expect(broken.shown()).not.toContain("Noch keine Routinen.");
+    expect(broken.has("Routine hinzufügen")).toBe(false);
+  });
+
+  it("lets a new agent be created without its routine while routines cannot be loaded (W288)", async () => {
+    const w = await open([], { repairs: [{ kind: "routines", id: "routines.json", label: "Nicht lesbar" }] });
+    await w.press("Neuer Agent");
+    const template = collect(w.host.panels[0].render(w.host.view, w.host.props)).find((node) => node.args?.[0]?.onPress && JSON.stringify(node).includes("Routine vorbereitet"));
+    template.args[0].onPress();
+    expect(w.shown()).toContain("Nicht lesbar");
+    expect(w.has("Routine hinzufügen")).toBe(false);
+    await w.press("Bearbeiten");
+    await w.press("Entfernen");
+    expect(w.has("Bearbeiten")).toBe(false);
+    await w.press("Speichern");
+    expect(w.sent("save")).toMatchObject([{ routines: [] }]);
   });
 
   it("starts, pauses and resumes exactly the chosen routine", async () => {

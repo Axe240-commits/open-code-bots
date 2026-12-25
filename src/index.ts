@@ -12063,6 +12063,14 @@ Regeln für dich:
           agents.push(await agentView(record, openByAgent.get(record.id) ?? null));
         }
         const repairs: RepairView[] = [];
+        const unusable = routines.error();
+        if (unusable) {
+          repairs.push({
+            kind: "routines",
+            id: "routines.json",
+            label: say("The routines could not be loaded and are not shown. Those that were set up may still run. After the repair, restart OpenCode completely. {{error}}", { error: unusable }),
+          });
+        }
         const seenRepair = new Set<string>();
         for (const journal of openJournals) {
           const key = `routine:${journal.txId}`;

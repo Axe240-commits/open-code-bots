@@ -138,7 +138,8 @@ export type MetaView = {
 };
 
 export type RepairView = {
-  kind: "routine" | "deletion" | "team" | "session" | "delegation" | "skill";
+  /** "routines": the list itself could not be read, so none are shown. */
+  kind: "routine" | "routines" | "deletion" | "team" | "session" | "delegation" | "skill";
   id: string;
   label: string;
   agentId?: string;

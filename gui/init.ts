@@ -258,6 +258,8 @@ export default plugin.defineWindow((ctx) => {
     rawFiles: [] as string[],
     /** Why there is no list to show; kept apart from the errors of single actions. */
     loadError: null as string | null,
+    /** The list stayed usable, but could not be updated in the background. */
+    outdated: false,
     /** The server has confirmed that it blocks every action. */
     blocked: false,
   };
@@ -311,6 +313,8 @@ export default plugin.defineWindow((ctx) => {
   let shownRefresh = 0;
   /** Last refresh error shown while the list stayed usable. */
   let refreshError: string | null = null;
+  /** Background refreshes that failed since the last answer. */
+  let missedRefreshes = 0;
 
   async function refresh(showError = false) {
     const current = ++refreshes;
@@ -328,6 +332,8 @@ export default plugin.defineWindow((ctx) => {
       if (state.error && (state.error === refreshError || state.error === state.loadError)) state.error = null;
       state.loadError = null;
       state.blocked = false;
+      state.outdated = false;
+      missedRefreshes = 0;
       refreshError = null;
       notify();
     } catch (err) {
@@ -336,7 +342,14 @@ export default plugin.defineWindow((ctx) => {
       if (current < shownRefresh) return;
       const message = errorMessage(err);
       const confirmed = raw?.blocked === true;
-      if (!confirmed && !showError) return;
+      if (!confirmed && !showError) {
+        // A single failure is usually over with the next refresh.
+        if (++missedRefreshes >= 2 && state.loaded && !state.outdated) {
+          state.outdated = true;
+          notify();
+        }
+        return;
+      }
       shownRefresh = current;
       if (state.blocked && !confirmed) {
         // Only a loaded list lifts a confirmed block; the reason and the files stay visible.
@@ -2164,6 +2177,11 @@ export default plugin.defineWindow((ctx) => {
     return ui.col({ w: "full", gap: 8, px: 12, py: 10 }, [errorBanner(), ...rows]);
   }
 
+  function outdatedNote(): UiNode | null {
+    if (!state.outdated || !state.loaded || state.error) return null;
+    return ui.text(t("OpenCode does not answer right now. You see the last known state; it is updated automatically."), { size: 12, color: "text-weak", wrap: true });
+  }
+
   function renderRepairs(): UiNode | null {
     if (state.repairs.length === 0) return null;
     return ui.box({ w: "full", fill: "status-warning-bg", border: "status-warning", borderWidth: 1, radius: 8, px: 10, py: 8, mb: 8 }, [
@@ -2488,12 +2506,12 @@ export default plugin.defineWindow((ctx) => {
     return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [
       state.tab === "control"
         ? header(t("Control center"), undefined, headActions)
-        : header(state.tab === "agents" ? "Agents" : "Teams", state.tab === "agents" ? state.agents.length : state.teams.length, headActions),
+        : header(state.tab === "agents" ? "Agents" : "Teams", !state.loaded ? undefined : state.tab === "agents" ? state.agents.length : state.teams.length, headActions),
       ui.box({ w: "full", px: 12, pb: 6 }, [
         ui.tabs({
           items: [
-            { id: "agents", label: t("Agents"), badge: String(state.agents.length) },
-            { id: "teams", label: "Teams", badge: String(state.teams.length) },
+            { id: "agents", label: t("Agents"), ...(state.loaded ? { badge: String(state.agents.length) } : {}) },
+            { id: "teams", label: "Teams", ...(state.loaded ? { badge: String(state.teams.length) } : {}) },
             { id: "control", label: t("Control center"), ...(badge ? { badge } : {}) },
           ],
           value: state.tab,
@@ -2506,6 +2524,8 @@ export default plugin.defineWindow((ctx) => {
         state.repairs.length > 0
           ? ui.box({ w: "full", px: 12, pt: 8 }, [renderRepairs()!])
           : null,
+        // The control center reports its own connection; an error already says enough.
+        state.tab !== "control" && outdatedNote() ? ui.box({ w: "full", px: 12, pt: 8 }, [outdatedNote()!]) : null,
         state.tab === "agents" ? renderAgentsList() : state.tab === "teams" ? renderTeamsList() : renderControlCenter(),
       ]),
     ]);
@@ -2834,7 +2854,14 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
+  /** None can be saved while the stored ones cannot be read. */
+  function routinesError(): UiNode | null {
+    return errorBanner(state.repairs.find((repair) => repair.kind === "routines")?.label ?? null);
+  }
+
   function routineList(agent: AgentView | TeamView): UiNode[] {
+    const unusable = routinesError();
+    if (unusable) return [unusable];
     if (isUnsettled(agent)) return [infoNote(t("The routine of this agent cannot be changed at the moment. Please settle the open repair case first."))];
     const disabled = state.saving || state.busyId === busyKey(agent);
     const cards = agent.routines.map((routine) => {
@@ -2870,7 +2897,8 @@ export default plugin.defineWindow((ctx) => {
         [],
       ),
     );
-    return [...cards, ...removing, addRoutineButton(agent, disabled)];
+    const empty = cards.length + removing.length === 0 ? [ui.text(t("No routines yet."), { size: 12, color: "text-weak" })] : [];
+    return [...cards, ...removing, ...empty, addRoutineButton(agent, disabled)];
   }
 
   /** Routines of a bot that is being created; they are saved together with it. */
@@ -2885,7 +2913,8 @@ export default plugin.defineWindow((ctx) => {
         [ui.button({ text: t("Edit"), icon: "pencil-line", size: "small", variant: "ghost-muted", disabled: state.saving, onPress: () => openRoutine(null, routine, index) })],
       ),
     );
-    return [...cards, addRoutineButton(null, state.saving)];
+    // One that a template brings can still be removed, so that the agent can be created without it.
+    return [...cards, routinesError() ?? addRoutineButton(null, state.saving)];
   }
 
   const routineHint = () => t("The agent runs its task on its own and tells you when it is done or needs your approval.");
@@ -2899,6 +2928,7 @@ export default plugin.defineWindow((ctx) => {
       header(t("Routines – {{name}}", { name: agent.name }), undefined, [], backToList),
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 10 }, [
         errorBanner(),
+        outdatedNote(),
         ui.text("teamId" in target ? teamRoutineHint() : routineHint(), { size: 11, color: "text-weaker", wrap: true }),
         ...routineList(agent),
       ]),
