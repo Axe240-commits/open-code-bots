@@ -24,6 +24,7 @@ Sicherungen werden nicht automatisch gelöscht.
 - Ein neues, optionales Feld an der Datei, an einem Bot oder an einem Team braucht keine neue Version. Ältere Plugin-Stände ab dieser Änderung erhalten ihnen unbekannte Felder dort beim Speichern.
 - **Nicht** erhalten bleiben unbekannte Felder innerhalb verschachtelter Werte (etwa `routine` oder `customSkills`) und an einem Bot, der aus einem Löschjournal wiederhergestellt wird. Solche Änderungen brauchen eine neue Version.
 - Eine neue Version ist ein weiterer Eintrag in `MIGRATIONS`, dazu Fixture und Test. Veröffentlichte Einträge werden nicht mehr geändert.
+- `mcpServers` am Bot nennt die einzigen MCP-Server, die er nutzen darf; `null` oder fehlend überlässt das seinen Rechten, unlesbare Werte gelten als „keiner“. Ein älterer Plugin-Stand erhält das Feld, wendet es aber nicht an.
 - Neue Dateien tragen von Anfang an `version` und werden in `MIGRATIONS` aufgenommen.
 
 ## Laufhistorie `runs.json`

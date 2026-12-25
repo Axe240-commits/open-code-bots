@@ -425,6 +425,46 @@ try {
     assert.ok((await rpc("listIntegrations", { directory: other })).servers.some((item) => item.name === "nurhier"));
   });
 
+  await step("MCP-Server je Bot: erlaubt, gesperrt, später hinzugefügt", async () => {
+    const use = async (bot, code) => {
+      const { sessionID } = await rpc("newChat", { id: bot.id });
+      await request("POST", `/api/session/${sessionID}/prompt`, { text: `WERKZEUG${JSON.stringify({ name: "execute", input: { code } })}` });
+      for (const until = Date.now() + 20_000; Date.now() < until; await new Promise((resolve) => setTimeout(resolve, 200))) {
+        const { data } = await request("GET", `/api/session/${sessionID}/context`);
+        const state = (data.data ?? data).flatMap((item) => item.content ?? []).find((part) => part?.type === "tool")?.state;
+        if (state?.status === "completed" || state?.status === "error") return JSON.stringify([state.content, state.error]);
+      }
+      throw new Error("Werkzeug wurde nicht ausgeführt");
+    };
+    const make = (name, preset, mcpServers) => rpc("save", { input: agentInput(name, { preset, mcpServers }) });
+    const ping = "return await tools.probe.ping({})";
+    const [chosen, none, free, usual] = [await make("Gewählt", "balanced", ["probe"]), await make("Keine", "autonomous", []), await make("Frei", "autonomous", null), await make("Üblich", "balanced", null)];
+    assert.match(await use(chosen, ping), /PONG/);
+    assert.match(await use(free, ping), /PONG/);
+    assert.doesNotMatch(await use(none, ping), /PONG/);
+    assert.doesNotMatch(await use(usual, ping), /PONG/);
+    // Ein Server, den beim Anlegen der Regeln noch niemand kannte.
+    const added = await request("PUT", "/api/experimental/mcp/neu", { config: { type: "local", command: ["node", path.join(root, "mcp.mjs")] } });
+    assert.ok(added.status < 300, JSON.stringify(added.data));
+    const isConnected = async () => (await request("GET", "/api/mcp")).data.data.some((item) => item.name === "neu" && item.status.status === "connected");
+    for (const until = Date.now() + 10_000; !(await isConnected()); await new Promise((resolve) => setTimeout(resolve, 100))) assert.ok(Date.now() < until);
+    assert.match(await use(none, "return await tools.neu.ping({})"), /darf diesen MCP-Server nicht|may not use this MCP server/);
+    assert.match(await use(none, "return await tools.neu.ping({})"), /Unknown tool/);
+    assert.match(await use(free, "return await tools.neu.ping({})"), /PONG/);
+    await request("DELETE", "/api/experimental/mcp/neu");
+    // Ein Server, den es nur im Arbeitsordner des Bots gibt.
+    const own = dir("nur-hier");
+    await fs.mkdir(own);
+    await fs.writeFile(path.join(own, "opencode.json"), JSON.stringify({ mcp: { servers: { fern: { type: "local", command: ["node", path.join(root, "mcp.mjs")] } } } }));
+    const away = await rpc("save", { input: agentInput("Woanders", { preset: "autonomous", mcpServers: [], directory: own }) });
+    const there = await rpc("save", { input: agentInput("Dort", { preset: "balanced", mcpServers: ["fern"], directory: own }) });
+    for (const until = Date.now() + 20_000; !(await request("GET", "/api/mcp", undefined, own)).data.data.some((item) => item.name === "fern" && item.status.status === "connected"); await new Promise((resolve) => setTimeout(resolve, 100))) assert.ok(Date.now() < until);
+    assert.match(await use(away, "return await tools.fern.ping({})"), /darf diesen MCP-Server nicht|may not use this MCP server/);
+    assert.match(await use(there, "return await tools.fern.ping({})"), /PONG/);
+    for (const bot of [away, there]) await rpc("remove", { id: bot.id });
+    for (const bot of [chosen, none, free, usual]) await rpc("remove", { id: bot.id });
+  });
+
   const runsOf = async (agentId) => {
     const { runs, error, interrupted, unreachable } = await rpc("listRuns", { agentId });
     assert.deepEqual([error, interrupted, unreachable], [null, false, []]);

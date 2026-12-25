@@ -8,7 +8,8 @@ import { Agents, RPC_FAILURE } from "./rpc.js";
 import { currentVersion, DATA_FILES, type DataFileName, dataVersion, isDataFile, isVersionedFile, migrateData, unknownFields } from "./data-format.js";
 import { claimDataDirectory } from "./data-owner.js";
 import { createFileTriggers } from "./file-watch.js";
-import { listIntegrations } from "./integrations.js";
+import { listIntegrations, serverNames } from "./integrations.js";
+import { isRefused, mayBeServer, normalizeServers, sendingEffect, serverRules } from "./mcp-access.js";
 import { createLimits, limitKey } from "./limits.js";
 import { createRunHistory, createStreamState, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
 import { createOpenRequests, type Listing } from "./open-requests.js";
@@ -411,6 +412,7 @@ function normalizeInput(raw: unknown, fallbackDirectory: string): AgentInput {
     directory: rawDirectory || fallbackDirectory,
     preset: isPreset(input.preset) ? input.preset : "balanced",
     customPermissions: normalizeCustomPermissions(input.customPermissions),
+    mcpServers: normalizeServers(input.mcpServers),
     skills,
     customSkills,
     memory: String(input.memory ?? ""),
@@ -475,12 +477,12 @@ function buildInstructions(record: AgentRecord, memory: string): string {
   return parts.join("\n\n");
 }
 
-function buildRecordPermissions(record: AgentRecord): Rule[] {
+function buildRecordPermissions(record: AgentRecord, knownServers: Iterable<string>): Rule[] {
   const assigned = [
     ...record.skills,
     ...record.customSkills.map((skill) => customSkillGlobalId(record.id, skill.id)),
   ];
-  return buildAgentPermissions(record.preset, record.customPermissions, assigned);
+  return [...buildAgentPermissions(record.preset, record.customPermissions, assigned), ...serverRules(record.preset, record.mcpServers ?? null, knownServers)];
 }
 
 function toIso(value: unknown): string | undefined {
@@ -3953,6 +3955,7 @@ export default Plugin.define({
           directory: value.directory,
           preset: value.preset,
           customPermissions: value.customPermissions,
+          mcpServers: value.mcpServers ?? null,
           skills: value.skills,
           customSkills: value.customSkills,
           templateId: value.templateId ?? null,
@@ -9744,6 +9747,8 @@ Regeln:
         }
       }
       const normalized = normalizeInput(rawInput, ctx.location.directory);
+      // An interface from before this choice does not send it, and must not lift it.
+      if (existing && (rawInput as Partial<AgentInput>).mcpServers === undefined) normalized.mcpServers = existing.mcpServers ?? null;
       if (!existing) {
         const openNewJournals = (await listRoutineJournals()).filter(
           (journal) => journal.createdRecord && journal.createdRecord.name === normalized.name,
@@ -9953,6 +9958,7 @@ Regeln:
             record.directory !== existing.directory ||
             record.preset !== existing.preset ||
             JSON.stringify(record.customPermissions) !== JSON.stringify(existing.customPermissions) ||
+            JSON.stringify(record.mcpServers ?? null) !== JSON.stringify(existing.mcpServers ?? null) ||
             JSON.stringify(record.skills) !== JSON.stringify(existing.skills) ||
             JSON.stringify(record.customSkills) !== JSON.stringify(existing.customSkills))
           : normalized.memory !== "" || record.customSkills.length > 0 || record.skills.length > 0;
@@ -10393,7 +10399,8 @@ Regeln:
                 record.runPrompt !== existing.runPrompt ||
                 JSON.stringify(record.model ?? null) !== JSON.stringify(existing.model ?? null) ||
                 record.preset !== existing.preset ||
-                JSON.stringify(record.customPermissions) !== JSON.stringify(existing.customPermissions));
+                JSON.stringify(record.customPermissions) !== JSON.stringify(existing.customPermissions) ||
+                JSON.stringify(record.mcpServers ?? null) !== JSON.stringify(existing.mcpServers ?? null));
             if (nonRoutineChanged) tx.incompleteConfig = true;
             syncJournalWithRecord(tx, record, createdAutomationID);
             let journalNote = "";
@@ -10860,7 +10867,54 @@ Regeln:
       })();
     }
 
+    /** MCP servers by folder, as OpenCode has last named them. Those a bot may not use are hidden from it. */
+    const knownServers = new Map<string, string[]>();
+
+    function learnServers(directory: string, names: string[]): void {
+      const before = knownServers.get(directory) ?? [];
+      knownServers.set(directory, names);
+      // One that has gone may have hidden another one with a similar name.
+      const isChanged = names.length !== before.length || names.some((name) => !before.includes(name));
+      if (isChanged && records.some((record) => record.mcpServers)) void ctx.agent.reload().catch(() => undefined);
+    }
+
+    async function lookUpServers(directory: string): Promise<string[] | null> {
+      const names = await serverNames(ctx, directory);
+      if (names) learnServers(directory, names);
+      return names;
+    }
+
+    /** For the rules only; nothing waits for it. */
+    async function lookAhead(directory: string): Promise<void> {
+      if ((await lookUpServers(directory))?.length) return;
+      // A folder that has only just been opened has no servers at first, or OpenCode is still busy.
+      await new Promise((resolve) => setTimeout(resolve, 1_500).unref?.());
+      if (!closed.aborted) await lookUpServers(directory);
+    }
+
+    /** Last word on MCP servers: also about those that were added after the rules of the bot had been made. */
+    async function guardServers(event: Evaluation): Promise<void> {
+      const record = getRecord(event.agent);
+      const chosen = record?.mcpServers;
+      if (!record || !chosen || event.effect === "deny") return;
+      if (event.action === "webfetch") {
+        const effect = sendingEffect(record.preset, chosen, event.metadata?.method);
+        if (effect) event.effect = effect;
+        return;
+      }
+      if (!mayBeServer(event.action)) return;
+      // In a hook this is the folder of the chat, not the one the plugin was started in.
+      const { directory } = ctx.location;
+      if (isRefused(event.action, event.resources ?? [], chosen, await lookUpServers(directory), knownServers.get(directory) ?? null)) {
+        event.effect = "deny";
+        event.message = say("This agent may not use this MCP server. The user can allow it in the settings of the agent.");
+      }
+    }
+
     await ctx.agent.transform((editor) => {
+      // Runs once for every open folder, each with its own servers.
+      const { directory } = ctx.location;
+      if (!knownServers.has(directory) && records.some((record) => record.mcpServers)) void lookAhead(directory);
       for (const record of records) {
         editor.update(record.id, (agent) => {
           agent.name = record.name as any;
@@ -10869,7 +10923,7 @@ Regeln:
           agent.hidden = false;
           agent.color = record.color;
           agent.instructions = buildInstructions(record, memories.get(record.id) ?? "");
-          agent.permissions = buildRecordPermissions(record) as any;
+          agent.permissions = buildRecordPermissions(record, knownServers.get(directory) ?? []) as any;
           if (record.model) {
             agent.model = {
               providerID: record.model.providerID,
@@ -11432,6 +11486,7 @@ Regeln für dich:
     await ctx.permission.hook("evaluate", async (event) => {
       if (loadError) return;
       applyPreset(event);
+      await guardServers(event);
       if (subagents.answer(event)) return;
       // The host does not let a bot be started as a subagent.
       if (records.length > 0 && event.sessionID && !getRecord(event.agent)) await subagents.restrict(event);
@@ -12076,6 +12131,7 @@ Regeln für dich:
           const input = raw as { id?: string | null; input?: unknown; memoryBase?: unknown; routineBase?: unknown; routines?: unknown };
           const added = !input?.id && Array.isArray(input?.routines) ? input.routines : undefined;
           const view = await saveBot(input?.input, input?.id ?? undefined, input?.memoryBase, input?.routineBase, added);
+          if (view.mcpServers) void lookAhead(view.directory || ctx.location.directory);
           return view as unknown as Record<string, unknown>;
         }),
 
@@ -13233,7 +13289,10 @@ Regeln für dich:
 
       listIntegrations: async (raw): Promise<Record<string, unknown>> => {
         const { directory } = raw as { directory?: unknown };
-        return listIntegrations(ctx, typeof directory === "string" && directory ? directory : ctx.location.directory);
+        const folder = typeof directory === "string" && directory ? directory : ctx.location.directory;
+        const view = await listIntegrations(ctx, folder);
+        if (!view.serversError) learnServers(folder, view.servers.map((item) => item.name));
+        return view;
       },
 
       replyPermission: async (raw): Promise<Record<string, unknown>> => {
@@ -13273,6 +13332,7 @@ Regeln für dich:
           directory: record.directory,
           preset: record.preset,
           customPermissions: record.customPermissions,
+          mcpServers: record.mcpServers ?? null,
           skills: record.skills,
           customSkills: record.customSkills,
           memory,

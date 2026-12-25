@@ -76,6 +76,8 @@ export type AgentInput = {
   directory: string | null;
   preset: PresetId;
   customPermissions: CustomPermissions;
+  /** The only MCP servers it may use; `null` or missing leaves that to its permissions. */
+  mcpServers?: string[] | null;
   skills: string[];
   customSkills: CustomSkill[];
   memory: string;
