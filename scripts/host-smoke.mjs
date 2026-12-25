@@ -1041,9 +1041,13 @@ try {
     await rpc("removeTeam", { id: crew.id });
     await rpc("remove", { id: back.id });
   });
-  await step("50 Agenten: Start und Abfragen bleiben im Budget", async () => {
+  await step("50 Agenten mit je zwei Chats: Start und Abfragen bleiben im Budget", async () => {
     const text = "Absatz mit etwas Text. ".repeat(200);
-    for (let k = 0; k < 50; k++) await rpc("save", { input: agentInput(`Menge ${k}`, { task: text, memory: text, directory: work }) });
+    for (let k = 0; k < 50; k++) {
+      const { id } = await rpc("save", { input: agentInput(`Menge ${k}`, { task: text, memory: text, directory: work }) });
+      // Nach offenen Freigaben wird in jedem Chat gefragt, auch in früheren.
+      for (let chat = 0; chat < 2; chat++) await rpc("newChat", { id });
+    }
     await stop();
     const began = performance.now();
     await start();
