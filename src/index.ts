@@ -11,14 +11,13 @@ import { createFileTriggers } from "./file-watch.js";
 import { createLimits, limitKey } from "./limits.js";
 import { createRunHistory, createStreamState, followRuns, RUN_EVENTS, type RunEvent } from "./run-history.js";
 import { createOpenRequests, type Listing } from "./open-requests.js";
-import { createRoutines, UnpreparedError, type RoutineConfig, type RoutineOwner } from "./routines.js";
+import { createRoutines, RefusedError, UnpreparedError, type RoutineConfig, type RoutineOwner } from "./routines.js";
 import { singleRoutine } from "./single-routine.js";
 import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
 import { createSubagentGuard, type Evaluation } from "./subagent-permissions.js";
 import type {
-  RunInfo,
   RunOwner,
   AgentInput,
   AgentRecord,
@@ -225,8 +224,6 @@ const CHAT_ANSWER = 10_000;
 const ROUTINE_RETRY = 60_000;
 /** Changed files that are named in the task of a run. */
 const SHOWN_FILES = 20;
-/** A run that began this close to the start of a routine is its run; in ms. */
-const SAME_START = 5_000;
 const LOOKUP_LIFETIME = 15_000;
 
 function customSkillGlobalId(agentID: string, skillID: string): string {
@@ -7283,7 +7280,9 @@ export default Plugin.define({
         const since = messages.filter((message) => Number(message?.time?.created) >= started);
         const prompt = since.find((message) => ["user", "synthetic", "idle"].includes(message.type));
         if (!prompt || prompt.type === "idle") return null;
-        return prompt.type === "synthetic" && prompt.metadata?.source === "automation";
+        if (prompt.type !== "synthetic" || prompt.metadata?.source !== "automation") return false;
+        const { automation, routine } = prompt.metadata;
+        return routines.list(target).find((item) => item.id === routine || (automation?.id && item.known.some((entry: { id: string | null }) => entry.id === automation.id)))?.id ?? true;
       },
       ...runSources,
       isConflict: (error) => hasErrorCode(error, "changed-outside"),
@@ -7346,7 +7345,7 @@ export default Plugin.define({
           ...(more > 0 ? [say("… and {{count}} more", { count: more })] : []),
         ].join("\n");
         // Marked like the tasks of OpenCode's own automations, so that the history and the budget for subtasks treat it alike.
-        await answered(async () => ctx.session.synthetic({ sessionID, text, description: routine.name, metadata: { source: "automation" }, delivery: "queue" } as Parameters<typeof ctx.session.synthetic>[0]));
+        await answered(async () => ctx.session.synthetic({ sessionID, text, description: routine.name, metadata: { source: "automation", routine: routine.id }, delivery: "queue" } as Parameters<typeof ctx.session.synthetic>[0]));
       },
       read: async () => {
         await assertNoSymlinkEscape(dataDir(), routinesFile());
@@ -7368,7 +7367,14 @@ export default Plugin.define({
           if (!Array.isArray(listed) || listed.some((item) => typeof item?.id !== "string" || !item.id)) throw new Error(say("Invalid automation list"));
           return listed;
         },
-        create: (input) => ctx.experimental.automation.create(input as Parameters<typeof ctx.experimental.automation.create>[0]),
+        create: async (input) => {
+          try {
+            return await ctx.experimental.automation.create(input as Parameters<typeof ctx.experimental.automation.create>[0]);
+          } catch (error) {
+            const tag = String((error as { _tag?: unknown } | null)?._tag ?? "");
+            throw tag === "Automation.InvalidError" ? new RefusedError(errorMessage(error)) : error;
+          }
+        },
         delete: async (id) => {
           try {
             await ctx.experimental.automation.delete({ automationID: id } as Parameters<typeof ctx.experimental.automation.delete>[0]);
@@ -7523,14 +7529,13 @@ export default Plugin.define({
     function routineEntries(owner: RoutineOwner): RoutineEntry[] {
       const { runs } = runHistory.list(owner.teamId === null ? { agentId: owner.agentId } : { teamId: owner.teamId });
       /** OpenCode only tells that a run was started, the history also what became of it. */
-      const outcomeOf = ({ lastRunAt, lastOutcome }: { lastRunAt: unknown; lastOutcome: string | null }): string | undefined => {
+      const outcomeOf = ({ id, lastRunAt, lastOutcome }: { id: string; lastRunAt: unknown; lastOutcome: string | null }): string | undefined => {
         const at = new Date(toIso(lastRunAt) ?? NaN).getTime();
         if (Number.isNaN(at) || (lastOutcome !== null && lastOutcome !== "fired" && lastOutcome !== "late")) return lastOutcome ?? undefined;
-        const distance = (run: RunInfo) => Math.abs(run.started - at);
-        const [run] = runs
-          .filter((item) => item.kind !== "member" && (item.kind === "team") === (owner.teamId !== null) && item.trigger === "routine" && distance(item) <= SAME_START)
-          .sort((a, b) => distance(a) - distance(b));
-        return run?.outcome === "failed" || run?.outcome === "interrupted" ? run.outcome : (lastOutcome ?? undefined);
+        const run = runs.find((item) => item.routineId === id);
+        // If its task has joined a run of something else, there is none of its own since then.
+        const isLast = run && run.started >= at - 1_000;
+        return isLast && (run.outcome === "failed" || run.outcome === "interrupted") ? run.outcome : (lastOutcome ?? undefined);
       };
       return routines.list(owner).map((item) => ({
         id: item.id,

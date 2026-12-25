@@ -444,6 +444,11 @@ try {
       await assert.rejects(rpc("saveRoutine", { agentId: reporter.id, routineId: id, routine: { ...daily, trigger }, base: first }), /Cron-Ausdruck|Intervall/);
     }
     assert.ok((await automations()).some((item) => item.id === first.automationId));
+    // Was nur OpenCode als falsch erkennt, wird rückgängig gemacht.
+    await assert.rejects(rpc("saveRoutine", { agentId: reporter.id, routineId: id, routine: { ...daily, trigger: { type: "cron", cron: "0 9 * FOO *" } }, base: first }), /nimmt diese Routine so nicht an/);
+    const [restored] = (await view(reporter.id)).routines;
+    assert.deepEqual([restored.status, restored.trigger], ["active", first.trigger]);
+    Object.assign(first, restored);
     // Was hier als richtig gilt, nimmt auch OpenCode an.
     for (const trigger of [{ type: "cron", cron: "*/5 0-6,22 1,15 * MON-FRI", tz: "Europe/Berlin" }, { type: "every", every: "90 seconds" }, { type: "every", every: "1 day" }]) {
       const added = await rpc("saveRoutine", { agentId: reporter.id, routine: { ...daily, trigger } });

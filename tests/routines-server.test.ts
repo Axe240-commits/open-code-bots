@@ -652,20 +652,32 @@ describe("routines for changed files", () => {
   });
 });
 
-it.each(["failed", "interrupted", "succeeded"])("shows at the routine that its last run has %s", async (outcome) => {
+it.each(["failed", "interrupted", "succeeded"])("shows at exactly the right routine that its last run has %s (K203)", async (outcome) => {
   await start();
-  await add("Prüfe");
+  await add("Eins");
+  await add("Zwei");
   const at = Date.now();
-  Object.assign([...h!.automations.values()][0]!, { lastRunAt: at, lastOutcome: "fired" });
-  Object.assign(h!.sessions.get("ses-eins")!, { messages: [{ type: "synthetic", time: { created: at + 1 }, metadata: { source: "automation" } }] });
-  h!.emitHostEvent("session.execution.started", { sessionID: "ses-eins" }, at);
-  h!.emitHostEvent(`session.execution.${outcome}`, { sessionID: "ses-eins" }, at + 10);
-  await vi.waitFor(async () => expect((await h!.rpc("listRuns", { agentId: BOT })) as any).toMatchObject({ runs: [{ outcome, trigger: "routine" }] }));
-  const shown = async () => ((await h!.rpc("list")) as { agents: AgentView[] }).agents[0]!.routines[0]!;
-  await vi.waitFor(async () => expect((await shown()).lastRunAt).toBeDefined());
-  expect((await shown()).lastOutcome).toBe(outcome === "succeeded" ? "fired" : outcome);
+  const [first, second] = [...h!.automations.values()] as any[];
+  for (const item of [first, second]) Object.assign(item, { lastRunAt: at, lastOutcome: "fired" });
+  const run = async (automation: any, began: number, result: string, count: number) => {
+    const session = h!.sessions.get("ses-eins")! as any;
+    session.messages.push({ type: "synthetic", time: { created: began + 1 }, metadata: { source: "automation", automation: { id: automation.id } } });
+    h!.emitHostEvent("session.execution.started", { sessionID: "ses-eins" }, began);
+    h!.emitHostEvent(`session.execution.${result}`, { sessionID: "ses-eins" }, began + 10);
+    await vi.waitFor(async () => {
+      const { runs } = (await h!.rpc("listRuns", { agentId: BOT })) as any;
+      expect([runs.length, runs[0]?.outcome, runs[0]?.trigger]).toEqual([count, result, "routine"]);
+    });
+  };
+  // Both begin within seconds, the second one a while after its time.
+  await run(first, at + 5, outcome, 1);
+  await run(second, at + 8_000, "succeeded", 2);
+  const shown = async () => ((await h!.rpc("list")) as { agents: AgentView[] }).agents[0]!.routines;
+  await vi.waitFor(async () => expect((await shown()).every((item) => item.lastRunAt)).toBe(true));
+  expect((await shown()).map((item) => item.lastOutcome)).toEqual([outcome === "succeeded" ? "fired" : outcome, "fired"]);
+  expect((await read("runs.json")).runs.map((item: any) => item.routineId)).toEqual((await shown()).map((item) => item.id));
   // An earlier run says nothing about a later start.
-  Object.assign([...h!.automations.values()][0]!, { lastRunAt: at + 60_000 });
-  await vi.waitFor(async () => expect((await shown()).lastRunAt).toBe(new Date(at + 60_000).toISOString()), 5_000);
-  expect((await shown()).lastOutcome).toBe("fired");
+  Object.assign(first, { lastRunAt: at + 60_000 });
+  await vi.waitFor(async () => expect((await shown())[0]!.lastRunAt).toBe(new Date(at + 60_000).toISOString()), 5_000);
+  expect((await shown())[0]!.lastOutcome).toBe("fired");
 });

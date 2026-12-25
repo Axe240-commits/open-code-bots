@@ -45,6 +45,7 @@ Alle Routinen der Agenten (`src/routines.ts`). Beim Start übernimmt das Plugin 
 
 - `routines`: je Routine `id`, genau ein Besitzer (`agentId` oder `teamId`, das andere `null`), `name`, `enabled`, `trigger`, `prompt`, `created`, `pending` und `known`.
 - `trigger`: `cron`, `every` oder `files` mit `patterns` (Ordner und Muster, ausgehend vom Arbeitsordner). Routinen mit `files` haben keine Automation, `known` ist leer; das Plugin beobachtet den Ordner selbst (`src/file-watch.ts`) und merkt sich den letzten Start in `lastStart`. Eine ältere Version hält eine Datei mit solchen Routinen für ungültig: Sie ändert dann nichts, zeigt aber auch keine Routinen.
+- Der Lauf einer Routine trägt in `runs.json` ihre Kennung als `routineId`, soweit sie bekannt ist. Ältere Einträge haben sie nicht.
 - `known`: alle Automationen, die es für die Routine geben könnte, mit `id` (`null`: Anlegen begonnen, Antwort offen), `sessions`, `directory` `verified` (am Host gesehen und erkannt) und `foreign` (gehört nachweislich zu etwas anderem und wird nie über die ID gelöscht). Eine neue Automation entsteht erst, wenn keine davon mehr da ist.
 - `pending`: Der Nutzer will eine Automation nach diesem Stand. Ohne das bleibt eine verschwundene verschwunden (`missing`).
 - `removed`: gelöschte Routinen (`id`, `known`, `shown` mit Besitzer, Name und Auslöser für die Anzeige), deren Automation noch da sein könnte. Der Abgleich versucht es erneut, bis sie nachweislich weg ist.
