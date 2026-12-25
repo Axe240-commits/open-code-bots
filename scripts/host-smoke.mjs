@@ -1041,6 +1041,30 @@ try {
     await rpc("removeTeam", { id: crew.id });
     await rpc("remove", { id: back.id });
   });
+  await step("50 Agenten mit je zwei Chats: Start und Abfragen bleiben im Budget", async () => {
+    const text = "Absatz mit etwas Text. ".repeat(200);
+    for (let k = 0; k < 50; k++) {
+      const { id } = await rpc("save", { input: agentInput(`Menge ${k}`, { task: text, memory: text, directory: work }) });
+      // Nach offenen Freigaben wird in jedem Chat gefragt, auch in früheren.
+      for (let chat = 0; chat < 2; chat++) await rpc("newChat", { id });
+    }
+    await stop();
+    const began = performance.now();
+    await start();
+    const started = Math.round(performance.now() - began);
+    // Die Oberfläche fragt alle 30 Sekunden alle drei zugleich.
+    const rounds = [];
+    for (let k = 0; k < 15; k++) {
+      const from = performance.now();
+      await Promise.all([rpc("list"), rpc("listRuns"), rpc("listRequests")]);
+      rounds.push(performance.now() - from);
+    }
+    const typical = Math.round(rounds.sort((a, b) => a - b)[7]);
+    console.log(`  Start ${started} ms, Abfragerunde ${typical} ms`);
+    assert.ok(started < 5_000, `Start dauert ${started} ms`);
+    assert.ok(typical < 200, `Abfragerunde dauert ${typical} ms`);
+    for (const item of (await rpc("list")).agents) if (item.name.startsWith("Menge ")) await rpc("remove", { id: item.id });
+  });
   console.log("Host-Smoke-Test bestanden.");
 } catch (error) {
   console.error(`✗ ${error instanceof Error ? error.message : String(error)}`);
