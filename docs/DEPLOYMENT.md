@@ -24,8 +24,8 @@ Das Plugin ist **lokal-first** und wird nicht als Server oder npm-Paket ausgelie
 | --- | --- | --- |
 | G1 Tests | `npm run check` (Lint, Typecheck inkl. Tests und GUI, Vitest) | lokal |
 | G2 Secret-Scan | gitleaks fail-closed pre-commit + CI-CLI über die volle Historie | lokal + CI |
-| G3 CI | `.github/workflows/ci.yml`: Quality-Chain, `npm audit --omit=dev --audit-level=high`, gitleaks | GitHub Actions |
-| G4 Review | Reviewer-Bot (`bot-repo-reviewer-0sxab`, OpenAI GPT-6.3 Astra high) prüft Diff/Arbeitsstand; Bericht in `docs/reviews/` | lokal |
+| G3 CI | `.github/workflows/platforms.yml`: Tests auf macOS; `.github/workflows/ci.yml`: Quality-Chain, `npm audit --omit=dev --audit-level=high`, gitleaks | GitHub Actions |
+| G4 Review | Reviewer-Bot (`bot-repo-reviewer-0sxab`, DeepSeek V4.1 Flash max) prüft Diff/Arbeitsstand; Bericht in `docs/reviews/` | lokal |
 | G5 Merge | PR gegen `main`, CI `quality` grün, Review-Bericht verlinkt, Ruleset `main` beachtet | GitHub |
 
 Die lokale Projektvorlage (vibe-coding-os, z. B. in `~/Projekte/pilot-warteliste`) nutzt dasselbe Muster: AGENTS.md, Quality-Chain, CI als „Gate, das kein Agent umgehen kann“, gitleaks, PR-Template mit Review durch Nicht-Autor/andere Modellfamilie. Antigravity hat lokal keine eigene CI-/Deploy-Konfiguration für dieses Projekt; seine `native_swarm`-Verifier und `permissioned-github`-Regeln sind Ideengeber, ersetzen aber nicht die Repo-Gates.

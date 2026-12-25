@@ -7,7 +7,7 @@ import { TEMPLATE_TEXTS_EN } from "../src/templates.en.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
-const DOCS = ["README.md", "README.de.md", "CHANGELOG.md", "docs/THIRD-PARTY.md", "docs/TROUBLESHOOTING.md", "docs/TROUBLESHOOTING.de.md", "docs/GUIDE.md", "docs/GUIDE.de.md"];
+const DOCS = ["README.md", "README.de.md", "CHANGELOG.md", "docs/THIRD-PARTY.md", "docs/TROUBLESHOOTING.md", "docs/TROUBLESHOOTING.de.md", "docs/GUIDE.md", "docs/GUIDE.de.md", "docs/TESTPLAN.md"];
 
 it.each([
   ["docs/TROUBLESHOOTING.md", [...Object.keys(MESSAGES_DE), ...Object.values(JSON.parse(read("locales/en.json")) as Record<string, string>)]],
