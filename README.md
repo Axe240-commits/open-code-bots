@@ -22,7 +22,9 @@ mkdir -p ~/.config/opencode/plugins
 ln -s "$PWD" ~/.config/opencode/plugins/agent-sidebar
 ```
 
-Then add the plugin under `plugins` in `~/.config/opencode/opencode.jsonc` and restart OpenCode. OpenCode asks for permission and lists the capabilities the plugin requests.
+Then restart OpenCode completely: quit the app, run `opencode service stop` and open the app again. OpenCode finds the plugin in that folder; an entry under `plugins` in `opencode.jsonc` was not needed in our test with the server and the web interface. If the plugin is missing in the desktop app, see [Troubleshooting](docs/TROUBLESHOOTING.md#the-plugin-does-not-appear). It asks for permission and lists the capabilities the plugin requests.
+
+**First steps:** the [guide](docs/GUIDE.md) leads you to your first agent and shows four more setups.
 
 ## Language
 
@@ -146,7 +148,7 @@ Only one OpenCode process manages the bots at a time; in a second process they a
 
 ## Help
 
-[Troubleshooting](docs/TROUBLESHOOTING.md) explains the most common messages and problems. What has changed is in the [changelog](CHANGELOG.md).
+The [guide](docs/GUIDE.md) shows first steps, examples and common questions. [Troubleshooting](docs/TROUBLESHOOTING.md) explains the most common messages and problems. What has changed is in the [changelog](CHANGELOG.md).
 
 ## Development
 
@@ -160,7 +162,7 @@ Tests never touch your real plugin data. `main` is protected: changes go through
 
 ## Removing it
 
-Remove the plugin from `~/.config/opencode/opencode.jsonc`, delete the link and restart OpenCode:
+Delete the link and restart OpenCode completely. If you have entered the plugin in `~/.config/opencode/opencode.jsonc`, remove it there as well.
 
 ```bash
 rm ~/.config/opencode/plugins/agent-sidebar
@@ -170,4 +172,4 @@ This only removes the link. The cloned repository stays, and your data in `~/.co
 
 ## License
 
-[MIT](LICENSE) Packages of others: [third-party software](docs/THIRD-PARTY.md).
+[MIT](LICENSE). Packages of others: [third-party software](docs/THIRD-PARTY.md).

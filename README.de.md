@@ -18,15 +18,20 @@ Dieses Repository enthält das Plugin (`agent-sidebar`) sowie Projektplan, Statu
 
 **Voraussetzungen:** Node.js 22 LTS **ab 22.19.0** (empfohlen; getestet mit 22.23.5) oder eine von Vitest ausdrücklich unterstützte aktuelle LTS-Version (lokal getestet mit 26.13.1), npm und – für den lokalen Secret-Scan – [gitleaks](https://github.com/gitleaks/gitleaks) (getestet mit 8.30.1). Ohne gitleaks blockiert der pre-commit-Hook bewusst jeden Commit. Für die GUI wird OpenCode Desktop mit Psychoscript-Unterstützung benötigt (getestet mit **OpenCode 2.6.7**, Vertrag `1.23`, `@opencode/plugin` 2.6.7); das frühere Electron-`.cjs`-Bundle wird von OpenCode Desktop nicht mehr geladen.
 
-Das Plugin liegt standardmäßig unter `~/.config/opencode/plugins/agent-sidebar` und ist in `~/.config/opencode/opencode.jsonc` unter `plugins` eingetragen. Der lokale Entwicklungsstand wird per Symlink eingebunden:
+Das Plugin liegt standardmäßig unter `~/.config/opencode/plugins/agent-sidebar`. Dort findet OpenCode es von selbst; ein Eintrag unter `plugins` in `opencode.jsonc` war im Test mit Server und Weboberfläche nicht nötig. Fehlt das Plugin in der Desktop-App, hilft die [Fehlerhilfe](docs/TROUBLESHOOTING.de.md#das-plugin-erscheint-nicht). Der lokale Entwicklungsstand wird per Symlink eingebunden:
 
 ```bash
 git clone https://github.com/Axe240-commits/open-code-bots.git ~/Projekte/open-code-bots
 cd ~/Projekte/open-code-bots
 npm ci
 npm run check
+mkdir -p ~/.config/opencode/plugins
 ln -s ~/Projekte/open-code-bots ~/.config/opencode/plugins/agent-sidebar
 ```
+
+Danach OpenCode vollständig neu starten: App beenden, `opencode service stop`, App wieder öffnen.
+
+**Erste Schritte:** Die [Anleitung](docs/GUIDE.de.md) führt zum ersten Agenten und zeigt vier weitere Beispiele.
 
 Nützliche Befehle:
 
@@ -252,11 +257,11 @@ PLAN.md / STATUS.md      Roadmap und Fortschritt
 
 ## Hilfe
 
-Die [Fehlerhilfe](docs/TROUBLESHOOTING.de.md) erklärt die häufigsten Meldungen und Probleme. Was sich geändert hat, steht im [Changelog](CHANGELOG.md) (englisch).
+Die [Anleitung](docs/GUIDE.de.md) zeigt erste Schritte, Beispiele und häufige Fragen. Die [Fehlerhilfe](docs/TROUBLESHOOTING.de.md) erklärt die häufigsten Meldungen und Probleme. Was sich geändert hat, steht im [Changelog](CHANGELOG.md) (englisch).
 
 ## Plugin deaktivieren
 
-In `~/.config/opencode/opencode.jsonc` den Plugin-Eintrag entfernen, den Symlink löschen (`rm ~/.config/opencode/plugins/agent-sidebar`) und OpenCode neu starten. Die Daten unter `~/.config/opencode/agent-sidebar/` bleiben erhalten.
+Einen Plugin-Eintrag in `~/.config/opencode/opencode.jsonc` entfernen, falls vorhanden, den Symlink löschen (`rm ~/.config/opencode/plugins/agent-sidebar`) und OpenCode neu starten. Die Daten unter `~/.config/opencode/agent-sidebar/` bleiben erhalten.
 
 ## Lizenz
 
