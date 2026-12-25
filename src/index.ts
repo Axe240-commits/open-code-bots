@@ -10870,11 +10870,16 @@ Regeln:
     /** MCP servers seen in any folder. Those a bot may not use are hidden from it. */
     const knownServers = new Set<string>();
 
-    async function lookUpServers(): Promise<string[] | null> {
-      const names = await serverNames(ctx, ctx.location.directory);
-      const added = (names ?? []).filter((name) => !knownServers.has(name));
+    function learnServers(names: string[]): void {
+      const added = names.filter((name) => !knownServers.has(name));
       for (const name of added) knownServers.add(name);
       if (added.length > 0 && records.some((record) => record.mcpServers)) void ctx.agent.reload().catch(() => undefined);
+    }
+
+    /** In a hook or a call `ctx.location` is the folder it comes from, so this is about the servers of that chat. */
+    async function lookUpServers(): Promise<string[] | null> {
+      const names = await serverNames(ctx, ctx.location.directory);
+      learnServers(names ?? []);
       return names;
     }
 
@@ -10886,7 +10891,7 @@ Regeln:
       if (event.action === "webfetch") {
         const effect = sendingEffect(record.preset, chosen, event.metadata?.method);
         if (effect) event.effect = effect;
-      } else if (mayBeServer(event.action) && isRefused(event.action, event.resources ?? [], chosen, await lookUpServers())) {
+      } else if (mayBeServer(event.action) && isRefused(event.action, event.resources ?? [], chosen, await lookUpServers(), knownServers)) {
         event.effect = "deny";
         event.message = say("This agent may not use this MCP server. The user can allow it in the settings of the agent.");
       }
@@ -12109,6 +12114,7 @@ Regeln für dich:
           const input = raw as { id?: string | null; input?: unknown; memoryBase?: unknown; routineBase?: unknown; routines?: unknown };
           const added = !input?.id && Array.isArray(input?.routines) ? input.routines : undefined;
           const view = await saveBot(input?.input, input?.id ?? undefined, input?.memoryBase, input?.routineBase, added);
+          if (view.mcpServers) void lookUpServers();
           return view as unknown as Record<string, unknown>;
         }),
 
@@ -13266,7 +13272,9 @@ Regeln für dich:
 
       listIntegrations: async (raw): Promise<Record<string, unknown>> => {
         const { directory } = raw as { directory?: unknown };
-        return listIntegrations(ctx, typeof directory === "string" && directory ? directory : ctx.location.directory);
+        const view = await listIntegrations(ctx, typeof directory === "string" && directory ? directory : ctx.location.directory);
+        learnServers(view.servers.map((item) => item.name));
+        return view;
       },
 
       replyPermission: async (raw): Promise<Record<string, unknown>> => {
@@ -14015,6 +14023,12 @@ Regeln für dich:
     emitChanged = (data = {}) => registration.events.emit("changed", data);
     await recordRuns();
     // A host that hangs must not keep the plugin from starting.
+    if (records.some((record) => record.mcpServers)) {
+      void lookUpServers().then((names) => {
+        // Right after the start OpenCode has not read its settings yet.
+        if (names?.length === 0) setTimeout(() => void lookUpServers(), 1_500).unref?.();
+      });
+    }
     if (!loadError && !routines.error()) await atMost(5_000, withLock(() => settleRoutines(() => routines.reconcile())));
     return async () => {
       if (routinesTimer) clearTimeout(routinesTimer);

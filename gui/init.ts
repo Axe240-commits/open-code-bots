@@ -458,6 +458,8 @@ export default plugin.defineWindow((ctx) => {
 
   function reloadIntegrations() {
     if (state.view.mode === "integrations") void loadIntegrations(baseDirectory());
+    // The servers a bot may use are being chosen.
+    else if (state.view.mode === "edit" && state.draft?.mcpServers) void loadIntegrations(state.draft.directory || baseDirectory());
   }
 
   function openIntegrations() {
@@ -1674,7 +1676,7 @@ export default plugin.defineWindow((ctx) => {
   for (const prefix of ["mcp.status.", "integration.", "credential."]) {
     Server.OnEvent(prefix, { server: "local" }).Connect(() => {
       // Several servers often report at once.
-      if (isAskingAgain || state.view.mode !== "integrations") return;
+      if (isAskingAgain) return;
       isAskingAgain = true;
       void (async () => {
         await task.wait(0.3);

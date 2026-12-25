@@ -2507,6 +2507,13 @@ describe("integrations", () => {
     await flushPromises();
     expect([box("wetter").checked, box("defekt").checked]).toEqual([false, false]);
     expect(box("wetter").description).toBe("Wetterdienst · Verbunden");
+    // A change of state shows up here too (W265).
+    const waits: Array<() => void> = [];
+    (globalThis as any).task.wait = () => new Promise<void>((resolve) => waits.push(resolve));
+    host.emitEvent("mcp.status.changed", { type: "mcp.status.changed", serverId: "local", data: { server: "wetter" } });
+    for (const go of waits.splice(0)) go();
+    await flushPromises();
+    expect(inputs).toHaveLength(2);
     box("wetter").onChange({ checked: true });
     expect(box("wetter").checked).toBe(true);
     findButton(host, "Speichern").onPress();

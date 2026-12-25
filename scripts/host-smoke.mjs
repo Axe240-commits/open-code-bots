@@ -452,6 +452,16 @@ try {
     assert.match(await use(none, "return await tools.neu.ping({})"), /Unknown tool/);
     assert.match(await use(free, "return await tools.neu.ping({})"), /PONG/);
     await request("DELETE", "/api/experimental/mcp/neu");
+    // Ein Server, den es nur im Arbeitsordner des Bots gibt.
+    const own = dir("nur-hier");
+    await fs.mkdir(own);
+    await fs.writeFile(path.join(own, "opencode.json"), JSON.stringify({ mcp: { servers: { fern: { type: "local", command: ["node", path.join(root, "mcp.mjs")] } } } }));
+    const away = await rpc("save", { input: agentInput("Woanders", { preset: "autonomous", mcpServers: [], directory: own }) });
+    const there = await rpc("save", { input: agentInput("Dort", { preset: "balanced", mcpServers: ["fern"], directory: own }) });
+    for (const until = Date.now() + 20_000; !(await request("GET", "/api/mcp", undefined, own)).data.data.some((item) => item.name === "fern" && item.status.status === "connected"); await new Promise((resolve) => setTimeout(resolve, 100))) assert.ok(Date.now() < until);
+    assert.match(await use(away, "return await tools.fern.ping({})"), /darf diesen MCP-Server nicht|may not use this MCP server/);
+    assert.match(await use(there, "return await tools.fern.ping({})"), /PONG/);
+    for (const bot of [away, there]) await rpc("remove", { id: bot.id });
     for (const bot of [chosen, none, free, usual]) await rpc("remove", { id: bot.id });
   });
 

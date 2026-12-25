@@ -23,14 +23,16 @@ describe("rules", () => {
 
   it("opens exactly the chosen servers where everything else is closed", () => {
     const rules = serverRules("balanced", ["pro be"], ["pro be", "andere"]);
-    expect(["execute", "pro_be_ping", "andere_ping", "agent_sidebar_memory"].map((action) => decide(rules, action))).toEqual(["allow", "allow", "deny", "allow"]);
+    expect(["execute", "pro_be_ping", "andere_ping", "agent_sidebar_memory"].map((action) => decide(rules, action))).toEqual(["allow", "allow", "deny", null]);
     expect([decide(rules, "opencode_read_mcp_resource", "pro be:x"), decide(rules, "opencode_read_mcp_resource", "andere:x")]).toEqual(["allow", null]);
     expect(decide(serverRules("balanced", ["*"], []), "opencode_read_mcp_resource", "andere:x")).toBe(null);
   });
 
   it("closes the others where everything else is open, but never the own tools of the bot", () => {
     const rules = serverRules("autonomous", ["b"], ["agent", "b"]);
-    expect(["agent_x", "b_x", "agent_sidebar_memory"].map((action) => decide(rules, action))).toEqual(["deny", null, "allow"]);
+    expect(["agent_x", "b_x", "agent_sidebar_memory", "agent_sidebar_team_board", "agent_sidebar_ping"].map((action) => decide(rules, action))).toEqual(["deny", null, "allow", "allow", "deny"]);
+    // Nothing becomes allowed that was not before.
+    expect(decide(serverRules("balanced", ["b"], ["agent"]), "agent_sidebar_team_board")).toBe("deny");
   });
 });
 
@@ -46,6 +48,10 @@ describe("last word", () => {
     ["wetter_heute", ["*"], ["wetter"], null, false],
     ["external_directory", ["/x"], [], null, false],
     ["agent_sidebar_memory", ["*"], [], ["agent"], false],
+    ["agent_sidebar_ping", ["*"], [], ["agent"], true],
+    ["agent_sidebar_ping", ["*"], [], ["agent_sidebar"], true],
+    ["opencode_list_mcp_resources", [], ["wetter"], ["wetter", "neu"], true],
+    ["opencode_list_mcp_resources", [], ["wetter"], ["wetter"], false],
     ["browser_open", ["*"], [], ["browser"], true],
     // Not to be told apart by the name of the tool.
     ["a_b_ping", ["*"], ["a b"], ["a b", "a_b"], true],
@@ -57,6 +63,13 @@ describe("last word", () => {
     ["opencode_read_mcp_resource", ["fremd:x"], ["wetter"], null, true],
   ])("%s %j, chosen %j of %j: refused %s", (action, resources, chosen, listed, expected) => {
     expect(isRefused(action, resources, chosen, listed)).toBe(expected);
+  });
+
+  it("falls back on the servers known from earlier when OpenCode does not say (K211)", () => {
+    expect(isRefused("wetter_extra_ping", ["*"], ["wetter"], null, ["wetter_extra"])).toBe(true);
+    expect(isRefused("browser_ping", ["*"], ["wetter"], null, ["browser"])).toBe(true);
+    // A server that has gone since does not count when OpenCode does say.
+    expect(isRefused("wetter_extra_ping", ["*"], ["wetter"], ["wetter"], ["wetter_extra"])).toBe(false);
   });
 
   it("does not let a bot send data that may only read the web", () => {
@@ -94,6 +107,23 @@ describe("a bot with a choice", () => {
       throw new Error("weg");
     };
     expect([(await evaluate(id, "wetter_heute")).effect, (await evaluate(id, "ganz_neu")).effect, (await evaluate(id, "shell")).effect]).toEqual(["allow", "deny", "allow"]);
+  });
+
+  it("asks for the servers of the folder the chat is in (K210)", async () => {
+    h = await createHarness();
+    h.ctx.mcp = { list: async ({ location }: any) => ({ data: location.directory === "/woanders" ? [{ name: "neu", status: {} }] : [] }) };
+    const { id } = await save({ mcpServers: ["wetter"] });
+    const other = await h.joinLocation("/woanders");
+    const event = { sessionID: "", agent: id, action: "neu_ping", resources: ["*"], effect: "allow" };
+    expect(await other.permission(event)).toBe("deny");
+    expect(await h.permission(event)).toBe("allow");
+  });
+
+  it("hides the other servers before the first call (W264)", async () => {
+    h = await createHarness();
+    h.ctx.mcp = { list: async () => ({ data: [{ name: "neu", status: {} }] }) };
+    const { id } = await save({ mcpServers: [] });
+    await expect.poll(() => (h!.transformedAgents.get(id).permissions as Array<{ action: string }>).some((rule) => rule.action === "neu_*")).toBe(true);
   });
 
   it("keeps the choice when an older interface saves without it, and in copies and exports", async () => {

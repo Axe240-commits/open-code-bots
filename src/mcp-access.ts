@@ -2,6 +2,8 @@ import type { Effect, PresetId, Rule } from "./types.js";
 
 /** Tools of OpenCode whose names look like the tool of a server. They count as such only if there is a server of that name. */
 const OWN_TOOLS = /^(?:external_directory$|opencode_|automation_|browser_)/;
+/** Tools of this plugin. */
+const PLUGIN_TOOLS = ["agent_sidebar_memory", "agent_sidebar_team_board", "agent_sidebar_team_delegate", "agent_sidebar_team_message"];
 const RESOURCE_TOOLS = /^opencode_(?:read|list)_mcp_resources?$/;
 
 /** Presets that forbid everything they do not name. */
@@ -35,22 +37,26 @@ export function serverRules(preset: PresetId, chosen: string[] | null, known: It
   }
   const others = [...known].filter((server) => !chosen.includes(server));
   for (const server of others) rules.push({ action: `${prefix(server)}*`, resource: "*", effect: "deny" });
-  // A server may be called "agent".
-  if (others.length > 0) rules.push({ action: "agent_sidebar_*", resource: "*", effect: "allow" });
+  // A server may be called "agent". What the preset does not allow stays closed.
+  for (const tool of isClosedPreset(preset) ? PLUGIN_TOOLS.slice(0, 1) : PLUGIN_TOOLS) {
+    if (others.some((server) => tool.startsWith(prefix(server)))) rules.push({ action: tool, resource: "*", effect: "allow" });
+  }
   return rules;
 }
 
 /** Whether a decision may be about an MCP server at all, so that the servers have to be looked up. */
-export const mayBeServer = (action: string): boolean => RESOURCE_TOOLS.test(action) || (action.includes("_") && !action.startsWith("agent_sidebar_"));
+export const mayBeServer = (action: string): boolean => RESOURCE_TOOLS.test(action) || (action.includes("_") && !PLUGIN_TOOLS.includes(action));
 
 /**
  * Whether a bot with this choice must not do this. `listed` are the servers there are now, `null` if OpenCode does not
- * say. If two servers cannot be told apart by the name of the tool, the bot needs both.
+ * say; then those `known` from earlier count. If two servers cannot be told apart by the name of the tool, the bot needs both.
  */
-export function isRefused(action: string, resources: readonly string[], chosen: string[], listed: string[] | null): boolean {
+export function isRefused(action: string, resources: readonly string[], chosen: string[], listed: string[] | null, known: Iterable<string> = []): boolean {
   if (!mayBeServer(action)) return false;
-  const servers = [...new Set([...(listed ?? []), ...chosen])];
+  const servers = [...new Set([...(listed ?? known), ...chosen])];
   if (RESOURCE_TOOLS.test(action)) {
+    // Without a server it is about all of them.
+    if (resources.length === 0) return servers.some((server) => !chosen.includes(server));
     return resources.some((resource) => {
       const named = servers.filter((server) => resource === server || resource.startsWith(`${server}:`));
       return named.length === 0 || named.some((server) => !chosen.includes(server));
