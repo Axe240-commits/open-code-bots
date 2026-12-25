@@ -38,7 +38,7 @@ A data file is damaged or cannot be read. The view offers to save a copy of it; 
 
 > The routines could not be loaded and are not shown. Those that were set up may still run. After the repair, restart OpenCode completely. …
 
-Only `routines.json` is affected. Quit OpenCode, run `opencode service stop`, copy the file somewhere safe, then repair it. Do not delete it: the plugin would lose track of the routines that OpenCode still runs.
+Only `routines.json` is affected. Quit OpenCode, run `opencode service stop`, copy the file somewhere safe, then repair it; its structure is described in [Datenformat (German)](DATA-FORMAT.md#routinen-routinesjson). If the message says that a newer version wrote it, update the plugin instead. Do not delete or empty the file: the plugin would lose track of the routines that OpenCode still runs.
 
 ## A repair case is open
 

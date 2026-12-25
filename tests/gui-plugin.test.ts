@@ -2229,6 +2229,20 @@ describe("several routines", () => {
     expect(broken.has("Routine hinzufügen")).toBe(false);
   });
 
+  it("lets a new agent be created without its routine while routines cannot be loaded (W288)", async () => {
+    const w = await open([], { repairs: [{ kind: "routines", id: "routines.json", label: "Nicht lesbar" }] });
+    await w.press("Neuer Agent");
+    const template = collect(w.host.panels[0].render(w.host.view, w.host.props)).find((node) => node.args?.[0]?.onPress && JSON.stringify(node).includes("Routine vorbereitet"));
+    template.args[0].onPress();
+    expect(w.shown()).toContain("Nicht lesbar");
+    expect(w.has("Routine hinzufügen")).toBe(false);
+    await w.press("Bearbeiten");
+    await w.press("Entfernen");
+    expect(w.has("Bearbeiten")).toBe(false);
+    await w.press("Speichern");
+    expect(w.sent("save")).toMatchObject([{ routines: [] }]);
+  });
+
   it("starts, pauses and resumes exactly the chosen routine", async () => {
     const w = await open([entry({ status: "off", enabled: false, automationId: null }), entry({ id: "routine-2", automationId: "aut-2" })]);
     await w.menu("routines");

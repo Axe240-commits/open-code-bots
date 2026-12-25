@@ -38,7 +38,7 @@ Eine Datendatei ist beschädigt oder nicht lesbar. Die Ansicht bietet an, eine K
 
 > Die Routinen konnten nicht geladen werden und werden nicht angezeigt. Eingerichtete laufen eventuell trotzdem weiter. Starte OpenCode nach der Reparatur vollständig neu. …
 
-Betroffen ist nur `routines.json`. Beende OpenCode, führe `opencode service stop` aus, kopiere die Datei an einen sicheren Ort und repariere sie dann. Lösche sie nicht: Das Plugin wüsste sonst nichts mehr von den Routinen, die OpenCode weiter ausführt.
+Betroffen ist nur `routines.json`. Beende OpenCode, führe `opencode service stop` aus, kopiere die Datei an einen sicheren Ort und repariere sie dann; ihr Aufbau steht unter [Datenformat](DATA-FORMAT.md#routinen-routinesjson). Sagt die Meldung, dass eine neuere Version sie geschrieben hat, aktualisiere stattdessen das Plugin. Lösche oder leere die Datei nicht: Das Plugin wüsste sonst nichts mehr von den Routinen, die OpenCode weiter ausführt.
 
 ## Ein Reparaturfall ist offen
 

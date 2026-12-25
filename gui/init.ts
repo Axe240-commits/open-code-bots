@@ -2854,9 +2854,14 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
+  /** None can be saved while the stored ones cannot be read. */
+  function routinesError(): UiNode | null {
+    return errorBanner(state.repairs.find((repair) => repair.kind === "routines")?.label ?? null);
+  }
+
   function routineList(agent: AgentView | TeamView): UiNode[] {
-    const unusable = state.repairs.find((repair) => repair.kind === "routines");
-    if (unusable) return [errorBanner(unusable.label)!];
+    const unusable = routinesError();
+    if (unusable) return [unusable];
     if (isUnsettled(agent)) return [infoNote(t("The routine of this agent cannot be changed at the moment. Please settle the open repair case first."))];
     const disabled = state.saving || state.busyId === busyKey(agent);
     const cards = agent.routines.map((routine) => {
@@ -2908,7 +2913,8 @@ export default plugin.defineWindow((ctx) => {
         [ui.button({ text: t("Edit"), icon: "pencil-line", size: "small", variant: "ghost-muted", disabled: state.saving, onPress: () => openRoutine(null, routine, index) })],
       ),
     );
-    return [...cards, addRoutineButton(null, state.saving)];
+    // One that a template brings can still be removed, so that the agent can be created without it.
+    return [...cards, routinesError() ?? addRoutineButton(null, state.saving)];
   }
 
   const routineHint = () => t("The agent runs its task on its own and tells you when it is done or needs your approval.");
