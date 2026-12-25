@@ -50,6 +50,13 @@ const end = (id: string, outcome = "succeeded", data = {}, at = Date.now()) => {
   harness!.emitHostEvent(`session.execution.${outcome}`, { sessionID: id, ...data }, at);
 };
 const until = (check: (runs: RunInfo[]) => void) => vi.waitFor(async () => check((await list()).runs));
+/** What is shown is known before it is written. */
+const untilStored = (outcome: string) =>
+  vi.waitFor(async () => {
+    const file = await stored();
+    expect(file.runs.at(-1)).toMatchObject({ outcome });
+    return file;
+  });
 
 describe("recording runs", () => {
   it("records start, end, outcome and only the usage of this run", async () => {
@@ -60,7 +67,7 @@ describe("recording runs", () => {
     host("ses-lead", total(1500, 0.42));
     end("ses-lead", "succeeded", {}, at + 50);
     await until((runs) => expect(runs).toMatchObject([{ started: at, ended: at + 50, outcome: "succeeded", usage: usage(500, 0.12) }]));
-    const file = await stored();
+    const file = await untilStored("succeeded");
     expect(file.version).toBe(1);
     expect(file.runs).toEqual((await list()).runs);
     expect(harness!.events.some((event) => event.data.source === "runs")).toBe(true);
@@ -85,7 +92,7 @@ describe("recording runs", () => {
     await until((runs) => expect(runs[0]).toMatchObject({ outcome: "failed", usage: usage(0) }));
     expect((await list()).runs[0].error).toBe("provider (429)");
     // W198: neither the answer nor the message, which may quote the request, is kept.
-    expect(JSON.stringify(await stored())).not.toMatch(/intern|kaputt/);
+    expect(JSON.stringify(await untilStored("failed"))).not.toMatch(/intern|kaputt/);
     begin("ses-lead", Date.now() + 5000);
     end("ses-lead", "interrupted", { reason: "user" }, Date.now() + 6000);
     await until((runs) => expect(runs[0]).toMatchObject({ outcome: "interrupted", reason: "user" }));
@@ -176,7 +183,7 @@ describe("runs.json", () => {
     await withRuns(JSON.stringify({ version: 1, neu: 1, runs: [run({ outcome: "succeeded", ended: 5, started: 1, base: undefined, neu: { a: 1 } })] }), {});
     begin("ses-lead");
     await until((runs) => expect(runs).toHaveLength(2));
-    expect(await stored()).toMatchObject({ neu: 1, runs: [{ id: "r1", neu: { a: 1 } }, { outcome: "running" }] });
+    expect(await untilStored("running")).toMatchObject({ neu: 1, runs: [{ id: "r1", neu: { a: 1 } }, { outcome: "running" }] });
   });
 
   it("does not overwrite a change from outside and reports it", async () => {
@@ -876,7 +883,7 @@ describe("review 49", () => {
       expect(error).toBeNull();
       expect(runs).toMatchObject([{ outcome: "succeeded" }]);
     });
-    expect((await stored()).runs).toMatchObject([{ outcome: "succeeded" }]);
+    expect((await untilStored("succeeded")).runs).toHaveLength(1);
     for (const location of await Promise.all(next)) await location.leave();
   }, 10_000);
 
