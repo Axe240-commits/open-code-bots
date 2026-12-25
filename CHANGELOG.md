@@ -1,0 +1,29 @@
+# Changelog
+
+Changes that users notice. There is no numbered release yet; the plugin is installed from `main`.
+
+## Unreleased
+
+### Added
+
+- Agents with their own role, model, working folder, skills, memory, permissions and permanent chat, and teams with a lead, a shared board and delegation
+- English and German interface and messages, following the language of OpenCode
+- Control center: open approvals to answer, running and latest runs with outcome, duration and usage, and the reason for errors
+- Limits for tokens, money and runs, per run and per day
+- Several routines per agent and per team, by schedule, interval or changed files
+- Integrations: state of MCP servers and services, connecting and disconnecting them, and a choice of MCP servers per agent
+- One backup of all agents and teams, to restore them or move to another computer
+- `scripts/always-on.mjs`, which keeps the agents running without an open app
+- Use from a phone through the web interface of OpenCode (tested in a browser of that size, not on a real phone yet)
+
+### Changed
+
+- Notifications are sparing: one per agent or team instead of one per approval
+- Subagents stay within the permissions of the agent that starts them
+- Data files carry a version. Older ones are converted after a backup, and those of a newer version are left alone
+
+### Fixed
+
+- Damaged data files can be saved from the interface before they are repaired
+- A typing error in the schedule no longer removes a working routine
+- An interrupted change of a team's lead no longer locks the team for ever when its chat has been deleted
