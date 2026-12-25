@@ -74,7 +74,7 @@ For an **MCP server**:
 - **It shows an error:** press **Try again**. If the error stays, check the command or address in the configuration of OpenCode.
 - **It was switched on here and is off again later:** this lasts only until OpenCode restarts. Change it permanently in the configuration of OpenCode.
 
-For a **service**, press **Sign in again**. Whatever is wrong with its account, this is the button that repairs it.
+For a **service**, press **Sign in again**. If the service can only be connected with more details or an environment variable, you see the message below and have to do it in OpenCode itself.
 
 If the browser cannot reach your computer while you sign in, use **Enter code** if it is offered.
 

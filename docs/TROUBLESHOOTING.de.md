@@ -66,7 +66,7 @@ Bei einem **MCP-Server**:
 - **Er zeigt einen Fehler:** Drücke **Erneut versuchen**. Bleibt der Fehler, prüfe Befehl oder Adresse in der Konfiguration von OpenCode.
 - **Er wurde hier eingeschaltet und ist später wieder aus:** Das gilt nur bis zum nächsten Start von OpenCode. Dauerhaft änderst du es in der Konfiguration von OpenCode.
 
-Bei einem **Dienst** drückst du **Neu anmelden**. Das ist bei jedem Problem mit seinem Konto der einzige Knopf dafür.
+Bei einem **Dienst** drückst du **Neu anmelden**. Lässt sich der Dienst nur mit weiteren Angaben oder einer Umgebungsvariable verbinden, erscheint die Meldung unten, und du musst es in OpenCode selbst tun.
 
 Erreicht der Browser beim Anmelden deinen Rechner nicht, nutze **Code eingeben**, falls es angeboten wird.
 
