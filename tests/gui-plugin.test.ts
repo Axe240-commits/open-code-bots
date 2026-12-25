@@ -1136,6 +1136,129 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     ]);
   });
 
+  it.each([
+    ["de", "Mit „Recherche-Bote“ anfangen", "Speichern", "Recherche-Bote ist bereit", "Chat öffnen", "Es wurde kein Modell gefunden"],
+    ["en", "Start with “Research Scout”", "Save", "Research Scout is ready", "Open chat", "No model was found"],
+  ])("leads from no agents to the first chat (%s)", async (locale, begin, save, ready, chat, noModel) => {
+    const saved: any[] = [];
+    const host = setupFakeHost({
+      locale,
+      agents: [],
+      teams: [],
+      rpc: {
+        save: ({ input }: any) => {
+          saved.push(input);
+          const created = { ...agent("agent-new", input.name), sessionID: null };
+          host.data.agents = [created];
+          return created;
+        },
+        ensureSession: () => {
+          host.data.agents = [{ ...host.data.agents[0]!, sessionID: "session-new" }];
+          return { sessionID: "session-new", directory: "/tmp/work" };
+        },
+      },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const view = () => JSON.stringify(host.panels[0].render(host.view, host.props));
+    const press = async (label: string) => {
+      findButton(host, label).onPress();
+      await flushPromises(8);
+    };
+    expect(view()).toContain(noModel);
+    await press(begin);
+    await press(save);
+    expect(saved).toMatchObject([{ preset: "readonly", templateId: "research" }]);
+    expect(view()).toContain(ready);
+    await press(chat);
+    expect(host.opened).toContain("session-new");
+    expect(view()).not.toContain(ready);
+  });
+
+  it("opens a chat with the panel when none is open yet", async () => {
+    const created = { ...agent("agent-new", "Neu"), sessionID: null };
+    let agrees = false;
+    const host = setupFakeHost({
+      confirm: async () => agrees,
+      select: (options: any) => options.options.at(-1).value,
+      agents: [],
+      teams: [],
+      rpc: { save: () => ((host.data.agents = [created]), created), ensureSession: ({ id }: any) => ({ sessionID: `chat-${id}`, directory: "/tmp" }), teamSession: ({ id }: any) => ({ sessionID: `chat-${id}`, directory: "/tmp" }) },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const press = async () => {
+      host.titlebar[0].run();
+      await flushPromises(8);
+    };
+    const panels = () => host.dialogCalls.filter((call: any) => call.method === "OpenPanel").map((call: any) => call.args);
+    const saves = () => host.rpcCalls.filter((call) => call.method === "save");
+    await press();
+    expect(saves()).toEqual([]);
+    agrees = true;
+    await press();
+    expect(saves()).toMatchObject([{ input: { input: { templateId: "research", preset: "readonly" }, routines: [] } }]);
+    expect(host.opened).toEqual(["chat-agent-new"]);
+    expect(panels()).toEqual([["agents", { sessionId: "chat-agent-new" }]]);
+
+    // From now on there is something to choose from.
+    host.data.teams = [team("team-alpha", "Crew", "agent-new")];
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises(8);
+    host.commands.find((item: any) => item.id === "open").run();
+    await flushPromises(8);
+    expect(saves()).toHaveLength(1);
+    const select = host.dialogCalls.find((call: any) => call.method === "SelectAsync")!;
+    expect(select.args[0].options.map((item: any) => item.value)).toEqual(["ensureSession:agent-new", "teamSession:team-alpha"]);
+    expect(host.opened.at(-1)).toBe("chat-team-alpha");
+    expect(panels().at(-1)).toEqual(["agents", { sessionId: "chat-team-alpha" }]);
+  });
+
+  it("does not create the first agent twice when its chat fails to open", async () => {
+    const host = setupFakeHost({
+      confirm: async () => true,
+      agents: [],
+      teams: [],
+      rpc: {
+        save: () => {
+          const created = { ...agent("agent-new", "Neu"), sessionID: null };
+          host.data.agents = [created];
+          return created;
+        },
+        ensureSession: () => {
+          throw new Error("Kein Chat");
+        },
+      },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    for (let click = 0; click < 2; click += 1) {
+      host.titlebar[0].run();
+      await flushPromises(8);
+    }
+    expect(host.toasts.some((toast: any) => toast.description === "Kein Chat")).toBe(true);
+    expect(host.rpcCalls.filter((call) => call.method === "save")).toHaveLength(1);
+  });
+
+  it("shows the first steps only to those who need them", async () => {
+    const fresh = (id: string) => ({ ...agent(id, id), sessionID: null });
+    const model = { providerID: "p", id: "m", name: "M", variants: [] };
+    const shown = async (options: FakeHostOptions) => {
+      const host = setupFakeHost({ teams: [], models: [model], ...options });
+      installTaskStub();
+      (await loadGui()).setup(host.ctx);
+      await flushPromises();
+      return JSON.stringify(host.panels[0].render(host.view, host.props));
+    };
+    expect(await shown({ agents: [] })).not.toContain("kein Modell gefunden");
+    expect(await shown({ agents: [fresh("a")] })).toContain("a ist bereit");
+    expect(await shown({ agents: [fresh("a"), fresh("b")] })).not.toContain("ist bereit");
+    expect(await shown({ agents: [agent("a", "a")] })).not.toContain("ist bereit");
+  });
+
   it("gives every control a name for screen readers", async () => {
     const alpha = agent("agent-alpha", "Alpha");
     alpha.preset = "custom";

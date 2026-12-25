@@ -35,8 +35,8 @@ it("has no links to files or headings that do not exist", () => {
 it.each([
   ["docs/TROUBLESHOOTING.md", "locales/en.json", ["English", "Restarting completely", "MCP server", "service"]],
   ["docs/TROUBLESHOOTING.de.md", "locales/de.json", ["Deutsch", "Agents", "Vollständig neu starten", "MCP-Server", "Dienst"]],
-  ["docs/GUIDE.md", "locales/en.json", ["English", "Memory", "Teams", ...Object.values(TEMPLATE_TEXTS_EN).map((item) => item.name)]],
-  ["docs/GUIDE.de.md", "locales/de.json", ["Deutsch", "Agents", "Memory", "Teams", ...TEMPLATES.map((item) => item.name)]],
+  ["docs/GUIDE.md", "locales/en.json", ["English", "Memory", "Teams", "Start with “Research Scout”", ...Object.values(TEMPLATE_TEXTS_EN).map((item) => item.name)]],
+  ["docs/GUIDE.de.md", "locales/de.json", ["Deutsch", "Agents", "Memory", "Teams", "Mit „Recherche-Bote“ anfangen", ...TEMPLATES.map((item) => item.name)]],
 ])("%s names only buttons that exist", (file, locale, others) => {
   const texts = Object.values(JSON.parse(read(locale)) as Record<string, string>);
   // Whole sentences and headings of a list end with a mark; a path through menus belongs to OpenCode.

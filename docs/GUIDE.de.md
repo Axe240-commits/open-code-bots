@@ -8,11 +8,10 @@ Du brauchst OpenCode mit einem Modell, das in einem normalen Chat antwortet, und
 
 Ein Agent, der Fragen mit Quellen aus dem Web beantwortet. Dateien ändern kann er nicht.
 
-1. Öffne in OpenCode einen Chat und klicke in der Titelleiste auf **Agents**.
-2. Drücke **Neuer Agent** und wähle die Vorlage **Recherche-Bote**.
-3. Lass alles, wie es ist, und drücke **Speichern**.
-4. Klicke auf das Bild des Agenten. Sein eigener Chat öffnet sich.
-5. Frag ihn etwas, zum Beispiel: „Welche Node.js-Version ist die aktuelle LTS, und wie lange wird sie unterstützt?“
+1. Klicke in der Titelleiste auf **Agents**. Ist kein Chat offen, bietet das Plugin an, diesen Agenten anzulegen: Drücke **Anlegen und Chat öffnen** und mach mit Schritt 4 weiter.
+2. Drücke **Mit „Recherche-Bote“ anfangen**. Hast du schon Agenten, drücke **Neuer Agent** und wähle die Vorlage **Recherche-Bote**.
+3. Lass alles, wie es ist, drücke **Speichern** und dann **Chat öffnen**. Bei mehreren Agenten klickst du stattdessen auf das Bild des Agenten.
+4. Frag ihn etwas, zum Beispiel: „Welche Node.js-Version ist die aktuelle LTS, und wie lange wird sie unterstützt?“
 
 Der Chat bleibt beim Agenten, du kannst dort also morgen weitermachen. **Neuer Chat** fängt frisch an und behält den alten.
 
