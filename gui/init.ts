@@ -258,6 +258,8 @@ export default plugin.defineWindow((ctx) => {
     rawFiles: [] as string[],
     /** Why there is no list to show; kept apart from the errors of single actions. */
     loadError: null as string | null,
+    /** The list stayed usable, but could not be updated in the background. */
+    outdated: false,
     /** The server has confirmed that it blocks every action. */
     blocked: false,
   };
@@ -311,6 +313,8 @@ export default plugin.defineWindow((ctx) => {
   let shownRefresh = 0;
   /** Last refresh error shown while the list stayed usable. */
   let refreshError: string | null = null;
+  /** Background refreshes that failed since the last answer. */
+  let missedRefreshes = 0;
 
   async function refresh(showError = false) {
     const current = ++refreshes;
@@ -328,6 +332,8 @@ export default plugin.defineWindow((ctx) => {
       if (state.error && (state.error === refreshError || state.error === state.loadError)) state.error = null;
       state.loadError = null;
       state.blocked = false;
+      state.outdated = false;
+      missedRefreshes = 0;
       refreshError = null;
       notify();
     } catch (err) {
@@ -336,7 +342,14 @@ export default plugin.defineWindow((ctx) => {
       if (current < shownRefresh) return;
       const message = errorMessage(err);
       const confirmed = raw?.blocked === true;
-      if (!confirmed && !showError) return;
+      if (!confirmed && !showError) {
+        // A single failure is usually over with the next refresh.
+        if (++missedRefreshes >= 2 && state.loaded && !state.outdated) {
+          state.outdated = true;
+          notify();
+        }
+        return;
+      }
       shownRefresh = current;
       if (state.blocked && !confirmed) {
         // Only a loaded list lifts a confirmed block; the reason and the files stay visible.
@@ -2488,12 +2501,12 @@ export default plugin.defineWindow((ctx) => {
     return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [
       state.tab === "control"
         ? header(t("Control center"), undefined, headActions)
-        : header(state.tab === "agents" ? "Agents" : "Teams", state.tab === "agents" ? state.agents.length : state.teams.length, headActions),
+        : header(state.tab === "agents" ? "Agents" : "Teams", !state.loaded ? undefined : state.tab === "agents" ? state.agents.length : state.teams.length, headActions),
       ui.box({ w: "full", px: 12, pb: 6 }, [
         ui.tabs({
           items: [
-            { id: "agents", label: t("Agents"), badge: String(state.agents.length) },
-            { id: "teams", label: "Teams", badge: String(state.teams.length) },
+            { id: "agents", label: t("Agents"), ...(state.loaded ? { badge: String(state.agents.length) } : {}) },
+            { id: "teams", label: "Teams", ...(state.loaded ? { badge: String(state.teams.length) } : {}) },
             { id: "control", label: t("Control center"), ...(badge ? { badge } : {}) },
           ],
           value: state.tab,
@@ -2505,6 +2518,10 @@ export default plugin.defineWindow((ctx) => {
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true }, [
         state.repairs.length > 0
           ? ui.box({ w: "full", px: 12, pt: 8 }, [renderRepairs()!])
+          : null,
+        // The control center reports its own connection; an error already says enough.
+        state.outdated && state.loaded && !state.error && state.tab !== "control"
+          ? ui.box({ w: "full", px: 12, pt: 8 }, [ui.text(t("OpenCode does not answer right now. You see the last known state; it is updated automatically."), { size: 12, color: "text-weak", wrap: true })])
           : null,
         state.tab === "agents" ? renderAgentsList() : state.tab === "teams" ? renderTeamsList() : renderControlCenter(),
       ]),

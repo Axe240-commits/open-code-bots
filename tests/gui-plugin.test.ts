@@ -1286,6 +1286,76 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(view()).not.toContain("Daten gesperrt");
   });
 
+  it("says quietly that the lists are outdated while OpenCode does not answer", async () => {
+    const gui = await loadGui();
+    let isDown = false;
+    const down = () => {
+      if (isDown) throw new Error("Verbindung weg");
+    };
+    const host = setupFakeHost({
+      list: async () => {
+        down();
+        return undefined;
+      },
+      rpc: {
+        rawFile: () => {
+          down();
+          return { blocked: false, files: [] };
+        },
+      },
+    });
+    installTaskStub();
+    let tick = () => {};
+    (globalThis as any).task.wait = (seconds: number) => new Promise<void>((resolve) => {
+      if (seconds === 30) tick = resolve;
+    });
+    const tree = () => host.panels[0].render(host.view, host.props);
+    const view = () => JSON.stringify(tree());
+    const next = async () => {
+      tick();
+      await flushPromises(8);
+    };
+    const hint = "OpenCode antwortet gerade nicht";
+    gui.setup(host.ctx);
+    await flushPromises();
+    isDown = true;
+    await next();
+    expect(view()).not.toContain(hint);
+    await next();
+    expect(view()).toContain(hint);
+    expect(view()).toContain("Alpha");
+    const tab = (value: string) => collect(tree()).find((item) => item.type === "tabs")!.args[0].onChange({ value });
+    tab("teams");
+    expect(view()).toContain(hint);
+    // It has its own messages.
+    tab("control");
+    expect(view()).not.toContain(hint);
+    tab("agents");
+    expect(host.toasts).toEqual([]);
+    // After asking by hand the reason is shown instead, not both.
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises(8);
+    expect(view()).toContain("Verbindung weg");
+    expect(view()).not.toContain(hint);
+    isDown = false;
+    await next();
+    expect(view()).not.toContain(hint);
+    expect(view()).not.toContain("Verbindung weg");
+    isDown = true;
+    await next();
+    expect(view()).not.toContain(hint);
+  });
+
+  it("shows no number of agents and teams before they are loaded", async () => {
+    const gui = await loadGui();
+    const host = setupFakeHost({ list: () => new Promise(() => undefined) });
+    installTaskStub();
+    gui.setup(host.ctx);
+    await flushPromises();
+    const tabs = collect(host.panels[0].render(host.view, host.props)).find((item) => item.type === "tabs")!.args[0];
+    expect(tabs.items.slice(0, 2).map((item: any) => item.badge)).toEqual([undefined, undefined]);
+  });
+
   it("keeps the error of the first load after changing the tab", async () => {
     const gui = await loadGui();
     const host = setupFakeHost({

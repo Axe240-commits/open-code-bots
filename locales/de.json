@@ -229,6 +229,7 @@
   "OpenCode adds: {{name}}": "OpenCode ergänzt: {{name}}",
   "OpenCode asks for": "OpenCode fragt an für",
   "OpenCode deletes the stored credentials “{{label}}”, for all agents and chats. To use them again you have to connect once more.": "OpenCode löscht die gespeicherten Zugangsdaten „{{label}}“, und zwar für alle Agenten und Chats. Um sie wieder zu nutzen, musst du neu verbinden.",
+  "OpenCode does not answer right now. You see the last known state; it is updated automatically.": "OpenCode antwortet gerade nicht. Du siehst den letzten bekannten Stand; er wird automatisch aktualisiert.",
   "OpenCode gives no answer for this chat. Whether the run still goes on is unknown.": "OpenCode gibt zu diesem Chat keine Auskunft. Ob der Lauf noch arbeitet, ist unbekannt.",
   "OpenCode knows {{count}} more services that are not connected, most of them model providers..one": "OpenCode kennt {{count}} weiteren Dienst, der nicht verbunden ist.",
   "OpenCode knows {{count}} more services that are not connected, most of them model providers..other": "OpenCode kennt {{count}} weitere Dienste, die nicht verbunden sind, die meisten davon Modellanbieter.",
