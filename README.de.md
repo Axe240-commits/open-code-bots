@@ -18,7 +18,7 @@ Dieses Repository enthält das Plugin (`agent-sidebar`) sowie Projektplan, Statu
 
 **Voraussetzungen:** Node.js 22 LTS **ab 22.19.0** (empfohlen; getestet mit 22.23.5) oder eine von Vitest ausdrücklich unterstützte aktuelle LTS-Version (lokal getestet mit 26.13.1), npm und – für den lokalen Secret-Scan – [gitleaks](https://github.com/gitleaks/gitleaks) (getestet mit 8.30.1). Ohne gitleaks blockiert der pre-commit-Hook bewusst jeden Commit. Für die GUI wird OpenCode Desktop mit Psychoscript-Unterstützung benötigt (getestet mit **OpenCode 2.6.7**, Vertrag `1.23`, `@opencode/plugin` 2.6.7); das frühere Electron-`.cjs`-Bundle wird von OpenCode Desktop nicht mehr geladen.
 
-Das Plugin liegt standardmäßig unter `~/.config/opencode/plugins/agent-sidebar`. Dort findet OpenCode es von selbst; ein Eintrag unter `plugins` in `opencode.jsonc` ist nicht nötig. Der lokale Entwicklungsstand wird per Symlink eingebunden:
+Das Plugin liegt standardmäßig unter `~/.config/opencode/plugins/agent-sidebar`. Dort findet OpenCode es von selbst; ein Eintrag unter `plugins` in `opencode.jsonc` war im Test mit Server und Weboberfläche nicht nötig. Fehlt das Plugin in der Desktop-App, hilft die [Fehlerhilfe](docs/TROUBLESHOOTING.de.md#das-plugin-erscheint-nicht). Der lokale Entwicklungsstand wird per Symlink eingebunden:
 
 ```bash
 git clone https://github.com/Axe240-commits/open-code-bots.git ~/Projekte/open-code-bots

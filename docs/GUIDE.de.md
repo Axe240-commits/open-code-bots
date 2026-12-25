@@ -23,11 +23,11 @@ Der Chat bleibt beim Agenten, du kannst dort also morgen weitermachen. **Neuer C
 ### Eine Webseite im Blick behalten
 
 1. **Neuer Agent**, Vorlage **Beobachter**.
-2. Ergänze am Ende von **Aufgabe / System-Prompt**, was beobachtet werden soll, zum Beispiel: „Ziel: https://example.com/preise, der Preis des Basistarifs.“
+2. Ergänze am Ende von **Aufgabe / System-Prompt**, was beobachtet werden soll, zum Beispiel: „Ziel: https://example.com/prices, der Preis des Basistarifs.“
 3. Drücke bei der vorbereiteten Routine **Bearbeiten**, schalte **Automatisch ausführen** ein und drücke **Übernehmen**. Sie läuft dann alle 24 Stunden.
 4. **Speichern**. Mit dem Blitz auf der Karte probierst du es sofort aus.
 
-Den letzten Stand merkt sich der Agent in seinem Memory. Ist ein Lauf fertig, bekommst du eine Benachrichtigung; was er gefunden hat, steht in seinem Chat.
+Den letzten Stand merkt sich der Agent in seinem Memory. Ist ein Lauf fertig und das Fenster von OpenCode nicht im Vordergrund, bekommst du eine Benachrichtigung; was er gefunden hat, steht in seinem Chat.
 
 ### Doku, die dem Code folgt
 
@@ -35,7 +35,7 @@ Den letzten Stand merkt sich der Agent in seinem Memory. Ist ein Lauf fertig, be
 2. Drücke bei der vorbereiteten Routine **Bearbeiten**, wähle als **Auslöser** **Wenn sich Dateien ändern** und trage `src` ein. Schalte **Automatisch ausführen** ein und drücke **Übernehmen**.
 3. **Speichern**.
 
-Mit den Rechten der Vorlage fragt er, bevor er schreibt. Die Anfrage wartet in der **Zentrale** unter **Braucht dich**. Dort siehst du die Änderung und wählst **Einmal erlauben** oder **Ablehnen**. Soll er ohne Nachfrage arbeiten, wähle „Autonom“, am besten in einem Ordner mit Versionsverwaltung.
+Mit den Rechten der Vorlage fragt er, bevor er schreibt. Die Anfrage wartet in der **Zentrale** unter **Braucht dich**. Dort siehst du die Änderung und wählst **Einmal erlauben** oder **Ablehnen**. Lässt sie sich nicht vollständig anzeigen, erlaubst du sie im Chat. Soll er ohne Nachfrage arbeiten, wähle „Autonom“, am besten in einem Ordner mit Versionsverwaltung.
 
 ### Ein Team, das baut und prüft
 
@@ -48,13 +48,13 @@ Der Lead teilt die Aufgabe auf, vergibt höchstens 8 Teilaufgaben je Lauf und fa
 
 ### Kosten im Griff behalten
 
-Öffne einen Agenten oder ein Team, das schon gespeichert ist. Trage unter **Limits** zum Beispiel 5 bei **Läufe pro Tag** und eine Zahl bei **Tokens pro Tag** ein und drücke **Limits speichern**. Am Limit wird der Lauf gestoppt, und die Zentrale zeigt den Grund. Ein Limit in Dollar wirkt nur bei Modellen, die einen Preis melden.
+Öffne einen Agenten oder ein Team, das schon gespeichert ist. Trage unter **Limits** zum Beispiel 5 bei **Läufe pro Tag** und eine Zahl bei **Tokens pro Tag** ein und drücke **Limits speichern**. Am Limit wird der Lauf gestoppt, und die Zentrale zeigt den Grund. Ist ein Tageslimit erreicht, startet der Blitz an diesem Tag nichts mehr. Ein Limit in Dollar wirkt nur bei Modellen, die einen Preis melden.
 
 ## Häufige Fragen
 
 **Kostet es etwas?** Das Plugin nicht. Die Modelle deiner Agenten kosten, was sie in OpenCode kosten.
 
-**Arbeiten Agenten, wenn die App zu ist?** Ja, solange der Hintergrunddienst von OpenCode läuft und der Rechner wach ist. Siehe [Dauerbetrieb](../README.de.md#dauerbetrieb-und-handy).
+**Arbeiten Agenten, wenn die App zu ist?** Ja, solange der Hintergrunddienst von OpenCode läuft und der Rechner wach ist. Nach einem Neustart warten Routinen, die auf Dateien reagieren, bis etwas das Plugin weckt, zum Beispiel das Öffnen der App. Siehe [Dauerbetrieb](../README.de.md#dauerbetrieb-und-handy).
 
 **Was unterscheidet einen Skill vom Memory?** Einen Skill öffnet der Agent, wenn er zur Aufgabe passt. Das Memory wird bei jedem Lauf geladen. Arbeitsweisen gehören in Skills, Fakten und Vorlieben ins Memory.
 
@@ -64,6 +64,6 @@ Der Lead teilt die Aufgabe auf, vergibt höchstens 8 Teilaufgaben je Lauf und fa
 
 **Können zwei Agenten ein Memory teilen?** Nein, jeder hat sein eigenes. Ein Team teilt sich ein Team-Board.
 
-**Kann ich meine Agenten auf einen anderen Rechner mitnehmen?** Ja, mit **Importieren und exportieren** über der Liste. Siehe [Daten & Datenschutz](../README.de.md#daten--datenschutz).
+**Kann ich meine Agenten auf einen anderen Rechner mitnehmen?** Ja, mit **Importieren und exportieren** über der Agentenliste. Siehe [Daten & Datenschutz](../README.de.md#daten--datenschutz).
 
 **Etwas funktioniert nicht.** Siehe [Fehlerhilfe](TROUBLESHOOTING.de.md).

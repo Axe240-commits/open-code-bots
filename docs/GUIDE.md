@@ -27,7 +27,7 @@ The chat stays with the agent, so you can go on there tomorrow. **New chat** sta
 3. In the prepared routine, press **Edit**, switch on **Run automatically** and press **Apply**. It then runs every 24 hours.
 4. **Save**. Try it at once with the lightning button on the card.
 
-The agent remembers the last state in its memory. You get a notification when a run is done; what it found is in its chat.
+The agent remembers the last state in its memory. If the window of OpenCode is not in front, you get a notification when a run is done; what it found is in its chat.
 
 ### Documentation that follows the code
 
@@ -35,7 +35,7 @@ The agent remembers the last state in its memory. You get a notification when a 
 2. In the prepared routine, press **Edit**, choose **When files change** as **Trigger** and enter `src`. Switch on **Run automatically** and press **Apply**.
 3. **Save**.
 
-With the permissions of the template it asks before it writes. The request waits in the **Control center** under **Needs you**, where you see the change and choose **Allow once** or **Reject**. If you want it to work without asking, choose "Autonomous", preferably in a folder under version control.
+With the permissions of the template it asks before it writes. The request waits in the **Control center** under **Needs you**, where you see the change and choose **Allow once** or **Reject**. If it cannot be shown in full, you allow it in the chat. If you want it to work without asking, choose "Autonomous", preferably in a folder under version control.
 
 ### A team that builds and reviews
 
@@ -48,13 +48,13 @@ The lead splits the task, hands out at most 8 subtasks per run and sums up the r
 
 ### Keep costs under control
 
-Open an agent or team that you have already saved. Under **Limits**, enter for example 5 as **Runs per day** and a number of **Tokens per day**, then press **Save limits**. At the limit the run is stopped, and the control center shows why. A limit in dollars only works for models that report a price.
+Open an agent or team that you have already saved. Under **Limits**, enter for example 5 as **Runs per day** and a number of **Tokens per day**, then press **Save limits**. At the limit the run is stopped, and the control center shows why. Once a daily limit is reached, the lightning button starts nothing more that day. A limit in dollars only works for models that report a price.
 
 ## Questions
 
 **Does it cost anything?** The plugin does not. The models your agents use cost what they cost in OpenCode.
 
-**Do agents work while the app is closed?** Yes, as long as the background service of OpenCode runs and the computer is awake. See [Always on](../README.md#always-on-and-on-your-phone).
+**Do agents work while the app is closed?** Yes, as long as the background service of OpenCode runs and the computer is awake. After a restart, routines that react to changed files wait until something wakes the plugin, for example opening the app. See [Always on](../README.md#always-on-and-on-your-phone).
 
 **What is the difference between a skill and memory?** A skill is a guide the agent opens when it fits the task. Memory is loaded on every run. Put working methods into skills, and facts and preferences into memory.
 
@@ -64,6 +64,6 @@ Open an agent or team that you have already saved. Under **Limits**, enter for e
 
 **Can two agents share a memory?** No, each has its own. A team shares a team board.
 
-**Can I move my agents to another computer?** Yes, with **Import and export** above the list. See [Data & privacy](../README.md#data--privacy).
+**Can I move my agents to another computer?** Yes, with **Import and export** above the list of agents. See [Data & privacy](../README.md#data--privacy).
 
 **Something does not work.** See [Troubleshooting](TROUBLESHOOTING.md).

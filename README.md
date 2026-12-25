@@ -22,7 +22,7 @@ mkdir -p ~/.config/opencode/plugins
 ln -s "$PWD" ~/.config/opencode/plugins/agent-sidebar
 ```
 
-Then restart OpenCode completely: quit the app, run `opencode service stop` and open the app again. OpenCode finds the plugin in that folder; an entry under `plugins` in `opencode.jsonc` is not needed. It asks for permission and lists the capabilities the plugin requests.
+Then restart OpenCode completely: quit the app, run `opencode service stop` and open the app again. OpenCode finds the plugin in that folder; an entry under `plugins` in `opencode.jsonc` was not needed in our test with the server and the web interface. If the plugin is missing in the desktop app, see [Troubleshooting](docs/TROUBLESHOOTING.md#the-plugin-does-not-appear). It asks for permission and lists the capabilities the plugin requests.
 
 **First steps:** the [guide](docs/GUIDE.md) leads you to your first agent and shows four more setups.
 
