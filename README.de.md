@@ -38,7 +38,7 @@ Einzelheiten stehen im [Testplan](docs/TESTPLAN.md).
 opencode plugin add github:Axe240-commits/open-code-bots
 ```
 
-Danach OpenCode vollständig neu starten: App beenden, `opencode service stop`, App wieder öffnen. OpenCode fragt um Erlaubnis und listet, welche Fähigkeiten das Plugin anfordert. Fehlt das Plugin, hilft die [Fehlerhilfe](docs/TROUBLESHOOTING.de.md#das-plugin-erscheint-nicht).
+Danach OpenCode vollständig neu starten: App beenden, `opencode service stop`, App wieder öffnen. OpenCode fragt um Erlaubnis und listet, welche Fähigkeiten das Plugin anfordert. Fehlt das Plugin, hilft die [Fehlerhilfe](docs/TROUBLESHOOTING.de.md#das-plugin-erscheint-nicht). Dieser Weg ist mit Server und Weboberfläche geprüft, noch nicht in der Desktop-App.
 
 ### Aktualisieren und zurückgehen
 
@@ -51,14 +51,21 @@ Kurz nach dem Start von OpenCode melden beide eventuell einige Sekunden lang, es
 
 Automatische Updates gibt es nicht: Eine neue Version bekommt dieselben Rechte auf deinem Rechner, deshalb entscheidest du über den Zeitpunkt. OpenCode fragt eventuell erneut um Erlaubnis. Danach vollständig neu starten.
 
-Zum Zurückgehen nennst du den gewünschten Stand. Dort bleibt das Plugin, bis du es wieder ohne Stand hinzufügst:
+Zum Zurückgehen nennst du den gewünschten Stand und startest vollständig neu:
 
 ```bash
 opencode plugin remove github:Axe240-commits/open-code-bots
 opencode plugin add "github:Axe240-commits/open-code-bots#<commit>"
 ```
 
-Den jetzigen Commit zeigt `opencode plugin check`; notiere ihn vor einem Update. Deine Agenten liegen in `~/.config/opencode/agent-sidebar` und bleiben bei alldem erhalten. Hat eine neuere Version die Daten umgestellt, versteht eine ältere sie eventuell nicht; sie ändert dann nichts und meldet das. Wer auch dann zurück will, kopiert diesen Ordner vor dem Update, während OpenCode beendet ist.
+Den jetzigen Commit zeigt `opencode plugin check`; notiere ihn vor einem Update. Ein genannter Stand bleibt, auch `update` ändert ihn nicht. So folgst du wieder dem neuesten:
+
+```bash
+opencode plugin remove "github:Axe240-commits/open-code-bots#<commit>"
+opencode plugin add github:Axe240-commits/open-code-bots
+```
+
+Deine Agenten liegen in `~/.config/opencode/agent-sidebar` und bleiben bei alldem erhalten. Hat eine neuere Version die Daten umgestellt, versteht eine ältere sie eventuell nicht; sie ändert dann nichts und meldet das. Wer auch dann zurück will, kopiert diesen Ordner vor dem Update, während OpenCode beendet ist. Beim Zurückgehen dann OpenCode beenden, den jetzigen Ordner beiseitelegen und die Kopie an seine Stelle setzen, bevor die ältere Version startet. Was seit der Kopie dazukam, fehlt dann.
 
 ### Aus einem Klon (Entwicklung)
 
@@ -73,7 +80,7 @@ mkdir -p ~/.config/opencode/plugins
 ln -s ~/Projekte/open-code-bots ~/.config/opencode/plugins/agent-sidebar
 ```
 
-OpenCode findet die Verknüpfung von selbst; ein Eintrag unter `plugins` in `opencode.jsonc` war im Test mit Server und Weboberfläche nicht nötig. Nutze entweder den Klon oder das Paket, nicht beides. Zum Wechseln auf das Paket die Verknüpfung löschen (`rm ~/.config/opencode/plugins/agent-sidebar`), dann `opencode plugin add`; die Agenten bleiben.
+OpenCode findet die Verknüpfung von selbst; ein Eintrag unter `plugins` in `opencode.jsonc` war im Test mit Server und Weboberfläche nicht nötig. Nutze entweder den Klon oder das Paket, nicht beides. Zum Wechseln auf das Paket die Verknüpfung löschen (`rm ~/.config/opencode/plugins/agent-sidebar`), ebenso einen Eintrag dafür unter `plugins` in `opencode.jsonc`, dann `opencode plugin add`; die Agenten bleiben.
 
 **Erste Schritte:** Die [Anleitung](docs/GUIDE.de.md) führt zum ersten Agenten und zeigt vier weitere Beispiele.
 

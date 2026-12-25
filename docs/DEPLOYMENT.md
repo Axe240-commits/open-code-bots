@@ -17,7 +17,7 @@ Das Plugin ist **lokal-first** und wird nicht als Server und nicht über npm aus
 - Node.js 22 LTS **ab 22.19.0** (empfohlen; CI: Node 22) oder eine von Vitest ausdrücklich unterstützte aktuelle LTS-Version (lokal getestet mit 26.13.1)
 - npm (Lockfile-basiert, `npm ci`)
 - gitleaks (für den fail-closed pre-commit-Hook und den lokalen Scan)
-- OpenCode Desktop mit Psychoscript-Unterstützung (getestet mit 2.6.7, Contract 1.23) und verknüpftem Plugin-Ordner
+- OpenCode Desktop mit Psychoscript-Unterstützung (getestet mit 2.6.7, Contract 1.23)
 
 ## Gates vor jedem Push
 

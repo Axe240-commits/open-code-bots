@@ -34,9 +34,9 @@ The [test plan](docs/TESTPLAN.md) (German) has the details.
 opencode plugin add github:Axe240-commits/open-code-bots
 ```
 
-Then restart OpenCode completely: quit the app, run `opencode service stop` and open the app again. OpenCode asks for permission and lists the capabilities the plugin requests. If the plugin is missing, see [Troubleshooting](docs/TROUBLESHOOTING.md#the-plugin-does-not-appear).
+Then restart OpenCode completely: quit the app, run `opencode service stop` and open the app again. OpenCode asks for permission and lists the capabilities the plugin requests. If the plugin is missing, see [Troubleshooting](docs/TROUBLESHOOTING.md#the-plugin-does-not-appear). This way of installing was tested with the server and the web interface, not in the desktop app yet.
 
-### Update, go back, remove
+### Update and go back
 
 ```bash
 opencode plugin check      # is there something newer?
@@ -47,16 +47,21 @@ Right after OpenCode has started, both may say for a few seconds that there is n
 
 There are no automatic updates: a new version gets the same rights on your computer, so you decide when. OpenCode may ask for permission again. Restart completely afterwards.
 
-To go back, name the version you want; it then stays there until you add the plugin without a version again:
+To go back, name the version you want and restart completely:
 
 ```bash
 opencode plugin remove github:Axe240-commits/open-code-bots
 opencode plugin add "github:Axe240-commits/open-code-bots#<commit>"
 ```
 
-Before an update you can write down the commit that `opencode plugin check` shows. Your agents are kept in `~/.config/opencode/agent-sidebar` and survive all of this. An older version may not understand data that a newer one has converted; it then changes nothing and says so. To be able to go back in that case too, copy that folder before updating, while OpenCode is stopped.
+`opencode plugin check` shows the commit you have now; write it down before an update. A named version stays as it is, and `update` does not change it. To follow the newest one again:
 
-`opencode plugin remove` with the same name as in `add` also uninstalls the plugin; the agents' data stays until you delete the folder.
+```bash
+opencode plugin remove "github:Axe240-commits/open-code-bots#<commit>"
+opencode plugin add github:Axe240-commits/open-code-bots
+```
+
+Your agents are kept in `~/.config/opencode/agent-sidebar` and survive all of this. An older version may not understand data that a newer one has converted; it then changes nothing and says so. To be able to go back in that case too, copy that folder before updating, while OpenCode is stopped. When going back, stop OpenCode, move the current folder aside and put the copy in its place before you start the older version. What changed since the copy is then missing.
 
 ### From a clone, for development
 
@@ -70,7 +75,7 @@ mkdir -p ~/.config/opencode/plugins
 ln -s "$PWD" ~/.config/opencode/plugins/agent-sidebar
 ```
 
-Use either the clone or the package, not both. To switch to the package, delete the link (`rm ~/.config/opencode/plugins/agent-sidebar`) before `opencode plugin add`; the agents stay.
+Use either the clone or the package, not both. To switch to the package, delete the link (`rm ~/.config/opencode/plugins/agent-sidebar`) and an entry for it under `plugins` in `opencode.jsonc`, if there is one, before `opencode plugin add`; the agents stay.
 
 **First steps:** the [guide](docs/GUIDE.md) leads you to your first agent and shows four more setups.
 
@@ -212,13 +217,7 @@ Tests never touch your real plugin data. `main` is protected: changes go through
 
 ## Removing it
 
-Delete the link and restart OpenCode completely. If you have entered the plugin in `~/.config/opencode/opencode.jsonc`, remove it there as well.
-
-```bash
-rm ~/.config/opencode/plugins/agent-sidebar
-```
-
-This only removes the link. The cloned repository stays, and your data in `~/.config/opencode/agent-sidebar/` is kept.
+Run `opencode plugin remove github:Axe240-commits/open-code-bots` (with `#<commit>` if you added it that way). With a clone, delete the link instead (`rm ~/.config/opencode/plugins/agent-sidebar`), and an entry for it under `plugins` in `opencode.jsonc` if there is one. Then restart OpenCode completely. The data in `~/.config/opencode/agent-sidebar/` stays until you delete it.
 
 ## License
 

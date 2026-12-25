@@ -31,7 +31,7 @@ Restart completely. The plugin has not overwritten anything. In future, change t
 
 > … was written by a newer version of this plugin (data version …, supported up to …). Nothing was changed. Please update the plugin.
 
-An older version of the plugin is installed than the one you used before. Run `opencode plugin update`, or `git pull` and `npm ci` in the folder of a clone, then restart completely.
+An older version of the plugin is installed than the one you used before. Run `opencode plugin update`, or `git pull` and `npm ci` in the folder of a clone, then restart completely. If you installed a certain version (`#<commit>`), `update` does not change it; [add the plugin without it](../README.md#update-and-go-back).
 
 > The agent data could not be loaded: …
 

@@ -31,7 +31,7 @@ Starte vollständig neu. Das Plugin hat nichts überschrieben. Ändere die Daten
 
 > … stammt aus einer neueren Version dieses Plugins (Datenversion …, unterstützt bis …). Es wurde nichts verändert. Bitte das Plugin aktualisieren.
 
-Die Daten stammen von einer neueren Version des Plugins, als jetzt installiert ist. Führe `opencode plugin update` aus, bei einem Klon in seinem Ordner `git pull` und `npm ci`, und starte vollständig neu.
+Die Daten stammen von einer neueren Version des Plugins, als jetzt installiert ist. Führe `opencode plugin update` aus, bei einem Klon in seinem Ordner `git pull` und `npm ci`, und starte vollständig neu. Hast du einen bestimmten Stand installiert (`#<commit>`), ändert `update` ihn nicht; [füge das Plugin ohne Stand hinzu](../README.de.md#aktualisieren-und-zurückgehen).
 
 > Agent-Daten konnten nicht geladen werden: …
 

@@ -57,6 +57,12 @@ async function expectRunning(commit, agents) {
   await eventually("Falscher Stand", async () => assert.match(await opencode("plugin", "check"), new RegExp(`agent-sidebar ${commit.slice(0, 7)}`)));
 }
 
+// Der eigene Dienst liegt in den Ordnern oben. Antwortet hier schon einer, wäre es ein fremder: nichts anfassen.
+if (/https?:/.test(await opencode("service", "status").catch(() => ""))) {
+  await fs.rm(root, { recursive: true, force: true });
+  throw new Error("OpenCode trennt seine Dienste nicht nach Ordnern; Abbruch vor dem ersten Eingriff.");
+}
+
 try {
   const [fresh, old] = [await git("-C", repo, "rev-parse", "HEAD"), await git("-C", repo, "rev-parse", process.argv[2] ?? "HEAD~1")];
   await git("clone", "--quiet", "--bare", repo, bare);
@@ -92,6 +98,9 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
-  await opencode("service", "stop").catch(() => undefined);
+  await opencode("service", "stop").catch((error) => {
+    console.error("Der Dienst des Tests läuft eventuell noch:", error.message);
+    process.exitCode = 1;
+  });
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
