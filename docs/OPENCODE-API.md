@@ -129,3 +129,12 @@ Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem l
 - **Ohne Anmeldung** antworten alle 214 in `/openapi.json` beschriebenen Methoden und die Datei selbst mit 401, nur die leere Weboberfläche lädt. Eine `OPTIONS`-Anfrage fremder Herkunft bekam kein `access-control-allow-origin`. In den Ordnern für Konfiguration, Daten, Zustand und Cache des Hosts standen weder Passwort noch Kopplungscode. 30 falsche Passwörter hintereinander wurden weder gebremst noch gesperrt.
 - **Dienst:** `opencode service start` ist wiederholbar. Nach einem Absturz startet er nicht von selbst wieder.
 - **Das Plugin lädt erst, wenn jemand es braucht.** Nach einem Neustart ohne verbundene App bleiben Datei-Auslöser stumm, und die Änderung wird nicht nachgeholt. Ein RPC-Aufruf (oder ein Lauf nach Zeitplan) lädt es; danach blieb es auch nach 6 Minuten ohne Client wach. Läufe nach Zeitplan starten ohne App, landen im Verlauf und werden durch Limits aufgehalten.
+
+## Tastatur und Screenreader (2.6.7)
+
+Gemessen in der Weboberfläche mit Chromium, 1400×900. OpenCode zeichnet in ein Canvas und legt für Screenreader eigene Elemente daneben. Ein echter Screenreader wurde nicht benutzt.
+
+- **`label` bei `ui.field`** wird nicht zum Namen: Das Textfeld heißt wie sein Platzhalter, ohne Platzhalter hat es keinen Namen. Darum steht jedes Feld in einer Gruppe (`role: "group"`) mit seinem Namen. Bei `ui.select` kommt `label` an.
+- **`selected`** kommt bei `role: "button"` nicht an. Die Auswahl steht deshalb im Namen („…, ausgewählt“).
+- **`focusReturn`** wirkt nur, wenn auch der Knopf, der verschwindet, einen `key` hat. Das Ziel ist der `key` eines Knopfs.
+- **Überschriften** (`role: "heading"`) kommen an.

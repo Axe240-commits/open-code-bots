@@ -371,7 +371,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [ ] Designsystem und konsistente Komponenten für alle Ansichten.
 - [ ] Onboarding: erster Bot in unter 15 Minuten, geführter Einstieg.
 - [x] Leere, ladende, fehlerhafte und Offline-Zustände für alle Kernansichten. Am Code durchgesehen: Agenten, Teams, Zentrale, Integrationen, Routinen und Team-Board. Ergänzt wurde der Hinweis auf veraltete Listen, wenn OpenCode nicht antwortet, und die Meldung bei unlesbarer `routines.json`. Editoren und Team-Board zeigen eine fehlende Verbindung erst beim Laden oder Speichern.
-- [ ] Tastaturbedienung und Barrierefreiheit der Kernabläufe.
+- [ ] Tastaturbedienung und Barrierefreiheit der Kernabläufe. In der Weboberfläche gemessen (`docs/OPENCODE-API.md`): Agentenliste und Editor sind mit Tab vollständig erreichbar, alle Bedienelemente haben Namen, der Fokus kehrt zur Karte zurück. Offen: Probe mit einem echten Screenreader und in der Desktop-App, Kontraste.
 - [ ] Performance-Budgets: Startzeit, Polling, große Listen, Speicherverbrauch.
 - [ ] E2E-/Praxis-Testplan für macOS, Windows und Linux.
 - [ ] Installer/Paketierung, Auto-Update, Rollback; Code-Signing/Notarisierung prüfen.

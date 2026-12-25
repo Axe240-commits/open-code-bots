@@ -15,6 +15,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 - One backup of all agents and teams, to restore them or move to another computer
 - `scripts/always-on.mjs`, which keeps the agents running without an open app
 - Use from a phone through the web interface of OpenCode (tested in a browser of that size, not on a real phone yet)
+- Names, headings and groups for screen readers; after leaving an editor the keyboard continues at the card it was opened from
 
 ### Changed
 

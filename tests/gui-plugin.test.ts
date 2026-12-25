@@ -1136,6 +1136,85 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     ]);
   });
 
+  it("gives every control a name for screen readers", async () => {
+    const alpha = agent("agent-alpha", "Alpha");
+    alpha.preset = "custom";
+    alpha.routines = [entry()];
+    const host = setupFakeHost({ agents: [alpha], rpc: { get: () => alpha, getTeamBoard: () => ({ board: "" }) } });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const nodes = () => collect(host.panels[0].render(host.view, host.props));
+    const seen = new Set<string>();
+    const check = (where: string, tree = nodes()) => {
+      for (const node of tree) {
+        const props = node.type === "text" ? {} : (node.args?.[0] ?? {});
+        const isControl = ["field", "select", "switch", "checkbox", "button", "iconButton"].includes(node.type) || !!props.onPress;
+        if (!isControl) continue;
+        seen.add(node.type);
+        expect(props.label || props.text, `${where}: ${node.type} ${JSON.stringify(props).slice(0, 120)}`).toBeTruthy();
+      }
+    };
+    const press = async (label: string) => {
+      findButton(host, label).onPress();
+      await flushPromises();
+    };
+    check("agents");
+    await press("Neuer Agent");
+    check("templates");
+    await press("Zurück");
+    await press("Details");
+    check("agent");
+    const names = nodes().map((node) => node.args?.[0]?.label ?? "");
+    expect(names.filter((name) => /^(Farbe|Avatar|Emoji).*, ausgewählt$/.test(name))).toHaveLength(2);
+    // The host names a text field after its placeholder, so each one needs a group with its name.
+    const groups = nodes().filter((node) => node.args?.[0]?.role === "group");
+    for (const field of nodes().filter((node) => node.type === "field" && !node.args[0].mono && node.args[0].label !== "Memory")) {
+      expect(groups.some((group) => group.args[0].label === field.args[0].label && collect(group.args[1]).some((node) => node.args[0].editor === field.args[0].editor)), field.args[0].label).toBe(true);
+    }
+    check("skill", collect(host.dialogs.find((item: any) => item.id === "skill-editor").render()));
+    await press("Routine hinzufügen");
+    for (const value of ["custom-every", "files", "custom-cron"]) {
+      nodes().find((node) => node.type === "select")!.args[0].onChange({ value });
+      check(`routine ${value}`);
+    }
+    await press("Abbrechen");
+    await press("Zurück");
+    nodes().find((node) => node.type === "tabs")!.args[0].onChange({ value: "teams" });
+    check("teams");
+    await press("Team Alpha-Team bearbeiten");
+    check("team");
+    await press("Zurück");
+    nodes().find((node) => node.type === "tabs")!.args[0].onChange({ value: "control" });
+    check("control");
+    await press("Integrationen");
+    check("integrations");
+    expect([...seen]).toEqual(expect.arrayContaining(["field", "select", "switch", "checkbox", "button", "iconButton", "frame", "box"]));
+  });
+
+  it("sends the keyboard back to the card a view was opened from", async () => {
+    const host = setupFakeHost({ rpc: { getTeamBoard: () => ({ board: "" }) } });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const nodes = () => collect(host.panels[0].render(host.view, host.props));
+    const keys = () => nodes().map((node) => node.args?.[0]?.key).filter(Boolean);
+    for (const [tab, open] of [["agents", "Details"], ["teams", "Team Alpha-Team bearbeiten"]] as const) {
+      for (const leave of ["Zurück", "Abbrechen"]) {
+        nodes().find((node) => node.type === "tabs")!.args[0].onChange({ value: tab });
+        findButton(host, open).onPress();
+        await flushPromises();
+        // Without a key of its own the host ignores where the button points.
+        for (const label of ["Zurück", "Abbrechen", "Speichern"]) expect(findButton(host, label)).toMatchObject({ key: expect.any(String), focusReturn: expect.any(String) });
+        const { focusReturn, onPress } = findButton(host, leave);
+        onPress();
+        await flushPromises();
+        expect(keys()).toContain(focusReturn);
+        expect(findButton(host, open).key).toBe(focusReturn);
+      }
+    }
+  });
+
   it("saves damaged data files unchanged when loading fails", async () => {
     const gui = await loadGui();
     const saved: Array<{ name: string; content: any }> = [];
