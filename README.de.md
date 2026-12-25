@@ -121,6 +121,10 @@ Presets:
 - Klick auf ein Team öffnet den Team-Chat (Session mit dem Lead); der Blitz-Button startet einen Lauf mit dem Teamziel
 - Während eines Team-Laufs werden „Fertig“-Benachrichtigungen der Mitglieder unterdrückt; nur das finale Team-Ergebnis meldet sich
 
+### Integrationen
+
+Das MCP-Symbol über der Liste öffnet **Integrationen**. Dort stehen die MCP-Server des aktuellen Ordners und die verbundenen Dienste, jeweils mit Status und bei Problemen mit der Fehlermeldung. Das Plugin liest nur Namen und Zustände, Zugangsdaten bleiben in OpenCode. Von nicht verbundenen Diensten steht dort nur die Anzahl, weil OpenCode auch alle Modellanbieter dazu zählt. Verbinden und pro Agent auswählen geht hier noch nicht.
+
 ### Zentrale
 
 **Braucht dich** listet offene Freigaben und Fragen von Agenten, Teams, Teammitgliedern und deren Subagenten. Du siehst den Ordner und alles, was zur Anfrage gehört (was der Agent dem Werkzeug übergeben hat, wofür OpenCode anfragt, jede Dateiänderung), und kannst einmal erlauben, immer erlauben oder ablehnen, ohne den Chat zu öffnen. Lässt sich etwas nicht vollständig anzeigen, kannst du dort nur ablehnen und erlaubst es im Chat. Fragen beantwortest du im Chat. „Immer“ speichert OpenCode für das ganze Projekt. Es gilt dort also auch für andere Agenten, und die Regel ist oft breiter als der einzelne Befehl (z. B. `touch *`). Ablehnen beendet meist den Lauf.

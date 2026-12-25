@@ -2384,3 +2384,102 @@ describe("several routines", () => {
     expect(findButton(w.host, "Team-Board speichern").disabled).toBe(false);
   });
 });
+
+describe("integrations", () => {
+  const texts = (host: any): string[] =>
+    collect(host.panels[0].render(host.view, host.props)).flatMap((node) => (node.type === "text" ? [node.args[0]] : node.type === "badge" ? [node.args[0].text] : []));
+  const view = {
+    servers: [
+      { name: "wetter", title: "Wetterdienst", status: "connected", error: null, accounts: [] },
+      { name: "defekt", title: null, status: "failed", error: "Verbindung geschlossen", accounts: [] },
+    ],
+    serversError: null,
+    services: [{ id: "openai", name: "OpenAI", accounts: [{ label: "Privat", kind: "oauth", problem: "abgelaufen" }], problem: null }],
+    servicesError: null,
+    available: 340,
+  };
+
+  async function open(answer: () => any) {
+    installTaskStub();
+    const gui = await loadGui();
+    const inputs: any[] = [];
+    const host = setupFakeHost({ rpc: { listIntegrations: (input: any) => (inputs.push(input), answer()) } });
+    gui.setup(host.ctx);
+    await flushPromises();
+    expect(inputs).toEqual([]);
+    findButton(host, "Integrationen").onPress();
+    return { host, inputs };
+  }
+
+  it("shows servers and services with their state", async () => {
+    const { host, inputs } = await open(() => view);
+    expect(texts(host)).toContain("Integrationen werden geladen …");
+    await flushPromises();
+    expect(inputs).toHaveLength(1);
+    const shown = texts(host);
+    for (const text of ["wetter", "Wetterdienst", "Verbunden", "defekt", "Fehler", "Verbindung geschlossen", "OpenAI", "Angemeldet · Privat", "Anmeldung nötig", "abgelaufen"]) expect(shown).toContain(text);
+    expect(shown.some((text) => text.startsWith("OpenCode kennt 340 weitere Dienste"))).toBe(true);
+    findButton(host, "Zurück").onPress();
+    expect(texts(host)).not.toContain("wetter");
+  });
+
+  it("says when nothing is there, and keeps what is shown when asking again fails", async () => {
+    let answer: () => any = () => ({ ...view, servers: [], services: [], available: 0 });
+    const { host } = await open(() => answer());
+    await flushPromises();
+    for (const text of ["In diesem Ordner sind keine MCP-Server eingerichtet.", "Es sind keine Dienste verbunden."]) expect(texts(host)).toContain(text);
+    answer = () => ({ ...view, servers: [], serversError: "weg" });
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    expect(texts(host)).toContain("Die MCP-Server konnten nicht geladen werden: weg");
+    expect(texts(host)).not.toContain("In diesem Ordner sind keine MCP-Server eingerichtet.");
+    answer = () => {
+      throw new Error("kaputt");
+    };
+    findButton(host, "Aktualisieren").onPress();
+    await flushPromises();
+    expect(texts(host)).toContain("OpenAI");
+    expect(texts(host)).toContain("Die Integrationen konnten nicht geladen werden: kaputt");
+  });
+
+  it("never shows another folder than the one of the panel (K206)", async () => {
+    const answers: Record<string, (value: any) => void> = {};
+    const order = ["eins", "zwei"];
+    const { host, inputs } = await open(() => new Promise((resolve) => (answers[order.shift()!] = resolve)));
+    await flushPromises();
+    host.props.directory = "/zwei";
+    expect(texts(host)).toContain("Integrationen werden geladen …");
+    await flushPromises();
+    expect(inputs.map((input) => input.directory).at(-1)).toBe("/zwei");
+    answers.eins!(view);
+    await flushPromises();
+    expect(texts(host)).not.toContain("wetter");
+    answers.zwei!({ ...view, servers: [{ ...view.servers[0], name: "anderer" }] });
+    await flushPromises();
+    expect(texts(host)).toContain("anderer");
+    expect(texts(host)).not.toContain("wetter");
+    expect(inputs).toHaveLength(2);
+  });
+
+  it("asks only for the folder on screen, and again after coming back (K208)", async () => {
+    const { host, inputs } = await open(() => view);
+    const first = inputs[0].directory;
+    await flushPromises();
+    host.props.directory = "/zwei";
+    texts(host);
+    await flushPromises();
+    const waits: Array<() => void> = [];
+    (globalThis as any).task.wait = () => new Promise<void>((resolve) => waits.push(resolve));
+    host.emitEvent("mcp.status.changed", { type: "mcp.status.changed", serverId: "local", data: { server: "wetter" } });
+    for (const go of waits.splice(0)) go();
+    await flushPromises();
+    expect(inputs.map((input) => input.directory)).toEqual([first, "/zwei", "/zwei"]);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    host.props.directory = first;
+    texts(host);
+    await flushPromises();
+    expect(inputs.at(-1).directory).toBe(first);
+    expect(inputs).toHaveLength(4);
+    now.mockRestore();
+  });
+});

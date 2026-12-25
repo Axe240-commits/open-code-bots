@@ -112,11 +112,13 @@ describe("file triggers", () => {
   });
 
   it("ignores folders, old reports and what happened during a run of its own", async () => {
-    const { w } = await setUp();
+    const { w, set } = await setUp();
+    await fs.writeFile(path.join(w.directory, "alt"), "x");
+    await sleep(30);
+    // Watched only from now on.
+    await set("r", w.directory, ["*"]);
     await fs.mkdir(path.join(w.directory, "neu"));
     w.report("neu");
-    await fs.writeFile(path.join(w.directory, "alt"), "x");
-    await fs.utimes(path.join(w.directory, "alt"), 1, 1);
     w.runs = [{ started: Date.now() - 1, ended: null }];
     await w.write("selbst");
     // The run is over, but the system reports the change only now.
@@ -136,20 +138,20 @@ describe("file triggers", () => {
   });
 
   it("keeps changes from before a run until it is over", async () => {
-    const { w } = await setUp();
+    const { w } = await setUp({ quiet: 100, patience: 1_000 });
     await w.write("a");
     await w.write("beide");
-    await sleep(5);
+    await sleep(30);
     const started = Date.now();
     w.isBusy = true;
     // Noticed before the run is recorded, as when the chat is slow to read (K199).
     await w.write("selbst");
     await w.write("beide");
-    await sleep(80);
+    await sleep(200);
     expect(w.fired).toEqual([]);
     w.runs = [{ started, ended: Date.now() }];
     w.isBusy = false;
-    await sleep(60);
+    await sleep(250);
     expect(w.fired).toEqual([["a", "beide"]]);
   });
 
@@ -158,6 +160,19 @@ describe("file triggers", () => {
     const started = Date.now() - 1;
     await w.write("selbst");
     w.runs = [{ started, ended: Date.now() }];
+    await sleep(80);
+    expect(w.fired).toEqual([]);
+  });
+
+  it("recognizes its own change although the clock of the file system lags behind", async () => {
+    const { w } = await setUp();
+    const started = Date.now() + 20;
+    const { lstat } = fs;
+    const spy = vi.spyOn(fs, "lstat").mockImplementation((async (file: string) => Object.assign(await lstat(file), { ctimeMs: started - 4 })) as any);
+    cleanups.push(() => spy.mockRestore());
+    w.runs = [{ started, ended: null }];
+    await w.write("selbst");
+    w.runs = [{ started, ended: started + 10 }];
     await sleep(80);
     expect(w.fired).toEqual([]);
   });

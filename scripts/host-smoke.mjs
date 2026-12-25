@@ -69,11 +69,29 @@ const llm = http.createServer((req, res) => {
   });
 });
 await new Promise((resolve) => llm.listen(0, "127.0.0.1", resolve));
+// Kleiner MCP-Server mit einem Werkzeug; der zweite in der Konfiguration stürzt sofort ab.
+await fs.writeFile(
+  path.join(root, "mcp.mjs"),
+  `import readline from "node:readline";
+const results = {
+  initialize: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "probe", title: "Probe-Server", version: "1" } },
+  "tools/list": { tools: [{ name: "ping", description: "Antwortet", inputSchema: { type: "object", properties: {} } }] },
+  "tools/call": { content: [{ type: "text", text: "PONG" }] },
+};
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  const answer = results[method] ? { result: results[method] } : { error: { code: -32601, message: "unbekannt" } };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...answer }) + "\\n");
+});
+`,
+);
 await fs.writeFile(
   path.join(dir("config"), "opencode/opencode.json"),
   JSON.stringify({
     model: "ersatz/m",
     agents: { fragend: { mode: "subagent", description: "Fragt vor jedem Befehl", permissions: [{ action: "shell", resource: "*", effect: "ask" }] } },
+    mcp: { servers: { probe: { type: "local", command: ["node", path.join(root, "mcp.mjs")] }, defekt: { type: "local", command: ["node", "-e", "process.exit(1)"] }, aus: { type: "local", command: ["node", "x"], disabled: true } } },
     providers: {
       ersatz: {
         package: "@opencode/ai/providers/openai-compatible",
@@ -390,6 +408,21 @@ try {
     assert.equal(await sessionExists(bot.sessionID), false);
     const list = await rpc("list");
     assert.deepEqual([list.agents, list.teams, list.repairs ?? []], [[], [], []]);
+  });
+
+  await step("Integrationen: MCP-Server und Dienste mit Status, je Ordner", async () => {
+    let view;
+    const until = Date.now() + 20_000;
+    do view = await rpc("listIntegrations");
+    while (view.servers.some((item) => item.status === "pending") && Date.now() < until && (await new Promise((resolve) => setTimeout(resolve, 200)), true));
+    assert.deepEqual([view.serversError, view.servicesError], [null, null]);
+    assert.deepEqual(view.servers.map((item) => [item.name, item.title, item.status]), [["aus", null, "disabled"], ["defekt", null, "failed"], ["probe", "Probe-Server", "connected"]]);
+    assert.ok(view.servers[1].error);
+    assert.ok(view.available > 0);
+    const other = dir("eigener-mcp");
+    await fs.mkdir(other);
+    await fs.writeFile(path.join(other, "opencode.json"), JSON.stringify({ mcp: { servers: { nurhier: { type: "local", command: ["node", "x"], disabled: true } } } }));
+    assert.ok((await rpc("listIntegrations", { directory: other })).servers.some((item) => item.name === "nurhier"));
   });
 
   const runsOf = async (agentId) => {

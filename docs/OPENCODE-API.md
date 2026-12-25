@@ -70,8 +70,9 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 
 ## Integrationen und MCP (Goal 5)
 
-- `GET /api/mcp` nennt je Server den Status `connected`, `pending`, `disabled`, `failed` oder `needs_auth`. Am Server gelesen.
-- `GET /api/integration` listet auch alle Modellanbieter (am Server gelesen: 341 Einträge). Die Ansicht braucht einen Filter, etwa auf verbundene und von MCP-Servern genutzte Einträge.
+- `GET /api/mcp` nennt je Server den Status `connected`, `pending`, `disabled`, `failed` oder `needs_auth`. Bei `failed` und `needs_auth` steht ein `error` dabei. Entfernte Server mit OAuth tragen eine `integrationID`. Die Liste gilt je Ordner; `ctx.mcp.list({ location: { directory } })` fragt einen anderen ab (gemessen). Direkt nach dem ersten Öffnen eines Ordners ist sie kurz leer, ohne `pending`; das Plugin fragt dann nach einer Sekunde noch einmal.
+- `GET /api/integration` listet auch alle Modellanbieter (am Server gelesen: 341 Einträge). Ein Merkmal für Modellanbieter gibt es nicht; die Ansicht zeigt deshalb verbundene Einträge und nennt von den übrigen nur die Zahl. Einträge von MCP-Servern haben `metadata.source: "mcp"`.
+- **Einen MCP-Server für einen Agenten sperren** (gemessen): `{ action: "<server>_*", resource: "*", effect: "deny" }` in den Regeln des Agenten; im Servernamen wird alles außer Buchstaben, Ziffern, `_` und `-` zu `_`. Der Agent sieht die Werkzeuge dann auch in Code Mode nicht, ein Aufruf endet mit „Unknown tool“ und erreicht den Server nicht. Ressourcen sind eigene Aktionen: `opencode_read_mcp_resource` mit `<server>:*` und `opencode_list_mcp_resources` mit `<server>`, dort mit dem ursprünglichen Namen. Beides wurde mit „Permission denied“ abgelehnt; geprüft mit nur einem verbundenen Server.
 - Zugangsdaten bleiben in OpenCode. `ctx.integration.connection.resolve` kann sie im Klartext liefern und wird von diesem Plugin nicht verwendet.
 
 ## Offen, vor der Nutzung zu testen
