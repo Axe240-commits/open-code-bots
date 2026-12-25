@@ -11,9 +11,9 @@ Messages of the plugin are quoted as they appear in an English interface; `…` 
 There is no **Agents** button in the title bar.
 
 1. In OpenCode, open **Settings → Extensions → Plugins**. The plugin must be listed and switched on. After an update OpenCode may ask again for permission.
-2. If it is not listed, check that `~/.config/opencode/plugins/agent-sidebar` points to the folder of this repository and that `npm ci` has been run there.
+2. If it is not listed, run `opencode plugin list` in the terminal, twice with a few seconds in between: right after a start it finds nothing. If the plugin is missing both times, [install it again](../README.md#installation). If you use a clone instead, check that `~/.config/opencode/plugins/agent-sidebar` points to the folder of this repository and that `npm ci` has been run there.
 3. Restart completely.
-4. If it is still missing, enter the full path of that link under `plugins` in `~/.config/opencode/opencode.jsonc`, for example `"plugins": ["/Users/you/.config/opencode/plugins/agent-sidebar"]`, and restart completely again.
+4. If a clone is still missing, enter the full path of that link under `plugins` in `~/.config/opencode/opencode.jsonc`, for example `"plugins": ["/Users/you/.config/opencode/plugins/agent-sidebar"]`, and restart completely again.
 
 ## The agents are locked
 
@@ -31,7 +31,7 @@ Restart completely. The plugin has not overwritten anything. In future, change t
 
 > … was written by a newer version of this plugin (data version …, supported up to …). Nothing was changed. Please update the plugin.
 
-An older version of the plugin is installed than the one you used before. Run `git pull` and `npm ci` in its folder, then restart completely.
+An older version of the plugin is installed than the one you used before. Run `opencode plugin update`, or `git pull` and `npm ci` in the folder of a clone, then restart completely.
 
 > The agent data could not be loaded: …
 

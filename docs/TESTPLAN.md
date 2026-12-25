@@ -8,6 +8,7 @@ Stand: 25.12.2026, OpenCode 2.6.7. Drei Stufen: **automatisch** (läuft bei jede
 | --- | --- | --- | --- |
 | Vitest (`npm test`) | bei jedem PR | bei jedem PR | **155 von 1124 Tests scheitern** |
 | Host-Test (`npm run test:host`) | vor Änderungen am Server | nicht geprüft | nicht geprüft |
+| Paket: installieren, aktualisieren, zurück (`npm run test:package`) | von Hand gestartet | nicht geprüft | nicht geprüft |
 | Weboberfläche im Browser | einzelne Abläufe | nicht geprüft | nicht geprüft |
 | Desktop-App | Agenten in Benutzung, kein vollständiger Durchgang | nicht geprüft | nicht geprüft |
 | Dauerbetrieb (`scripts/always-on.mjs`) | mit launchd, ohne echten Neustart des Rechners | nur die Units mit `systemd-analyze` | nicht vorhanden |
@@ -18,7 +19,7 @@ Stand: 25.12.2026, OpenCode 2.6.7. Drei Stufen: **automatisch** (läuft bei jede
 
 Vor einer Veröffentlichung einmal je unterstütztem System, mit einer Sicherung der eigenen Daten. Jeder Schritt nennt, was zu sehen sein muss.
 
-1. **Installieren** nach der README, ohne Eintrag unter `plugins`: Der Knopf **Agents** erscheint nach der Erlaubnis.
+1. **Installieren** nach der README mit `opencode plugin add`: Der Knopf **Agents** erscheint nach der Erlaubnis.
 2. **Erster Agent** nach `docs/GUIDE.de.md`: Der Agent antwortet in seinem Chat.
 3. **Freigabe:** Ein Agent mit „Ausgewogen“ soll eine Datei anlegen. Die Anfrage steht unter **Braucht dich**; nach **Einmal erlauben** entsteht die Datei, nach **Ablehnen** nicht.
 4. **Routinen:** Eine mit Intervall läuft, **Pausieren** und **Fortsetzen** wirken. Eine mit Dateiauslöser läuft nach einer Änderung, **Ausschalten** und **Einschalten** wirken.
@@ -29,6 +30,6 @@ Vor einer Veröffentlichung einmal je unterstütztem System, mit einer Sicherung
 9. **Neustart** von OpenCode während eines Laufs: Danach ist der Lauf als abgebrochen vermerkt, nichts ist doppelt oder gesperrt.
 10. **Nur Tastatur:** Schritt 2 ohne Maus.
 11. **Sprache** auf Englisch stellen und einen Agenten aus einer Vorlage neu anlegen: Oberfläche, Meldungen und Vorlage sind englisch. Bereits gespeicherte Texte bleiben deutsch, ebenso die in der README genannten Ausnahmen (interne Anweisungen, Standardaufträge, Namen der Automationen).
-12. **Update und zurück:** Eine Version aktualisieren und wieder zurückgehen (`docs/DEPLOYMENT.md`), die Agenten bleiben.
+12. **Update und zurück:** Eine Version aktualisieren und wieder zurückgehen (README), die Agenten bleiben.
 
 Ergebnisse gehören mit Datum, System und Version in `STATUS.md`. Bisher ist kein vollständiger Durchgang gemacht.

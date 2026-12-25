@@ -1,12 +1,13 @@
 # Deployment & Merge-Weg
 
-Stand: 23.12.2026
+Stand: 25.12.2026
 
 ## Betriebsmodell
 
-Das Plugin ist **lokal-first** und wird nicht als Server oder npm-Paket ausgeliefert:
+Das Plugin ist **lokal-first** und wird nicht als Server und nicht über npm ausgeliefert:
 
-- **Code:** `~/Projekte/open-code-bots` (Git-Repo), erreichbar über den Symlink `~/.config/opencode/plugins/agent-sidebar`
+- **Code bei Nutzern:** Paket aus GitHub, von OpenCode in seinem Cache-Ordner abgelegt
+- **Code bei der Entwicklung:** `~/Projekte/open-code-bots` (Git-Repo), erreichbar über den Symlink `~/.config/opencode/plugins/agent-sidebar`
 - **Daten:** `~/.config/opencode/agent-sidebar/` (bleiben bei Updates/Rollbacks erhalten)
 - **OpenCode-Konfiguration:** kein Eintrag nötig (mit Server und Weboberfläche geprüft, nicht in der Desktop-App); OpenCode findet das Plugin im Ordner `plugins`
 - **GUI:** Psychoscript-GUI unter `gui/` (Manifest `plugin.toml`, `entry = "gui/init.ts"`) mit eigenen Icons unter `icons/`; OpenCode Desktop lädt die Quellen direkt (Zero-Build, kein `.cjs`-Bundle). `package.json` exportiert `./gui-experimental` → `./plugin.toml` und `.` → `./src/index.ts`.
@@ -47,43 +48,17 @@ Nach dem Initial-Push wird für `main` ein Ruleset empfohlen/gesetzt:
 - Status-Check `quality` erforderlich
 - Force-Push und Branch-Löschung blockiert
 
-## Erstinstallation / Update / Rollback
+## Installation, Update und Rollback
 
-### Update auf einem Rechner
+Nutzer installieren mit `opencode plugin add github:Axe240-commits/open-code-bots`; die Schritte stehen in der README. Es gibt bewusst keinen eigenen Installer und kein eigenes Auto-Update: OpenCode 2.6.7 bringt `plugin add`, `check`, `update` und `remove` mit.
 
-```bash
-cd ~/Projekte/open-code-bots
-git pull --ff-only
-npm ci
-npm run check
-```
+**Gemessen am isolierten Host** (`npm run test:package`): Ohne Stand folgt das Plugin `main`; `check` meldet einen neueren Commit, `update` spielt ihn ein. Mit `#<commit>` oder Tag bleibt es dort, auch bei `update`. Die Agenten bleiben jedes Mal erhalten. Die Oberfläche lädt aus dem Paket (im Browser geprüft, nicht in der Desktop-App). Zeigt zugleich noch die Verknüpfung eines Klons in den Ordner `plugins`, meldete `check` einen Fehler; daher nur einen Weg nutzen.
 
-Danach in OpenCode Desktop: **Einstellungen → Extensions → Plugins → Reload** (oder App neu starten). Daten und Sessions bleiben erhalten.
+**Folge:** Jeder Merge nach `main` ist für Nutzer das nächste Update. Vor einem Merge, der Server, Manifest oder Paketaufbau ändert, `npm run test:package` ausführen; der Test nimmt den letzten Commit, nicht uncommittete Änderungen.
 
-### Erstinstallation (anderer Rechner)
+**Eigener Klon:** `git pull --ff-only`, `npm ci`, `npm run check`, dann OpenCode vollständig neu starten. Zurück: `git checkout <commit>` und `npm ci`. Vor beidem den Datenordner sichern, während OpenCode beendet ist; ältere Versionen lassen Daten einer neueren unverändert, zeigen sie aber eventuell nicht (`docs/DATA-FORMAT.md`).
 
-```bash
-git clone https://github.com/Axe240-commits/open-code-bots.git ~/Projekte/open-code-bots
-cd ~/Projekte/open-code-bots
-npm ci
-npm run check
-mkdir -p ~/.config/opencode/plugins
-ln -s ~/Projekte/open-code-bots ~/.config/opencode/plugins/agent-sidebar
-# Ohne Eintrag in opencode.jsonc geprüft mit Server und Weboberfläche, nicht in der Desktop-App (siehe TROUBLESHOOTING.de.md).
-```
-
-Plugin neu laden; der Tab **Agents** erscheint in der Seitenleiste.
-
-### Rollback
-
-```bash
-cd ~/Projekte/open-code-bots
-git checkout <letzter-guter-commit-oder-tag>
-npm ci
-npm run check
-```
-
-Plugin in OpenCode Desktop unter **Einstellungen → Extensions → Plugins → Reload** neu laden. Daten bleiben unberührt; bei Schema-Änderungen später (Phase 0) vorher Backup von `~/.config/opencode/agent-sidebar/` machen.
+**Code-Signing und Notarisierung** betreffen bei Apple ausführbare Mach-O-Programme, Disk-Images und Installer-Pakete ([Apple](https://developer.apple.com/documentation/security/notarizing-macOS-software-before-distribution), [Erläuterung](https://developer.apple.com/forums/thread/710738)). Dieses Plugin besteht aus TypeScript-Quellen, die OpenCode lädt; hier gibt es nichts zu signieren oder zu notarisieren. Die Herkunft sichern HTTPS und der Commit. Ein eigenes App-Paket oder ein `.pkg` würde beides nötig machen.
 
 ## Dauerbetrieb und Handy
 

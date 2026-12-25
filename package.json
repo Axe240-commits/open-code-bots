@@ -25,6 +25,7 @@
     "test": "vitest run",
     "check": "npm run lint && npm run typecheck && npm test",
     "test:host": "node scripts/host-smoke.mjs",
+    "test:package": "node scripts/package-smoke.mjs",
     "check:whitespace": "node scripts/check-staged-whitespace.mjs"
   },
   "description": "Local agents and teams sidebar for OpenCode Desktop – bots, skills, memory, routines and teams.",
