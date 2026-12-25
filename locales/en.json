@@ -1,6 +1,6 @@
 {
   "(ID is assigned automatically)": "(ID is assigned automatically)",
-  "1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change any files.": "1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change any files.",
+  "1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change your files.": "1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change your files.",
   "2. Save it. You can leave everything as it is and change it later.": "2. Save it. You can leave everything as it is and change it later.",
   "3. Open its chat and ask it something.": "3. Open its chat and ask it something.",
   "API key": "API key",
@@ -487,7 +487,7 @@
   "{{name}} – the old history is kept.": "{{name}} – the old history is kept.",
   "{{name}}, chosen": "{{name}}, chosen",
   "{{read}} read, {{write}} written": "{{read}} read, {{write}} written",
-  "“{{name}}” answers questions with sources from the web and cannot change any files. Its chat opens right away, with all agents next to it.": "“{{name}}” answers questions with sources from the web and cannot change any files. Its chat opens right away, with all agents next to it.",
+  "“{{name}}” answers questions with sources from the web and cannot change your files. Its chat opens right away, with all agents next to it.": "“{{name}}” answers questions with sources from the web and cannot change your files. Its chat opens right away, with all agents next to it.",
   "👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log.": "👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log.",
   "🛡️ These still ask first: file access outside the working folder, reading and searching protected files (.env, keys), and known risky shell commands (e.g. rm, sudo, git push, git reset --hard, npm publish). This is not complete protection: other shell commands run without asking, even if they read secrets (e.g. cat .env) or have outside effects.": "🛡️ These still ask first: file access outside the working folder, reading and searching protected files (.env, keys), and known risky shell commands (e.g. rm, sudo, git push, git reset --hard, npm publish). This is not complete protection: other shell commands run without asking, even if they read secrets (e.g. cat .env) or have outside effects."
 }

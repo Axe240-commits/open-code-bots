@@ -1243,6 +1243,39 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(host.rpcCalls.filter((call) => call.method === "save")).toHaveLength(1);
   });
 
+  it("creates nothing when another window was faster", async () => {
+    const host = setupFakeHost({
+      agents: [],
+      teams: [],
+      confirm: async () => {
+        host.data.agents = [agent("agent-other", "Schneller")];
+        return true;
+      },
+      select: async () => null,
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.titlebar[0].run();
+    await flushPromises(8);
+    expect(host.rpcCalls.filter((call) => call.method === "save")).toEqual([]);
+    expect(host.dialogCalls.some((call: any) => call.method === "SelectAsync")).toBe(true);
+  });
+
+  it("saves a new agent once on a double click", async () => {
+    const host = setupFakeHost({ agents: [], teams: [] });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    findButton(host, "Mit „Recherche-Bote“ anfangen").onPress();
+    await flushPromises();
+    const save = findButton(host, "Speichern");
+    save.onPress();
+    save.onPress();
+    await flushPromises(8);
+    expect(host.rpcCalls.filter((call) => call.method === "save")).toHaveLength(1);
+  });
+
   it("shows the first steps only to those who need them", async () => {
     const fresh = (id: string) => ({ ...agent(id, id), sessionID: null });
     const model = { providerID: "p", id: "m", name: "M", variants: [] };

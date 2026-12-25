@@ -1031,6 +1031,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function saveDraft() {
+    if (state.saving) return;
     void (async () => {
       const current = readAgentDraft();
       if (!current) return;
@@ -1292,11 +1293,13 @@ export default plugin.defineWindow((ctx) => {
       const first = firstTemplate();
       const confirmed = await Dialog.ConfirmAsync({
         title: t("Create your first agent?"),
-        body: [t("“{{name}}” answers questions with sources from the web and cannot change any files. Its chat opens right away, with all agents next to it.", { name: first.name }), noModel()].filter(Boolean).join("\n\n"),
+        body: [t("“{{name}}” answers questions with sources from the web and cannot change your files. Its chat opens right away, with all agents next to it.", { name: first.name }), noModel()].filter(Boolean).join("\n\n"),
         confirmLabel: t("Create and open chat"),
       });
-      // Another window may have created one in the meantime.
-      if (!confirmed || state.agents.length > 0) return;
+      if (!confirmed) return;
+      // Another window may have created one in the meantime, or an earlier answer got lost.
+      await refresh(false);
+      if (!state.loaded || state.agents.length > 0) return openWithoutChat();
       await withBusy("first-agent", async () => {
         const saved = await rpcCall<AgentView>("save", { input: { ...clone(first.agent), directory: baseDirectory() || null }, routines: [] });
         // Known before its chat opens: if that fails, the next click must not create a second one.
@@ -2101,7 +2104,7 @@ export default plugin.defineWindow((ctx) => {
         ui.text("🧩", { size: 32 }),
         ui.text(t("Your first agent in three steps"), { role: "heading", weight: "semibold", size: 14 }),
         ui.col({ gap: 6 }, [
-          step(t("1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change any files.", { name: first.name })),
+          step(t("1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change your files.", { name: first.name })),
           step(t("2. Save it. You can leave everything as it is and change it later.")),
           step(t("3. Open its chat and ask it something.")),
         ]),

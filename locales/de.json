@@ -1,6 +1,6 @@
 {
   "(ID is assigned automatically)": "(ID wird automatisch vergeben)",
-  "1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change any files.": "1. Wähle eine Vorlage. „{{name}}“ beantwortet Fragen mit Quellen aus dem Web und kann keine Dateien ändern.",
+  "1. Choose a template. “{{name}}” answers questions with sources from the web and cannot change your files.": "1. Wähle eine Vorlage. „{{name}}“ beantwortet Fragen mit Quellen aus dem Web und kann deine Dateien nicht ändern.",
   "2. Save it. You can leave everything as it is and change it later.": "2. Speichere ihn. Du kannst alles so lassen und später ändern.",
   "3. Open its chat and ask it something.": "3. Öffne seinen Chat und frag ihn etwas.",
   "API key": "API-Schlüssel",
@@ -487,7 +487,7 @@
   "{{name}} – the old history is kept.": "{{name}} – der alte Verlauf bleibt erhalten.",
   "{{name}}, chosen": "{{name}}, ausgewählt",
   "{{read}} read, {{write}} written": "{{read}} gelesen, {{write}} geschrieben",
-  "“{{name}}” answers questions with sources from the web and cannot change any files. Its chat opens right away, with all agents next to it.": "„{{name}}“ beantwortet Fragen mit Quellen aus dem Web und kann keine Dateien ändern. Sein Chat öffnet sich gleich, daneben die Agentenliste.",
+  "“{{name}}” answers questions with sources from the web and cannot change your files. Its chat opens right away, with all agents next to it.": "„{{name}}“ beantwortet Fragen mit Quellen aus dem Web und kann deine Dateien nicht ändern. Sein Chat öffnet sich gleich, daneben die Agentenliste.",
   "👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log.": "👥 So arbeitet das Team: Der Lead zerlegt die Aufgabe, delegiert Teilaufgaben an die Mitglieder (jede Delegation läuft in einer isolierten temporären Session, die danach aufgeräumt wird), sammelt die Ergebnisse ein und schreibt wichtige Zwischenstände ins gemeinsame Team-Board. Du kannst das Board unten ansehen und bearbeiten. Mitglieder können sich über das Team-Protokoll Nachrichten hinterlassen.",
   "🛡️ These still ask first: file access outside the working folder, reading and searching protected files (.env, keys), and known risky shell commands (e.g. rm, sudo, git push, git reset --hard, npm publish). This is not complete protection: other shell commands run without asking, even if they read secrets (e.g. cat .env) or have outside effects.": "🛡️ Weiterhin nachgefragt wird bei: Dateizugriff außerhalb des Arbeitsordners, Lesen und Durchsuchen geschützter Dateien (.env, Keys) und bekannten riskanten Shell-Befehlen (z. B. rm, sudo, git push, git reset --hard, npm publish). Das ist kein vollständiger Schutz: Andere Shell-Befehle laufen ohne Nachfrage, auch wenn sie Secrets lesen (z. B. cat .env) oder nach außen wirken."
 }
