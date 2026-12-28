@@ -29,6 +29,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Fixed
 
+- Auto-allowed permissions that finish within milliseconds no longer trigger a “needs you” notification
 - A long hint in the team editor was cut off at the right edge
 - After switching an integration or a routine on or off, the keyboard no longer jumps away
 - Damaged routines are reported instead of silently disappearing from the list

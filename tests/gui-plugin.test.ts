@@ -726,21 +726,35 @@ describe("Psychoscript GUI actions (H23/W53/W54/W56)", () => {
       rpc: { listRequests: () => ({ requests: lists.requests, incomplete: false }), listRuns: () => ({ runs: lists.runs, error: unreadable }) },
     });
     installTaskStub();
-    gui.setup(host.ctx);
-    await flushPromises();
-    expect(host.eventSubscriptions.length).toBeGreaterThanOrEqual(3);
-    for (const subscription of host.eventSubscriptions) {
-      expect(subscription.options).toMatchObject({ server: "local" });
-      expect(subscription.options.allServers).toBeUndefined();
-    }
+    const waits: Array<() => void> = [];
+    let clock = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    (globalThis as any).task.wait = (seconds?: number) =>
+      seconds === 2 ? new Promise<number>((resolve) => waits.push(() => resolve(2))) : new Promise(() => undefined);
     const owner = { kind: "agent", agentId: "agent-alpha", teamId: null, name: "Alpha" };
-    const request = (id: string) => ({ ...owner, type: "permission", id, sessionID: "session-kind", subagent: true, directory: "/tmp", action: "shell", resources: ["rm"], save: [], reviewable: true, token: id });
-    for (const id of ["per-1", "per-2"]) {
-      lists.requests = [...lists.requests, request(id)];
-      host.emitEvent("permission.asked", { type: "permission.asked", serverId: "local", data: { id, sessionID: "session-kind", action: "shell", resources: ["rm"] } });
+    try {
+      gui.setup(host.ctx);
       await flushPromises();
+      expect(host.eventSubscriptions.length).toBeGreaterThanOrEqual(3);
+      for (const subscription of host.eventSubscriptions) {
+        expect(subscription.options).toMatchObject({ server: "local" });
+        expect(subscription.options.allServers).toBeUndefined();
+      }
+      const request = (id: string) => ({ ...owner, type: "permission", id, sessionID: "session-kind", subagent: true, directory: "/tmp", action: "shell", resources: ["rm"], save: [], reviewable: true, token: id });
+      for (const id of ["per-1", "per-2"]) {
+        lists.requests = [...lists.requests, request(id)];
+        host.emitEvent("permission.asked", { type: "permission.asked", serverId: "local", data: { id, sessionID: "session-kind", action: "shell", resources: ["rm"] } });
+        await flushPromises();
+      }
+      // Not announced right away: auto-allowed permissions disappear within milliseconds.
+      expect(host.notifications).toEqual([]);
+      clock += 2_000;
+      for (const done of waits.splice(0)) done();
+      await flushPromises();
+      expect(host.notifications).toMatchObject([{ id: "as-request-per-1", server: "local", sessionId: "session-kind" }]);
+    } finally {
+      nowSpy.mockRestore();
     }
-    expect(host.notifications).toMatchObject([{ id: "as-request-per-1", server: "local", sessionId: "session-kind" }]);
     expect(host.notifications[0].body).toContain("In der Zentrale ganz oben unter „Braucht dich“.");
     expect(typeof host.notifications[0].onClick).toBe("function");
     const scrollKey = () => collect(host.panels[0].render(host.view, host.props)).find((node) => node.args?.[0]?.scrollY)?.args[0].key;

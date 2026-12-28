@@ -38,6 +38,8 @@ describe("notices about approvals", () => {
     notices.requests([], true);
     const open = [ask("p1", { subagent: true, sessionID: "ses-kind" }), ask("p2"), ask("p3", { kind: "member", agentId: "bot-b", teamId: "team-1" }), ask("p4", { kind: "team", teamId: "team-1" })];
     notices.requests(open, true);
+    time += 2_000;
+    notices.requests(open, true);
     notices.requests(open, true);
     expect(sent).toEqual([
       { id: "as-request-p1", title: "🤖 A braucht dich", body: "Möchte einen Befehl ausführen: ls\nIn der Zentrale ganz oben unter „Braucht dich“.", sessionId: "ses-kind" },
@@ -48,10 +50,14 @@ describe("notices about approvals", () => {
   it("stays quiet about more approvals while one is open or was just answered, but does not forget them", () => {
     notices.requests([], true);
     notices.requests([ask("p1")], true);
+    time += 2_000;
+    notices.requests([ask("p1")], true);
     time += 500_000;
     notices.requests([ask("p1"), ask("p2")], true);
     expect(ids()).toEqual(["as-request-p1"]);
     notices.requests([], true);
+    notices.requests([ask("p3")], true);
+    time += 2_000;
     notices.requests([ask("p3")], true);
     expect(ids()).toEqual(["as-request-p1", "as-request-p3"]);
     notices.requests([ask("p4")], true);
@@ -66,10 +72,14 @@ describe("notices about approvals", () => {
   it("tells new approvals from earlier ones even if the first list is late or incomplete (W225)", () => {
     notices.asked("ses-a", "p1");
     notices.requests([ask("p0", { agentId: "bot-b" }), ask("p1")], false);
+    time += 2_000;
+    notices.requests([ask("p0", { agentId: "bot-b" }), ask("p1")], false);
     expect(ids()).toEqual(["as-request-p1"]);
     // Only now readable, but without an event: it was there before.
     notices.requests([ask("p0", { agentId: "bot-b" }), ask("p1"), ask("alt", { agentId: "bot-c" })], true);
     expect(ids()).toEqual(["as-request-p1"]);
+    notices.requests([ask("p0", { agentId: "bot-b" }), ask("p2", { agentId: "bot-b" })], true);
+    time += 2_000;
     notices.requests([ask("p0", { agentId: "bot-b" }), ask("p2", { agentId: "bot-b" })], true);
     expect(ids()).toEqual(["as-request-p1", "as-request-p2"]);
   });
@@ -77,6 +87,7 @@ describe("notices about approvals", () => {
   it("announces an approval whose event arrives after the first list (W225)", () => {
     notices.requests([ask("p1")], true);
     notices.asked("ses-a", "p1");
+    time += 2_000;
     notices.requests([ask("p1")], true);
     expect(ids()).toEqual(["as-request-p1"]);
   });
@@ -84,10 +95,24 @@ describe("notices about approvals", () => {
   it("does not repeat a notice when a chat could not be asked for a moment", () => {
     notices.requests([], true);
     notices.requests([ask("p1")], true);
+    time += 2_000;
+    notices.requests([ask("p1")], true);
     time += 500_000;
     notices.requests([], false);
     notices.requests([ask("p1")], true);
     expect(ids()).toEqual(["as-request-p1"]);
+  });
+
+  it("does not announce an approval that disappears right away (auto-allowed)", () => {
+    notices.requests([], true);
+    notices.asked("ses-a", "fast");
+    notices.requests([ask("fast")], true);
+    expect(sent).toEqual([]);
+    time += 50;
+    notices.requests([], true);
+    time += 2_000;
+    notices.requests([], true);
+    expect(sent).toEqual([]);
   });
 });
 
