@@ -741,6 +741,14 @@ describe("Psychoscript GUI actions (H23/W53/W54/W56)", () => {
       await flushPromises();
     }
     expect(host.notifications).toMatchObject([{ id: "as-request-per-1", server: "local", sessionId: "session-kind" }]);
+    expect(host.notifications[0].body).toContain("In der Zentrale ganz oben unter „Braucht dich“.");
+    expect(typeof host.notifications[0].onClick).toBe("function");
+    host.notifications[0].onClick();
+    expect(collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].value).toBe("control");
+    expect(host.dialogCalls).toContainEqual({ method: "OpenPanel", args: ["agents", { sessionId: "session-kind" }] });
+    expect(host.dialogCalls).toContainEqual({ method: "Focus", args: ["request-per-1"] });
+    // Back to agents so the error-badge check below starts from another tab as before.
+    collect(host.panels[0].render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "agents" });
     expect(host.titlebar[0].show().label).toBe("Agents · 2 offen");
     lists.requests = [];
     lists.runs = [{ ...owner, id: "run-1", sessionID: "session-shared", trigger: "chat", started: Date.now(), ended: Date.now(), outcome: "failed", error: "x", usage: null }];

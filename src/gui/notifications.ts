@@ -67,7 +67,7 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
         options.notify({
           id: `as-request-${first.id}`,
           title: team ? t("{{emoji}} Team “{{name}}” needs you", { emoji, name }) : t("{{emoji}} {{name}} needs you", { emoji, name }),
-          body: `${requestTitle(first)}${targets ? `: ${targets}` : ""}`,
+          body: `${requestTitle(first)}${targets ? `: ${targets}` : ""}\n${t("In the control center at the top under “Needs you”.")}`,
           sessionId: first.sessionID,
         });
       }

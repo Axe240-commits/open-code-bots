@@ -378,7 +378,17 @@ export default plugin.defineWindow((ctx) => {
   }
 
   const notices = createNotices({
-    notify: (notice) => Notifications.Notify({ ...notice, server: "local" }),
+    notify: (notice) =>
+      Notifications.Notify({
+        ...notice,
+        server: "local",
+        onClick: () => {
+          switchTab("control");
+          const sessionID = Sessions.Routed()?.id ?? notice.sessionId;
+          if (sessionID) Layout.OpenPanel("agents", { sessionId: sessionID });
+          if (notice.id.startsWith("as-request-")) Layout.Focus(`request-${notice.id.slice("as-request-".length)}`);
+        },
+      }),
     label: (owner) => {
       const team = owner.teamId ? state.teams.find((item) => item.id === owner.teamId) : undefined;
       if (owner.teamId) return { emoji: team?.emoji || "👥", name: team?.name || owner.name || t("Unnamed"), team: true };
