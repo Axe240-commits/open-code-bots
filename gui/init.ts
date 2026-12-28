@@ -377,16 +377,22 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
+  let scrollReset = 0;
+
   const notices = createNotices({
     notify: (notice) =>
       Notifications.Notify({
         ...notice,
         server: "local",
         onClick: () => {
-          switchTab("control");
           const sessionID = Sessions.Routed()?.id ?? notice.sessionId;
           if (sessionID) Layout.OpenPanel("agents", { sessionId: sessionID });
+          // Never discard unsaved input when the user is editing an agent, team or routine (K218).
+          if (state.view.mode === "edit" || state.view.mode === "team-edit" || state.view.mode === "routine") return;
+          if (notice.id.startsWith("as-request-")) scrollReset += 1;
+          switchTab("control");
           if (notice.id.startsWith("as-request-")) Layout.Focus(`request-${notice.id.slice("as-request-".length)}`);
+          else if (notice.id.startsWith("as-fail-")) Layout.Focus(`run-${notice.id.slice("as-fail-".length)}`);
         },
       }),
     label: (owner) => {
@@ -2588,7 +2594,7 @@ export default plugin.defineWindow((ctx) => {
           onChange: (ev: UiEvent) => switchTab(ev.value === "teams" || ev.value === "control" ? ev.value : "agents"),
         }),
       ]),
-      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true }, [
+      ui.col({ key: `list-scroll-${scrollReset}`, w: "full", grow: 1, minH: 0, scrollY: true }, [
         state.repairs.length > 0
           ? ui.box({ w: "full", px: 12, pt: 8 }, [renderRepairs()!])
           : null,
