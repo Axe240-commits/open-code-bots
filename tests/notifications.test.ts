@@ -40,8 +40,8 @@ describe("notices about approvals", () => {
     notices.requests(open, true);
     notices.requests(open, true);
     expect(sent).toEqual([
-      { id: "as-request-p1", title: "🤖 A braucht dich", body: "Möchte einen Befehl ausführen: ls", sessionId: "ses-kind" },
-      { id: "as-request-p3", title: "👥 Team „Team“ braucht dich", body: "Möchte einen Befehl ausführen: ls", sessionId: "ses-a" },
+      { id: "as-request-p1", title: "🤖 A braucht dich", body: "Möchte einen Befehl ausführen: ls\nIn der Zentrale ganz oben unter „Braucht dich“.", sessionId: "ses-kind" },
+      { id: "as-request-p3", title: "👥 Team „Team“ braucht dich", body: "Möchte einen Befehl ausführen: ls\nIn der Zentrale ganz oben unter „Braucht dich“.", sessionId: "ses-a" },
     ]);
   });
 

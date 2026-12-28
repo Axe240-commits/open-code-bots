@@ -23,7 +23,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 ### Changed
 
 - Cards, headings, hints and buttons look the same in every view
-- Notifications are sparing: one per agent or team instead of one per approval
+- Notifications are sparing: one per agent or team instead of one per approval; approval notices say where to answer them and clicking opens the control center
 - Subagents stay within the permissions of the agent that starts them
 - Data files carry a version. Older ones are converted after a backup, and those of a newer version are left alone
 
