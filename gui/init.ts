@@ -389,7 +389,7 @@ export default plugin.defineWindow((ctx) => {
           if (sessionID) Layout.OpenPanel("agents", { sessionId: sessionID });
           // Never discard unsaved input when the user is editing an agent, team or routine (K218).
           if (state.view.mode === "edit" || state.view.mode === "team-edit" || state.view.mode === "routine") return;
-          if (notice.id.startsWith("as-request-")) scrollReset += 1;
+          scrollReset += 1;
           switchTab("control");
           if (notice.id.startsWith("as-request-")) Layout.Focus(`request-${notice.id.slice("as-request-".length)}`);
           else if (notice.id.startsWith("as-fail-")) Layout.Focus(`run-${notice.id.slice("as-fail-".length)}`);
