@@ -1,0 +1,18 @@
+## Review 142 – `e767602` gegen `a9e4c1f` (`fix/ghost-approval-notice`)
+
+**Blocker:**
+- **K219 – Eine zweite dauerhaft wartende Freigabe desselben Agenten/Teams wird dauerhaft nie gemeldet** (`src/gui/notifications.ts:64-67`, `src/gui/notifications.ts:78`)
+  Ablauf: Freigabe `p1` wartet und wird nach 1,5 s gemeldet (`toldRequests` enthält `p1`). Während `p1` offen ist, kommt `p2` desselben Agenten/Teams hinzu. Bei der nächsten Liste greift `reminded` und markiert in Zeile 66 auch `p2` als `told`. Wird `p1` danach beantwortet, entfernt das Aufräumen nur `p1`; `p2` bleibt in `toldRequests`. Jede weitere Liste sieht für `p2` wieder `reminded === true` und überspringt sie. `p2` wartet dauerhaft, bekommt aber nie eine Benachrichtigung (nur der Zähler in der Titelzeile zeigt sie). Dasselbe passiert, wenn `p1` und `p2` zusammen gemeldet werden: Zeile 78 markiert beide als `told`. Fix: Im `reminded`-Zweig keine neuen Anfragen als `told` markieren und beim Melden nur die tatsächlich gemeldete Anfrage (`first`) eintragen; `reminded` verhindert währenddessen ohnehin weitere Meldungen derselben Gruppe. Sobald die erste Anfrage weg ist, kann `p2` nach Ablauf von `QUIET` gemeldet werden. Regressionstest: `p1` melden, `p2` derselben Gruppe hinzufügen, `p1` beantworten, `QUIET` abwarten – `p2` muss gemeldet werden.
+
+**Hinweise:**
+- **H215 – Verpasstes Event verzögert um bis zu 30 s, nicht unendlich** (`gui/init.ts:1838-1848`, `gui/init.ts:3290-3292`): Wird eine Anfrage ohne `permission.asked` erst durch den 30-s-Poll entdeckt, setzt der erste `requests()`-Aufruf `seenRequests` auf „jetzt“, meldet aber noch nicht; der nächste `loadRequests()` kommt erst 30 s später. Die Freigabe wird also gemeldet, aber bis zu ~30 s später als nötig. Falls gewünscht, nach dem ersten Sehen einer noch zu jungen Anfrage einen weiteren Abruf nach `REQUEST_DELAY` einplanen.
+- **H216 – `seenRequests` bleibt bei dauerhaft unvollständigen Listen stehen** (`src/gui/notifications.ts:53-59`, `src/gui/notifications.ts:73`): Das Aufräumen läuft nur bei `complete === true`. Bleibt eine Liste dauerhaft `incomplete` (z. B. ein nicht erreichbarer Chat), bleiben Einträge verschwundener Anfragen in der Map bis zur nächsten vollständigen Antwort. Bei `complete` stimmt das Aufräumen; die Aufbewahrung bei `incomplete` ist für die Zeitstempel sinnvoll, könnte aber alte Einträge (z. B. nach einigen Minuten) verfallen lassen.
+
+**Geprüft:**
+- `npm run check` im Worktree `.worktrees/routinen`: **56 Dateien, 1142 Tests bestanden, 1 übersprungen**; Lint und Typecheck grün.
+- **Geister-Benachrichtigung:** Der 1,5-s-Schutz funktioniert: `asked()` setzt den Startzeitpunkt in `seenRequests`, `requests()` meldet erst ab `REQUEST_DELAY`; die 4-ms-Freigabe verschwindet vorher und wird nicht gemeldet. Tests decken das automatisch erlaubte Verschwinden ab; bestehende Tests wurde um die 2-s-Zeitpunkte ergänzt.
+- **Incomplete-Antworten:** `complete === false` löscht weder `seenRequests` noch `told`/`earlier`/`asked`; ein bereits gesehener Zeitstempel bleibt erhalten, sodass eine dauerhaft wartende Freigabe nach einer unvollständigen Zwischenantwort nicht neu anfängt oder verschwindet.
+- **Mehrere Anfragen desselben Teams:** Genau hier liegt K219; ansonsten bleibt die Gruppierung `groupKey` und die einmalige Wiederholungssperre korrekt.
+- **PR-#38-Fix W300 bestätigt:** `scrollReset` wird jetzt bei jedem Benachrichtigungsklick erhöht (`gui/init.ts:392`), auch bei `as-fail-…`; Test prüft die Schlüsseländerung auch beim Fehler-Klick (`tests/gui-plugin.test.ts:781-784`).
+
+**Ergebnis: Ablehnung.** K219 unterdrückt eine echte, dauerhaft wartende Freigabe; H215/H216 sind kleine Folgepunkte.

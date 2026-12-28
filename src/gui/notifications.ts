@@ -18,6 +18,8 @@ const isLimited = (run: RunInfo) => run.outcome === "interrupted" && !!run.reaso
 const finishedAt = (run: RunInfo) => run.ended ?? run.started;
 /** The kind of an error may be added to a run a little later; the notice waits this long for it. */
 const KIND_DELAY = 10_000;
+/** Auto-allowed permissions vanish within milliseconds; wait briefly so they do not trigger a ghost notice. */
+const REQUEST_DELAY = 1_500;
 
 /**
  * Decides what is worth a notice. It works on the lists of the control center, so it covers subagents and earlier
@@ -30,6 +32,7 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
   /** Waiting since before the start, as far as known. Ends with the first complete list. */
   const earlier = new Set<string>();
   const asked = new Set<string>();
+  const seenRequests = new Map<string, number>();
   let started = false;
   const toldAt = new Map<string, number>();
   /** `settled` is the kind of error the run was decided with; null while that is open. */
@@ -39,28 +42,36 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
   return {
     /** A request that came up just now, so it is new even if the first list already has it. */
     asked(sessionID: string, id: string): void {
-      asked.add(`${sessionID}:${id}`);
-      earlier.delete(`${sessionID}:${id}`);
+      const key = `${sessionID}:${id}`;
+      asked.add(key);
+      earlier.delete(key);
+      if (!seenRequests.has(key)) seenRequests.set(key, now());
     },
     /** One notice per agent or team, not per approval; nothing more while that one is still open. */
     requests(open: OpenRequest[], complete: boolean): void {
       const current = new Set(open.map(requestKey));
+      for (const key of current) if (!seenRequests.has(key)) seenRequests.set(key, now());
       if (!started) for (const key of current) if (!asked.has(key)) earlier.add(key);
       if (complete) {
         started = true;
         for (const keys of [toldRequests, earlier, asked]) for (const key of keys) if (!current.has(key)) keys.delete(key);
+        for (const key of seenRequests.keys()) if (!current.has(key)) seenRequests.delete(key);
       }
       const told = toldRequests;
       const owners = new Map<string, OpenRequest[]>();
       for (const request of open) owners.set(groupKey(request), [...(owners.get(groupKey(request)) ?? []), request]);
       for (const [key, requests] of owners) {
-        const first = requests.find((request) => !told.has(requestKey(request)) && !earlier.has(requestKey(request)));
+        if (requests.some((request) => told.has(requestKey(request)))) continue;
+        const first = requests.find(
+          (request) =>
+            !told.has(requestKey(request)) &&
+            !earlier.has(requestKey(request)) &&
+            now() - (seenRequests.get(requestKey(request)) ?? now()) >= REQUEST_DELAY,
+        );
         if (!first) continue;
-        const reminded = requests.some((request) => told.has(requestKey(request)));
         // Kept as new, so that the notice follows if it is still open later.
-        if (!reminded && now() - (toldAt.get(key) ?? -Infinity) < QUIET) continue;
-        for (const request of requests) told.add(requestKey(request));
-        if (reminded) continue;
+        if (now() - (toldAt.get(key) ?? -Infinity) < QUIET) continue;
+        told.add(requestKey(first));
         toldAt.set(key, now());
         const { emoji, name, team } = options.label(first);
         const targets = first.type === "permission" ? first.resources.slice(0, 3).join(", ") : "";
