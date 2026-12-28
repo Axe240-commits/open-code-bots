@@ -61,11 +61,7 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
       const owners = new Map<string, OpenRequest[]>();
       for (const request of open) owners.set(groupKey(request), [...(owners.get(groupKey(request)) ?? []), request]);
       for (const [key, requests] of owners) {
-        const reminded = requests.some((request) => told.has(requestKey(request)));
-        if (reminded) {
-          for (const request of requests) told.add(requestKey(request));
-          continue;
-        }
+        if (requests.some((request) => told.has(requestKey(request)))) continue;
         const first = requests.find(
           (request) =>
             !told.has(requestKey(request)) &&
@@ -75,7 +71,7 @@ export function createNotices(options: { notify: (notice: Notice) => void; label
         if (!first) continue;
         // Kept as new, so that the notice follows if it is still open later.
         if (now() - (toldAt.get(key) ?? -Infinity) < QUIET) continue;
-        for (const request of requests) told.add(requestKey(request));
+        told.add(requestKey(first));
         toldAt.set(key, now());
         const { emoji, name, team } = options.label(first);
         const targets = first.type === "permission" ? first.resources.slice(0, 3).join(", ") : "";

@@ -114,6 +114,22 @@ describe("notices about approvals", () => {
     notices.requests([], true);
     expect(sent).toEqual([]);
   });
+
+  it("announces a second approval that keeps waiting after the first one was answered (K219)", () => {
+    notices.requests([], true);
+    notices.requests([ask("p1")], true);
+    time += 2_000;
+    notices.requests([ask("p1")], true);
+    expect(ids()).toEqual(["as-request-p1"]);
+    // p2 arrives while p1 is still open: stays quiet as long as p1 is open.
+    notices.requests([ask("p1"), ask("p2")], true);
+    time += 500_000;
+    notices.requests([ask("p1"), ask("p2")], true);
+    expect(ids()).toEqual(["as-request-p1"]);
+    // p1 is answered, p2 keeps waiting: now p2 is announced.
+    notices.requests([ask("p2")], true);
+    expect(ids()).toEqual(["as-request-p1", "as-request-p2"]);
+  });
 });
 
 describe("notices about errors", () => {
