@@ -3,7 +3,15 @@ import type { Effect, PresetId, Rule } from "./types.js";
 /** Tools of OpenCode whose names look like the tool of a server. They count as such only if there is a server of that name. */
 const OWN_TOOLS = /^(?:external_directory$|opencode_|automation_|browser_)/;
 /** Tools of this plugin. */
-const PLUGIN_TOOLS = ["agent_sidebar_memory", "agent_sidebar_team_board", "agent_sidebar_team_delegate", "agent_sidebar_team_message"];
+const PLUGIN_TOOLS = [
+  "agent_sidebar_memory",
+  "agent_sidebar_team_board",
+  "agent_sidebar_team_chat_post",
+  "agent_sidebar_team_chat_read",
+  "agent_sidebar_team_members",
+  "agent_sidebar_team_delegate",
+  "agent_sidebar_team_message",
+];
 const RESOURCE_TOOLS = /^opencode_(?:read|list)_mcp_resources?$/;
 
 /** Presets that forbid everything they do not name. */
