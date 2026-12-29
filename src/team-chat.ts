@@ -564,6 +564,7 @@ export function createTeamChat(deps: TeamChatDeps) {
     /** Removes a member's stored working session only if it still points to `sessionID` (H219). */
     clearMemberSession(teamId: string, memberId: string, sessionID: string): Promise<void> {
       return withTeamLock(teamId, async () => {
+        if (!deps.getTeam(teamId)) return;
         const stored = await load(teamId);
         if (stored.memberSessions[memberId] !== sessionID) return;
         delete stored.memberSessions[memberId];
