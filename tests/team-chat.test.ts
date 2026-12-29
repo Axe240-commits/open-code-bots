@@ -250,6 +250,38 @@ describe("createTeamChat", () => {
     const equalText = buildTeamChatInstructions(makeTeam({ leadID: null }), bob);
     expect(equalText).toContain("keine feste Leitung");
   });
+
+  it("drains the cancellation write before the team folder is staged (H222)", async () => {
+    const team = makeTeam({ chatMode: "mentions" });
+    const writes: string[] = [];
+    let resume!: () => void;
+    const paused = new Promise<void>((resolve) => { resume = resolve; });
+    let stored!: () => void;
+    const ready = new Promise<void>((resolve) => { stored = resolve; });
+    const chat = createTeamChat({
+      readFile: async () => null,
+      writeFile: async (_id, data) => { writes.push(data); },
+      getTeam: () => team,
+      onChanged: () => undefined,
+      wakeMember: async (_team, member, _reason, cancelled) => {
+        await chat.setMemberSession(team.id, member.id, "session-1");
+        stored();
+        await paused;
+        if (cancelled()) await chat.clearMemberSession(team.id, member.id, "session-1");
+        return null;
+      },
+    });
+    await chat.postUserMessage(team, "Start");
+    await ready;
+    chat.stopTeam(team.id);
+    const drained = chat.drain(team.id).then(() => writes.push("staged"));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    resume();
+    await drained;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(writes.at(-1)).toBe("staged");
+    expect(JSON.parse(writes.at(-2)!).memberSessions).toEqual({});
+  });
 });
 
 describe("team chat server integration", () => {
@@ -257,6 +289,62 @@ describe("team chat server integration", () => {
   afterEach(async () => {
     await harness?.cleanup();
     harness = undefined;
+  });
+
+  it.each(["removeTeam", "remove", "saveTeam"] as const)("keeps a visible repair across restart after %s fails to clean a working chat (W304)", async (method) => {
+    const h = await createHarness();
+    harness = h;
+    const member = await h.rpc("save", { input: { name: "Alpha" } });
+    const peer = await h.rpc("save", { input: { name: "Beta" } });
+    const team = await h.rpc("saveTeam", { input: { name: "Crew", memberIDs: method === "saveTeam" ? [peer.id, member.id] : [member.id] } });
+    const { sessionID } = await h.rpc("teamMemberSession", { id: team.id, memberId: member.id });
+    h.failNextSessionRemove(sessionID);
+    await h.rpc(method, { id: method === "remove" ? member.id : team.id, input: { name: "Crew", memberIDs: [peer.id] } });
+    const repairs = (await h.rpc("list")).repairs;
+    expect(repairs).toMatchObject([{ kind: "session", teamId: team.id, agentId: member.id, label: expect.stringContaining(sessionID) }]);
+    const files = { "session-repairs.json": await fs.readFile(path.join(h.dataDir, "session-repairs.json"), "utf8") };
+    const session = h.sessions.get(sessionID)!;
+    expect(session).toBeDefined();
+    await h.cleanup();
+    harness = await createHarness({ files, sessions: [session] });
+    expect((await harness.rpc("list")).repairs).toEqual(repairs);
+    expect(harness.sessions.has(sessionID)).toBe(true);
+    await harness.cleanup();
+    harness = await createHarness({ files });
+    expect((await harness.rpc("list")).repairs).toEqual([]);
+  });
+
+  it("keeps a working chat on a transient read failure and reports a failed ownership check during deletion", async () => {
+    const h = await createHarness();
+    harness = h;
+    const a = await h.rpc("save", { input: { name: "Alpha" } });
+    const team = await h.rpc("saveTeam", { input: { name: "Crew", memberIDs: [a.id] } });
+    const input = { id: team.id, memberId: a.id };
+    const { sessionID } = await h.rpc("teamMemberSession", input);
+    h.failNextSessionGet(sessionID, new Error("offline"));
+    await expect(h.rpc("teamMemberSession", input)).rejects.toThrow("offline");
+    expect((await h.rpc("teamMemberSession", input)).sessionID).toBe(sessionID);
+    h.failNextSessionGet(sessionID, new Error("offline"));
+    await h.rpc("removeTeam", { id: team.id });
+    expect(h.sessions.has(sessionID)).toBe(true);
+    expect(h.interruptedSessions).not.toContain(sessionID);
+    expect((await h.rpc("list")).repairs).toMatchObject([{ label: expect.stringContaining(sessionID) }]);
+  });
+
+  it("never deletes a foreign working chat or reports a confirmed missing one as a failure", async () => {
+    const h = await createHarness();
+    harness = h;
+    const a = await h.rpc("save", { input: { name: "Alpha" } });
+    const b = await h.rpc("save", { input: { name: "Beta" } });
+    const team = await h.rpc("saveTeam", { input: { name: "Crew", memberIDs: [a.id, b.id] } });
+    const foreign = await h.rpc("teamMemberSession", { id: team.id, memberId: a.id });
+    const missing = await h.rpc("teamMemberSession", { id: team.id, memberId: b.id });
+    h.sessions.get(foreign.sessionID)!.metadata = {};
+    h.sessions.delete(missing.sessionID);
+    await h.rpc("removeTeam", { id: team.id });
+    expect(h.sessions.has(foreign.sessionID)).toBe(true);
+    expect(h.interruptedSessions).not.toContain(foreign.sessionID);
+    expect((await h.rpc("list")).repairs).toMatchObject([{ agentId: a.id, teamId: team.id, label: expect.stringContaining("Zugehörigkeit") }]);
   });
 
   it("lets every member read, post visibly under its own name, @mention peers and stop cleanly", async () => {

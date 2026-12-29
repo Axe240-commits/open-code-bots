@@ -1,6 +1,6 @@
 # OpenCode-APIs für die nächsten Goals
 
-Basis: 24.12.2026 · OpenCode 2.6.7 · `@opencode/plugin` 2.6.7 · GUI-Vertrag 1.23. Ergänzung vom 29.12.2026: Textfelder mit OpenCode 2.7.0 geprüft.
+Basis: 24.12.2026 · OpenCode 2.6.7 · `@opencode/plugin` 2.6.7 · GUI-Vertrag 1.23. Ergänzung vom 29.12.2026: Textfelder im Webclient und `npm run test:host` mit OpenCode 2.7.0 geprüft. Der Host-Test prüft auch den Wechsel der Agentenanweisungen am lokalen Testmodell sowie Wiederverwendung und Löschung eines Arbeitschats nach Neustart.
 
 Diese Notiz hält fest, was OpenCode für die Goals 2–6 bereitstellt. Quellen sind die OpenAPI-Beschreibung des laufenden Servers (`opencode api GET /openapi.json`), die Typen und der Adapter in `node_modules/@opencode/plugin/dist/promise/` sowie die mit der App ausgelieferten GUI-Typen. **Am Server gelesen** heißt: mit einer lesenden Anfrage ausprobiert. Alles andere ist aus Schema und Typen abgelesen und vor der Nutzung noch zu testen.
 
@@ -35,7 +35,7 @@ Was auch bei geschlossener App funktionieren muss (Historie, Limits), gehört in
 ## Freigaben und Formulare (Goal 2)
 
 - Eine Freigabe enthält `id`, `sessionID`, `action`, `resources` und optional `save`, `metadata`, `source`, `message`. Das reicht für „wer will was“ samt Sprung zur Session.
-- Die Sammelabfragen gelten **je Ordner**. Eine Zentrale über alle Bots muss jeden Arbeitsordner einzeln abfragen oder im Server-Teil die bekannten Bot-, Team- und Delegationssessions durchgehen. Der zweite Weg ist besser: Er zeigt nur eigene Bots und berührt keine fremden Freigaben.
+- OpenCode 2.7.0 meldet bei `ctx.permission.list({sessionID})` dieselbe Anfrage teils in mehreren Ordnern. `src/shared-instance.ts` prüft alle offenen Instanzen erneut vor dem Antworten. Bei mehreren Treffern müssen die vollständigen Objekte übereinstimmen und genau ein Treffer muss zu `session.get().location.directory` der angefragten Session passen. Bei Konflikten, unklarer Zuordnung oder Lesefehlern gibt es keine Antwort aus der Zentrale. Die Eigentums- und Tokenprüfungen in `src/open-requests.ts` gelten weiterhin.
 - `always` speichert eine dauerhafte Regel (`/api/permission/saved`). Die Zentrale muss das deutlich von „einmal“ unterscheiden.
 - Am Server gelesen: Beide Sammelabfragen antworten; zum Prüfzeitpunkt war nichts offen.
 

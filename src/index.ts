@@ -17,7 +17,7 @@ import { createOpenRequests, type Listing } from "./open-requests.js";
 import { createRoutines, RefusedError, UnpreparedError, type RoutineConfig, type RoutineOwner } from "./routines.js";
 import { singleRoutine } from "./single-routine.js";
 import { sharedSetup } from "./shared-instance.js";
-import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
+import { codedError, hasErrorCode, say, serverLanguage, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
 import { createSubagentGuard, type Evaluation } from "./subagent-permissions.js";
 import { buildTeamChatInstructions, createTeamChat, type MemberSessionEntry, type TeamChatMember, type TeamChatTeam } from "./team-chat.js";
@@ -368,11 +368,12 @@ function hashText(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-function normalizeInput(raw: unknown, fallbackDirectory: string): AgentInput {
+function normalizeInput(raw: unknown, fallbackDirectory: string, legacy = false): AgentInput {
   const input = (raw ?? {}) as Record<string, unknown>;
-  const name = String(input.name ?? "").trim() || "Unbenannter Agent";
+  // Keep old defaults stable for journal comparisons and legacy automation matching.
+  const name = String(input.name ?? "").trim() || (legacy ? "Unbenannter Agent" : say("Unnamed agent"));
   const runPrompt =
-    String(input.runPrompt ?? "").trim() || "Führe deine Aufgabe aus und berichte das Ergebnis.";
+    String(input.runPrompt ?? "").trim() || (legacy ? "Führe deine Aufgabe aus und berichte das Ergebnis." : say("Carry out your task and report the result."));
   const customSkillsRaw = Array.isArray(input.customSkills) ? input.customSkills : [];
   // W47: manage final canonical IDs in one set. Appending a counter to an ID that already ends in
   // a number can collide with an existing skill (e.g. analyse, analyse, analyse-2), and the
@@ -458,9 +459,9 @@ function teamSessionTitle(team: { emoji?: string; name: string }): string {
 
 function buildInstructions(record: AgentRecord, memory: string): string {
   const parts: string[] = [];
-  parts.push(`Du bist „${record.name}“, ein eigenständiger Agent aus dem Agents-Panel von OpenCode.`);
+  parts.push(say("You are “{{name}}”, an independent agent from the Agents panel in OpenCode.", { name: record.name }));
   if (record.description) parts.push(record.description);
-  parts.push(`## Deine Aufgabe und Rolle\n${record.task || "Erfülle die Aufträge, die dir im Chat gegeben werden, sorgfältig und selbstständig."}`);
+  parts.push(`## ${say("Your task and role")}\n${record.task || say("Complete the tasks you receive in chat carefully and independently.")}`);
 
   const skillLines: string[] = [];
   for (const skill of record.customSkills) {
@@ -471,10 +472,23 @@ function buildInstructions(record: AgentRecord, memory: string): string {
   }
   if (skillLines.length > 0) {
     parts.push(
-      `## Deine zugewiesenen Skills\nLade einen passenden Skill bei Bedarf mit dem Skill-Tool über seine exakte ID:\n${skillLines.join("\n")}`,
+      `## ${say("Your assigned skills")}\n${say("When needed, load a relevant skill with the skill tool using its exact ID:")}\n${skillLines.join("\n")}`,
     );
   }
 
+  if (serverLanguage() === "en") {
+    parts.push(`## Your memory (memory/<agent-id>.md)
+Use the following notes as context across conversations and runs. Save lasting insights, results and agreements with \`agent_sidebar_memory\` (action: "append" or "replace"). Keep notes concise and organized.
+
+${memory.trim() || "(empty)"}`);
+    parts.push(`## How to work
+- Stay focused on your task and give a clear, concise result.
+- If an assignment is unclear, ask a short question before proceeding.
+- Verify your claims. Never invent facts, files, commands or results.
+- Ask before irreversible actions or actions with external effects (sending, publishing, deleting, purchasing), unless permissions already require approval.
+- Reply in the user's language.`);
+    return parts.join("\n\n");
+  }
   parts.push(`## Dein Gedächtnis (memory/<agent-id>.md)\nDas Folgende ist dein dauerhaftes Gedächtnis über mehrere Gespräche und Läufe hinweg. Nutze es als Kontext.\nWenn du neue dauerhafte Erkenntnisse, Ergebnisse oder Vereinbarungen hast, speichere sie mit dem Tool \`agent_sidebar_memory\` (action: "append" oder "replace"). Halte es knapp und strukturiert.\n\n${memory.trim() || "(noch leer)"}`);
 
   parts.push(`## Arbeitsweise
@@ -639,7 +653,9 @@ export default Plugin.define({
     const sessionOwners = new Map<string, string>();
     const sessionOwnerConflicts = new Map<string, Array<{ sessionID: string; agentId: string }>>();
     const sessionOwnersFile = (): string => safePath(dataDir(), "session-owners.json");
-    const sessionRepairs = new Map<string, { id: string; sessionID: string; agentId: string; reason: string; createdAt: number }>();
+    type SessionRepair = { id: string; sessionID: string; agentId: string; reason: string; createdAt: number; teamId?: string };
+    const sessionRepairs = new Map<string, SessionRepair>();
+    const unsavedRepairs = new Set<string>();
     const sessionRepairsFile = (): string => safePath(dataDir(), "session-repairs.json");
     const pendingSessionCreations = new Map<
       string,
@@ -661,12 +677,13 @@ export default Plugin.define({
     const persistedTeamSessions = new Map<string, string>();
 
     async function persistSessionRepairs(): Promise<void> {
-      await ensureDirs();
-      await assertNoSymlinkEscape(dataDir(), sessionRepairsFile());
-      await writeFileAtomic(
-        sessionRepairsFile(),
-        JSON.stringify({ version: 1, items: Array.from(sessionRepairs.values()) }, null, 2),
-      );
+      await withFileLock("session-repairs-file", async () => {
+        await ensureDirs();
+        await assertNoSymlinkEscape(dataDir(), sessionRepairsFile());
+        const items = Array.from(sessionRepairs.values());
+        await writeFileAtomic(sessionRepairsFile(), JSON.stringify({ version: 1, items }, null, 2));
+        for (const item of items) unsavedRepairs.delete(item.id);
+      });
     }
 
     async function loadSessionRepairs(): Promise<void> {
@@ -686,7 +703,8 @@ export default Plugin.define({
           typeof item.agentId !== "string" ||
           !item.id ||
           !item.sessionID ||
-          !isSafeRecordID(item.agentId)
+          !isSafeRecordID(item.agentId) ||
+          (item.teamId !== undefined && !isSafeRecordID(item.teamId))
         ) {
           throw new Error(say("session-repairs.json contains an invalid entry."));
         }
@@ -694,6 +712,7 @@ export default Plugin.define({
           id: item.id,
           sessionID: item.sessionID,
           agentId: item.agentId,
+          ...(item.teamId ? { teamId: item.teamId } : {}),
           reason: String(item.reason ?? ""),
           createdAt: typeof item.createdAt === "number" ? item.createdAt : Date.now(),
         });
@@ -6101,7 +6120,7 @@ export default Plugin.define({
       if (!isSafeRecordID(input.id)) {
         throw new Error(say("The entry has an invalid agent ID."));
       }
-      const normalized = normalizeInput(input, ctx.location.directory) as unknown as AgentRecord;
+      const normalized = normalizeInput(input, ctx.location.directory, true) as unknown as AgentRecord;
       // W39: drop any legacy memory copy from the persisted record; memory is read from memory/<id>.md.
       delete (normalized as Record<string, unknown>).memory;
       const routine = normalizeRoutine(input.routine, normalized.runPrompt, true);
@@ -7248,7 +7267,10 @@ export default Plugin.define({
 
     const isTeamChatMemberSession = (teamId: string, memberId: string, info: any): boolean => {
       const metadata = (info?.metadata ?? {}) as Record<string, unknown>;
-      return metadata.agentSidebarTeamChat === true && String(metadata.agentSidebarTeamId ?? "") === teamId && String(metadata.agentSidebarTeamMemberId ?? "") === memberId;
+      return metadata.agentSidebarTeamChat === true && metadata.agentSidebarDelegation !== true &&
+        metadata.agentSidebarTeamId === teamId && metadata.agentSidebarTeamMemberId === memberId &&
+        info.agent === memberId && !sessionOwners.has(info.id) && !sessionOwnerConflicts.has(info.id) &&
+        !sessionReferencedByOtherResource(info.id);
     };
 
     const teamChatDescriptor = (team: TeamRecord): TeamChatTeam => ({
@@ -7273,26 +7295,60 @@ export default Plugin.define({
         ),
     });
 
+    // Keep failed working-chat cleanups visible even after the team itself has been deleted.
+    // As with other session repairs, startup only clears a case after confirmed absence.
+    async function reportChatCleanup(teamId: string, agentId: string, sessionID: string, reason: string) {
+      const id = `chat-cleanup-${teamId}-${sessionID}`;
+      sessionRepairs.set(id, { id, teamId, agentId, sessionID, reason, createdAt: Date.now() });
+      unsavedRepairs.add(id);
+      await persistSessionRepairs().catch(() => undefined);
+      await pushChanged({ source: "team-chat-repair" }).catch(() => undefined);
+    }
+
     async function cleanupTeamChatSessions(teamId: string, entries: MemberSessionEntry[]): Promise<void> {
       for (const { memberId, sessionID } of entries) {
-        if (!sessionID) continue;
+        if (!isSafeRecordID(memberId) || !isSupportedSessionID(sessionID)) continue;
         try {
-          const checked = await readSessionInfoForOwnership(sessionID);
+          const checked = await answered(() => readSessionInfoForOwnership(sessionID));
           if (!checked.exists) {
             limits.gone(sessionID);
             continue;
           }
-          if (!isTeamChatMemberSession(teamId, memberId, checked.info)) continue;
+          if (!isTeamChatMemberSession(teamId, memberId, checked.info)) {
+            await reportChatCleanup(teamId, memberId, sessionID, say("Ownership could not be confirmed. The chat was left untouched."));
+            continue;
+          }
           const owner = delegationOwner({ teamId, memberId });
           runHistory.observe(sessionID, owner, checked.info);
           limits.observe(sessionID, owner, checked.info);
-          await ctx.session.interrupt({ sessionID, resume: false }).catch(() => undefined);
-          await ctx.session.remove({ sessionID }).catch(() => undefined);
+          await answered(() => ctx.session.interrupt({ sessionID, resume: false })).catch(() => undefined);
+          const latest = await answered(() => readSessionInfoForOwnership(sessionID));
+          if (latest.exists && !isTeamChatMemberSession(teamId, memberId, latest.info)) {
+            await reportChatCleanup(teamId, memberId, sessionID, say("Ownership could not be confirmed. The chat was left untouched."));
+            continue;
+          }
+          if (latest.exists) await answered(() => ctx.session.remove({ sessionID }));
           limits.gone(sessionID);
-        } catch {
-          // Best-effort cleanup of working sessions; never corrupt already committed records.
+        } catch (error) {
+          if (isSessionNotFoundError(error)) {
+            limits.gone(sessionID);
+            continue;
+          }
+          await reportChatCleanup(teamId, memberId, sessionID, say("OpenCode could not confirm removal. Check the working chat before deleting it manually."));
         }
       }
+    }
+
+    async function pruneTeamChats(teamId: string, keep: string[]) {
+      // The team record has already committed. A failed cursor-file write must not hide sessions
+      // from cleanup; the host ownership checks still apply to every cached reference.
+      const before = teamChat.memberSessionsOf(teamId);
+      const entries = await teamChat.pruneMembers(teamId, keep).catch(() =>
+        Object.entries(before)
+          .filter(([id]) => !keep.includes(id))
+          .map(([memberId, sessionID]) => ({ memberId, sessionID })),
+      );
+      await cleanupTeamChatSessions(teamId, entries);
     }
 
     async function ensureTeamMemberSession(
@@ -7314,15 +7370,15 @@ export default Plugin.define({
       const directory = team.directory || member.directory || ctx.location.directory;
       const existingID = teamChat.getMemberSession(team.id, member.id);
       if (existingID && isSupportedSessionID(existingID)) {
-        try {
-          const checked = await readSessionInfoForOwnership(existingID);
-          if (isCancelled?.()) return null;
-          if (checked.exists && isTeamChatMemberSession(team.id, member.id, checked.info)) {
-            await ctx.session.instructions.entry.put({ sessionID: existingID, key: "agents-sidebar-team", value: instructions }).catch(() => undefined);
-            return { sessionID: existingID, directory: checked.info?.location?.directory || directory };
+        // A temporary read error is not proof of deletion. Preserve the reference for a retry.
+        const checked = await answered(() => readSessionInfoForOwnership(existingID));
+        if (isCancelled?.()) return null;
+        if (checked.exists) {
+          if (!isTeamChatMemberSession(team.id, member.id, checked.info)) {
+            throw new Error(say("Ownership could not be confirmed. The chat was left untouched."));
           }
-        } catch {
-          // Fall through and create a fresh working session if the old one disappeared.
+          await ctx.session.instructions.entry.put({ sessionID: existingID, key: "agents-sidebar-team", value: instructions });
+          return { sessionID: existingID, directory: checked.info?.location?.directory || directory };
         }
       }
       if (isCancelled?.()) return null;
@@ -7351,18 +7407,18 @@ export default Plugin.define({
       if (!sessionID) throw new Error(say("The working chat for {{name}} could not be created.", { name: member.name }));
       // K221: if stopTeam/removeTeam ran while session.create was in flight, clean up the unused session and abort.
       if (isCancelled?.()) {
-        await ctx.session.remove({ sessionID }).catch(() => undefined);
+        await cleanupTeamChatSessions(team.id, [{ memberId: member.id, sessionID }]);
         return null;
       }
       await ctx.session.instructions.entry.put({ sessionID, key: "agents-sidebar-team", value: instructions }).catch(() => undefined);
       if (isCancelled?.()) {
-        await ctx.session.remove({ sessionID }).catch(() => undefined);
+        await cleanupTeamChatSessions(team.id, [{ memberId: member.id, sessionID }]);
         return null;
       }
       await teamChat.setMemberSession(team.id, member.id, sessionID);
       if (isCancelled?.()) {
         await teamChat.clearMemberSession(team.id, member.id, sessionID).catch(() => undefined);
-        await ctx.session.remove({ sessionID }).catch(() => undefined);
+        await cleanupTeamChatSessions(team.id, [{ memberId: member.id, sessionID }]);
         return null;
       }
       return { sessionID, directory };
@@ -7399,7 +7455,7 @@ export default Plugin.define({
         // K222: team work counts against the team's limits only (matching README), never the member's own chat limit.
         await limits.allow(limitKey({ agentId: null, teamId: team.id }), sessionID);
         if (isCancelled()) return null;
-        const wakePrompt = `Es gibt neue Nachrichten im Team-Chat „${team.name}“. Rufe zuerst \`agent_sidebar_team_chat_read\` (action: "unread") auf. Poste deine Antwort sichtbar mit \`agent_sidebar_team_chat_post\`, oder beende deinen Zug still ohne zu posten, wenn du nichts Neues beizutragen hast.`;
+        const wakePrompt = say("There are new messages in “{{name}}”. Call `agent_sidebar_team_chat_read` (action: \"unread\") first. Post your reply with `agent_sidebar_team_chat_post`, or end your turn silently if you have nothing new to add.", { name: team.name });
         const pressed = runHistory.expect(sessionID);
         try {
           for (let tries = 0; tries < 20 && Date.now() <= pressed; tries++) await new Promise((resolve) => setTimeout(resolve, 2));
@@ -7758,7 +7814,7 @@ export default Plugin.define({
     function routineConfig(raw: unknown, bot: { name: string; runPrompt: string }, kind = "Agent-Routine"): RoutineConfig {
       const routine = normalizeRoutine(raw, bot.runPrompt);
       if (!routine) throw new Error(say("There is no routine."));
-      return { name: routine.name ?? `${kind}: ${bot.name}`, enabled: routine.enabled, trigger: routine.trigger, prompt: routine.prompt || "Führe deine Aufgabe aus." };
+      return { name: routine.name ?? `${kind}: ${bot.name}`, enabled: routine.enabled, trigger: routine.trigger, prompt: routine.prompt || say("Carry out your task.") };
     }
     /**
      * Saves a bot; `added` are the routines of a new one. The editor so far knows only one routine and tells with
@@ -8500,11 +8556,27 @@ export default Plugin.define({
         .map((id) => getRecord(id))
         .filter((record): record is AgentRecord => !!record)
         .map((record) => {
-          const role = record.id === lead.id ? "Lead" : "Mitglied";
+          const role = record.id === lead.id ? "Lead" : say("Member");
           const desc = record.description || record.task.split("\n")[0] || "";
-          return `- ${record.name} (ID: ${record.id}, Rolle: ${role})${desc ? ` – ${desc.slice(0, 180)}` : ""}`;
+          return `- ${record.name} (ID: ${record.id}, ${say("Role")}: ${role})${desc ? ` – ${desc.slice(0, 180)}` : ""}`;
         })
         .join("\n");
+      if (serverLanguage() === "en") return `You coordinate “${team.name}” as team lead (${lead.name}).
+
+Team goal: ${team.goal || team.description || "Complete team assignments together."}
+${team.description ? `Description: ${team.description}\n` : ""}
+Team members:
+${memberLines}
+
+1. Read the shared board and messages with \`agent_sidebar_team_board\` (action "read").
+2. Split the task into subtasks that match the members' roles and skills.
+3. Use \`agent_sidebar_team_delegate\` (member: name or ID, task: precise assignment and expected result format). You may delegate several tasks in sequence.
+4. Record important progress and results with \`agent_sidebar_team_board\` (action "append").
+5. Send short updates with \`agent_sidebar_team_message\` (to: a member's name or "Team").
+6. Combine the results into one clear answer for the user.
+
+Delegate only to this team's members and only for the team goal. Limit: ${MAX_DELEGATIONS_PER_CHAT} delegations per team chat, reset by runTeam, stopTeam and each routine run. Avoid loops.
+Report only what members actually returned. When someone needs approval, wait for the user's decision. Reply in the user's language.`;
       return `Du koordinierst das Team „${team.name}“ als Team-Lead (${lead.name}).
 
 Teamziel: ${team.goal || team.description || "Erfülle die Teamaufträge gemeinsam."}
@@ -8884,7 +8956,7 @@ Regeln:
       return "";
     }
 
-    const teamPrompt = (team: TeamRecord) => team.goal?.trim() || `Arbeite als Team „${team.name}“ an eurem gemeinsamen Ziel und liefere ein Gesamtergebnis.`;
+    const teamPrompt = (team: TeamRecord) => team.goal?.trim() || say("Work as team “{{name}}” on your shared goal and deliver one combined result.", { name: team.name });
 
     /** The team chat may be older than a change of the lead or its model. */
     async function useLeadModel(sessionID: string, lead: AgentRecord | undefined): Promise<void> {
@@ -9151,7 +9223,7 @@ Regeln:
       if (!routine) throw new Error(say("There is no routine."));
       const sessionID = preparedSessionID ?? (await ensureSession(record, false));
       const directory = record.sessionDirectory || record.directory || ctx.location.directory;
-      const actionPrompt = routine.prompt || record.runPrompt || "Führe deine Aufgabe aus.";
+      const actionPrompt = routine.prompt || record.runPrompt || say("Carry out your task.");
       const automationName = expectedAutomationName(routine, record.name);
       routine.automationName = automationName;
       // K96/K99/K134: capture the baseline before creating anything and use a durable marker
@@ -11135,7 +11207,7 @@ Regeln:
       for (const record of records) {
         editor.update(record.id, (agent) => {
           agent.name = record.name as any;
-          agent.description = record.description || "Agent aus dem Agents-Panel";
+          agent.description = record.description || say("Agent from the Agents panel");
           agent.mode = "primary";
           agent.hidden = false;
           agent.color = record.color;
@@ -11161,7 +11233,7 @@ Regeln:
           editor.add({
             id: id as any,
             name: skill.name as any,
-            description: skill.description || `Eigener Skill für ${record.name}`,
+            description: skill.description || say("Custom skill for {{name}}", { name: record.name }),
             autoinvoke: true,
             path: agentSkillFile(record.id, skill.id) as any,
             content: skill.content,
@@ -11173,12 +11245,12 @@ Regeln:
     await ctx.tool.transform((editor) => {
       editor.namespace({
         name: "agent_sidebar",
-        description: "Werkzeuge für Agenten aus dem Agents-Panel.",
+        description: say("Tools for agents from the Agents panel."),
       });
       editor.add({
         name: "memory",
         description:
-          "Lies oder aktualisiere dein dauerhaftes Gedächtnis (memory/<agent-id>.md) für diesen Agenten. action 'read' liest es, 'append' hängt Text an, 'replace' ersetzt den gesamten Inhalt (dann text angeben).",
+          say("Read or update this agent's persistent memory (memory/<agent-id>.md). Set action to 'read', 'append' or 'replace'. Supply text to append or replace the entire contents."),
         options: { namespace: "agent_sidebar" },
         input: {
           type: "object",
@@ -11235,7 +11307,7 @@ Regeln:
       editor.add({
         name: "team_delegate",
         description:
-          "Als Team-Lead: Delegiere eine Teilaufgabe an ein Mitglied deines Teams, warte auf dessen Ergebnis und erhalte es zurück. Params: member (Name oder ID des Mitglieds), task (klare Aufgabenbeschreibung mit gewünschtem Ergebnis).",
+          say("As team lead, delegate a subtask to a member and wait for the result. Supply member (name or ID) and task (assignment and expected result)."),
         options: { namespace: "agent_sidebar" },
         input: {
           type: "object",
@@ -11444,7 +11516,19 @@ Regeln:
               .join(", ");
             const boardText = await readBoardCombined(team.id);
             const boardPreview = boardText.length > 3500 ? boardText.slice(-3500) : boardText;
-            const memberPrompt = `[Team-Auftrag: ${team.name}]
+            const memberPrompt = serverLanguage() === "en" ? `[Team assignment: ${team.name}]
+You are ${member.name}, a member of “${team.name}”.
+Team goal: ${team.goal || team.description || "Reach the team goal together."}
+Other members: ${otherMembers || "(none)"}
+
+Team board excerpt:
+${boardPreview || "(empty)"}
+
+Your subtask from the team lead:
+${task}
+
+Work only on this subtask and stay in your role. Share important updates with agent_sidebar_team_board (action append) or agent_sidebar_team_message.
+Give a concise and specific final answer. It will be sent to the team lead.` : `[Team-Auftrag: ${team.name}]
 Du bist ${member.name} und arbeitest als Mitglied im Team „${team.name}“.
 Teamziel: ${team.goal || team.description || "Gemeinsam das Teamziel erreichen."}
 Weitere Teammitglieder: ${otherMembers || "(keine)"}
@@ -11533,7 +11617,7 @@ Regeln für dich:
       editor.add({
         name: "team_board",
         description:
-          "Lies oder bearbeite das gemeinsame Team-Board deines Teams. action 'read' liest Board und Nachrichten, 'append' hängt Text an, 'replace' ersetzt das Board (dann text angeben).",
+          say("Read the shared team board and messages with action 'read'. Provide text with 'append' to add to the board or 'replace' to overwrite it."),
         options: { namespace: "agent_sidebar" },
         input: {
           type: "object",
@@ -11595,7 +11679,7 @@ Regeln für dich:
       editor.add({
         name: "team_message",
         description:
-          "Hinterlasse eine kurze Nachricht an ein Teammitglied oder ans ganze Team im gemeinsamen Team-Protokoll. Params: message, optional to (Name/ID des Mitglieds oder 'Team').",
+          say("Leave a short message in the team log. Supply message and optionally to (member name, ID or 'Team')."),
         options: { namespace: "agent_sidebar" },
         input: {
           type: "object",
@@ -11651,7 +11735,7 @@ Regeln für dich:
       editor.add({
         name: "team_chat_read",
         description:
-          "Lies neue (action: 'unread') oder bisherige (action: 'history') Nachrichten im gemeinsamen Team-Chat. Gibt Absender, Zeitstempel, @Erwähnungen und Teilnehmerliste zurück.",
+          say("Read new messages (action: 'unread') or past messages (action: 'history') in the shared team chat. Returns senders, timestamps, @mentions and participants."),
         options: { namespace: "agent_sidebar" },
         input: {
           type: "object",
@@ -11669,7 +11753,13 @@ Regeln für dich:
           const memberId = resolved.memberId ?? resolved.leadId;
           const descriptor = teamChatDescriptor(resolved.team);
           const action = input.action === "history" ? "history" : "unread";
-          const result = await teamChat.readForMember(descriptor, memberId, action, input.limit);
+          // Reading unread messages advances a cursor in CHAT.json. Serialize that write with deletion too.
+          const result = await withTeamResourceLocks([descriptor.id], async () => {
+            const current = resolveTeamContext(String(context?.sessionID ?? ""), String(context?.agent ?? ""));
+            if (!current || current.team.id !== descriptor.id || (current.memberId ?? current.leadId) !== memberId) return null;
+            return teamChat.readForMember(teamChatDescriptor(current.team), memberId, action, input.limit);
+          });
+          if (!result) return { content: say("You are no longer a member of this team.") };
           return {
             content: JSON.stringify(
               {
@@ -11702,7 +11792,7 @@ Regeln für dich:
       editor.add({
         name: "team_chat_post",
         description:
-          "Poste eine Nachricht unter deinem eigenen Namen sichtbar im gemeinsamen Team-Chat. Nutze @Name, um andere Teammitglieder gezielt anzusprechen.",
+          say("Post a visible message under your own name in the shared team chat. Use @Name to address other members directly."),
         options: { namespace: "agent_sidebar" },
         input: {
           type: "object",
@@ -11748,7 +11838,7 @@ Regeln für dich:
 
       editor.add({
         name: "team_members",
-        description: "Zeigt alle Mitglieder dieses Teams mit Namen, Rolle (Lead/Mitglied) und Kurzbeschreibung.",
+        description: say("List all team members with name, role (lead or member) and short description."),
         options: { namespace: "agent_sidebar" },
         input: { type: "object", properties: {}, additionalProperties: false } as any,
         execute: async (_rawInput: any, context: any) => {
@@ -12450,6 +12540,16 @@ Regeln für dich:
           const key = `session:${repair.id}`;
           if (seenRepair.has(key)) continue;
           seenRepair.add(key);
+          if (repair.teamId) {
+            repairs.push({
+              kind: "session", id: repair.id, agentId: repair.agentId, teamId: repair.teamId,
+              label: say("Working chat {{session}} (team {{team}}, member {{member}}): {{reason}}{{warning}}", {
+                session: repair.sessionID, team: repair.teamId, member: repair.agentId, reason: repair.reason,
+                warning: unsavedRepairs.has(repair.id) ? say(" This warning could not be saved.") : "",
+              }),
+            });
+            continue;
+          }
           repairs.push({
             kind: "session",
             id: repair.id,
@@ -12592,6 +12692,11 @@ Regeln für dich:
               leadRemoved || !team.leadID || !memberIDs.includes(team.leadID) ? (memberIDs[0] ?? null) : team.leadID;
             return { team, memberIDs, leadRemoved, leadID };
           });
+          for (const plan of planned) {
+            if (plan.memberIDs.length) continue;
+            teamChat.stopTeam(plan.team.id);
+            await answered(() => teamChat.drain(plan.team.id));
+          }
 
           const deleteTargets = [
             memoryFile(record.id),
@@ -13450,8 +13555,7 @@ Regeln für dich:
               const forgotten = teamChat.forgetTeam(plan.team.id);
               await cleanupTeamChatSessions(plan.team.id, forgotten);
             } else {
-              const pruned = await teamChat.pruneMembers(plan.team.id, plan.memberIDs).catch(() => []);
-              await cleanupTeamChatSessions(plan.team.id, pruned);
+              await pruneTeamChats(plan.team.id, plan.memberIDs);
             }
           }
           memoryOperations.delete(record.id);
@@ -13472,7 +13576,7 @@ Regeln für dich:
           const memory = await readMemory(source.id);
           const copyInput: AgentInput = {
             ...source,
-            name: String(input?.name ?? "").trim() || `${source.name} (Kopie)`,
+            name: String(input?.name ?? "").trim() || say("{{name}} (copy)", { name: source.name }),
             memory,
             routine: null,
           };
@@ -13593,7 +13697,7 @@ Regeln für dich:
             record.runPrompt ||
             record.routine?.prompt ||
             routines.list(agentOwner(record.id))[0]?.prompt ||
-            "Führe deine Aufgabe aus und berichte das Ergebnis.";
+            say("Carry out your task and report the result.");
           await sendExpectedPrompt(sessionID, text, limitKey({ agentId: record.id, teamId: null }));
           await persist();
           return { sessionID, directory: record.sessionDirectory || record.directory || ctx.location.directory };
@@ -13839,7 +13943,7 @@ Regeln für dich:
           if (existing) await assertNoOpenDeletionForTeam(existing.id);
           await assertNoUnknownDeletionBase("team");
           await assertNoUnknownDeletionBase("agent");
-          const name = String(data.name ?? "").trim() || "Neues Team";
+          const name = String(data.name ?? "").trim() || say("New team");
           const memberIDs = Array.isArray(data.memberIDs)
             ? Array.from(new Set(data.memberIDs.map((value) => String(value ?? "")).filter((id) => !!getRecord(id))))
             : [];
@@ -14122,8 +14226,7 @@ Regeln für dich:
             if (await clearTeamLeadJournal(leadJournal.txId)) leadJournal = null;
           }
           if (existing) {
-            const pruned = await teamChat.pruneMembers(team.id, team.memberIDs).catch(() => []);
-            await cleanupTeamChatSessions(team.id, pruned);
+            await pruneTeamChats(team.id, team.memberIDs);
           }
           await pushChanged({ teamId: team.id });
           return teamView(team) as unknown as Record<string, unknown>;
@@ -14148,7 +14251,7 @@ Regeln für dich:
             await assertNoSymlinkEscape(dataDir(), teamChatFile(team.id));
             // K220: stop active/pending team chat wakes and wait for in-flight writes before staging files.
             teamChat.stopTeam(team.id);
-            await teamChat.drain(team.id);
+            await answered(() => teamChat.drain(team.id));
             // K28: only verified temporary delegation sessions are cleaned via finishDelegationCleanup.
             // Check this before creating a deletion journal, so a refused deletion leaves nothing new.
             const pendingErrors = await retryPendingDelegationCleanups(team.id);
@@ -14506,6 +14609,22 @@ Regeln für dich:
         }),
     };
 
+    // The host caches transformed descriptions and instructions. Refresh the shared registries
+    // when the interface switches languages, without changing stored prompts or automation IDs.
+    let registryLanguage: string | null = serverLanguage();
+    let refreshing = Promise.resolve();
+    function syncRegistryLanguage() {
+      const language = serverLanguage();
+      if (registryLanguage !== language) {
+        registryLanguage = language;
+        refreshing = refreshing.then(async () => {
+          const results = await atMost(2_000, Promise.allSettled([ctx.agent.reload(), ctx.skill.reload(), ctx.tool.reload()]));
+          if (registryLanguage === language && (!Array.isArray(results) || results.some((item) => item.status === "rejected"))) registryLanguage = null;
+        });
+      }
+      return refreshing;
+    }
+
     const guardedHandlers = Object.fromEntries(
       Object.entries(rpcHandlers).map(([name, handler]) => [
         name,
@@ -14515,6 +14634,7 @@ Regeln für dich:
             if (name !== "rawFile") {
               if (ownedElsewhere) await retryOwnership();
               assertLoaded();
+              await syncRegistryLanguage();
             }
             const result = await (handler as (raw: unknown, callContext: unknown) => Promise<Record<string, unknown>>)(
               raw,

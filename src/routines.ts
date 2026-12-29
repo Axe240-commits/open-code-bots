@@ -695,7 +695,7 @@ export function createRoutines(options: RoutineOptions) {
               enabled: routine.enabled,
               trigger: structuredClone(routine.trigger),
               // The same order as when its automation was created, so that it still matches.
-              prompt: [routine.prompt, runPrompt].find(isText) ?? "Führe deine Aufgabe aus.",
+              prompt: [routine.prompt, runPrompt].find(isText) ?? say("Carry out your task."),
               created: now(),
               known: routine.automationId ? [{ id: routine.automationId, sessions, directory, verified: false, foreign: false }] : [],
               pending: false,

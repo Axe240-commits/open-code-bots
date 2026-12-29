@@ -1,6 +1,6 @@
 # Projektplan – OpenCode Bots
 
-Stand: 24.12.2026
+Stand: 29.12.2026
 
 Dieses Dokument ist das **Endziel und das Goal-System**. Es wird von oben nach unten abgearbeitet.
 
@@ -351,7 +351,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 **Ziel:** Das System läuft dauerhaft und ist sicher von unterwegs erreichbar.
 
-**Wartet auf den Nutzer** (seit 25.12.2026): Freigabe für den Neustart von OpenCode und für den Zugriff vom Handy über Tailscale. Ohne beides lassen sich das echte Handy, der Fernzugriff und der abschließende Sicherheitscheck nicht prüfen. Bis dahin geht es mit den Punkten von Goal 7 weiter, die keine Entscheidung brauchen.
+Der Praxistest am Handy mit Tailscale und der abschließende Sicherheitscheck für den Fernzugriff sind separat zurückgestellt.
 
 - [x] Headless-/Server-Betrieb: Setup-Anleitung (README) und Skript `scripts/always-on.mjs` für dauerhaften Betrieb. Auf macOS mit launchd geprüft, unter Linux nur die Units mit `systemd-analyze` in der CI.
 - [x] Gesamt-Export/Import für Agenten, Teams, Memory und Einstellungen.
@@ -373,6 +373,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 - [x] Leere, ladende, fehlerhafte und Offline-Zustände für alle Kernansichten. Am Code durchgesehen: Agenten, Teams, Zentrale, Integrationen, Routinen und Team-Board. Ergänzt wurde der Hinweis auf veraltete Listen, wenn OpenCode nicht antwortet, und die Meldung bei unlesbarer `routines.json`. Editoren und Team-Board zeigen eine fehlende Verbindung erst beim Laden oder Speichern.
 - [ ] Tastaturbedienung und Barrierefreiheit der Kernabläufe. In der Weboberfläche gemessen (`docs/OPENCODE-API.md`): Agentenliste, Agenten- und Team-Editor sind mit Tab vollständig erreichbar, Felder und Knöpfe haben Namen, nach „Zurück“ und „Abbrechen“ kehrt der Fokus bei bestehenden Einträgen zurück. Ebenso bei neuen Einträgen, nach „Speichern“ und „Löschen“. Kontraste der Texte gemessen und auf mindestens 4,5:1 gebracht (Standardthema). Zentrale und Integrationen ebenso geprüft. Offen: Probe mit einem echten Screenreader und in der Desktop-App.
 - [x] Team-Editor im isolierten Webclient von OpenCode 2.7.0: alle fünf Textfelder per Klick bearbeiten, Team speichern und erneut öffnen (`docs/OPENCODE-API.md`).
+- [x] Abschluss dieser Phase: Team-Chat vor der Löschung vollständig zur Ruhe bringen (H222), offene Bereinigungen anzeigen (W304), Freigaben mit OpenCode 2.7.0 prüfen und Installation sowie Funktionsübersicht auf Deutsch und Englisch aktualisieren.
 - [x] Performance-Budgets: Startzeit, Polling, große Listen, Speicherverbrauch (`docs/PERFORMANCE.md`). Start und Abfragen prüft der Host-Test, der Rest ist einmal gemessen, nicht in der Desktop-App.
 - [x] E2E-/Praxis-Testplan für macOS, Windows und Linux (`docs/TESTPLAN.md`). Der vollständige Durchgang in der Desktop-App steht noch aus. Windows ist vorerst nicht unterstützt: 155 Tests scheitern, die Rechte sind dort nicht gesichert.
 - [x] Installer/Paketierung, Auto-Update, Rollback; Code-Signing/Notarisierung prüfen. Installiert, aktualisiert und zurückgerollt wird mit `opencode plugin` (`npm run test:package`); kein eigener Installer, bewusst kein Auto-Update, nichts zu signieren (`docs/DEPLOYMENT.md`). Nummerierte Releases gibt es noch nicht.
@@ -399,7 +400,7 @@ Ein Goal ist erst fertig, wenn alle Punkte erfüllt sind:
 
 - [x] Oberfläche, Vorlagen und Avatarnamen folgen der OpenCode-Sprache (Deutsch, sonst Englisch).
 - [x] Meldungen des Server-Teils folgen der Sprache der Oberfläche (`src/server-i18n.ts`, `src/messages.de.ts`).
-- [ ] Interne Agenten-Anweisungen, Werkzeugbeschreibungen und Standardaufträge übersetzen (Automationsnamen bleiben fest, weil sie der Zuordnung dienen).
+- [x] Interne Agenten- und Teamanweisungen, Werkzeugbeschreibungen und neue Standardaufträge übersetzen (Automationsnamen bleiben fest, weil sie der Zuordnung dienen).
 
 ---
 

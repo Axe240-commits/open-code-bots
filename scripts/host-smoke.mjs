@@ -36,11 +36,15 @@ for (const name of ["home", "config/opencode/plugins", "data", "state", "cache",
 await fs.symlink(repo, path.join(dir("config"), "opencode/plugins/agent-sidebar"));
 
 // Ersatz-Modell: 100 Tokens hinein, 20 heraus. „FEHLER“ und „LANGSAM“ im Auftrag steuern den Ausgang.
+const instructionChecks = new Map();
 const llm = http.createServer((req, res) => {
   let body = "";
   req.on("data", (chunk) => (body += chunk));
   req.on("end", async () => {
     const last = JSON.stringify(JSON.parse(body || "{}").messages?.at(-1) ?? "");
+    for (const [marker, heading] of [["CHECK_EN", "Your task and role"], ["CHECK_DE", "Deine Aufgabe und Rolle"]]) {
+      if (last.includes(marker)) instructionChecks.set(marker, body.includes(heading));
+    }
     if (last.includes("FEHLER")) {
       res.writeHead(400, { "content-type": "application/json" });
       return res.end(JSON.stringify({ error: { message: "Ersatz-Modell defekt", type: "invalid_request_error" } }));
@@ -255,6 +259,7 @@ try {
   let helper;
   let team;
   let teamSession;
+  let memberSession;
   const chats = [];
 
   await step("Bot mit Skill, Memory und Routine anlegen", async () => {
@@ -334,6 +339,8 @@ try {
     assert.equal((await rpc("getTeamBoard", { id: team.id })).board.trim(), "Aufgabe 1");
     teamSession = (await rpc("teamSession", { id: team.id })).sessionID;
     assert.ok(await sessionExists(teamSession));
+    memberSession = (await rpc("teamMemberSession", { id: team.id, memberId: bot.id })).sessionID;
+    assert.ok(await sessionExists(memberSession));
   });
 
   await step("Neustart erhält alles ohne Reparaturfall oder Doppelanlage", async () => {
@@ -348,6 +355,7 @@ try {
     // Die Kennung im Zustand der Automation übersteht den Neustart.
     assert.deepEqual((await automations()).map((item) => [item.id, item.state]), before.automations);
     assert.equal((await rpc("teamSession", { id: team.id })).sessionID, teamSession);
+    assert.equal((await rpc("teamMemberSession", { id: team.id, memberId: bot.id })).sessionID, memberSession);
   });
 
   await step("Absturz nach der Löschung stellt die alte Routine genau einmal wieder her (K153) und übernimmt sie in die Liste", async () => {
@@ -447,6 +455,7 @@ try {
   await step("Team und Bot löschen räumt Chats und Automation auf", async () => {
     await rpc("removeTeam", { id: team.id });
     assert.equal(await sessionExists(teamSession), false);
+    assert.equal(await sessionExists(memberSession), false);
     await rpc("remove", { id: bot.id });
     assert.deepEqual(await automations(), []);
     assert.equal(await sessionExists(bot.sessionID), false);
@@ -618,6 +627,19 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   };
+  await step("Sprachwechsel aktualisiert die Agentenanweisungen im echten Host", async () => {
+    const bot = await rpc("save", { input: agentInput("Sprache") });
+    for (const [locale, marker] of [["en", "CHECK_EN"], ["de", "CHECK_DE"]]) {
+      await rpc("newChat", { id: bot.id }, locale);
+      await rpc("run", { id: bot.id, prompt: marker }, locale);
+      for (const until = Date.now() + 10_000; !instructionChecks.has(marker); await new Promise((resolve) => setTimeout(resolve, 100))) {
+        assert.ok(Date.now() < until, `Anfrage fehlt: ${marker}`);
+      }
+      assert.equal(instructionChecks.get(marker), true, marker);
+      await waitForRun(bot.id, locale === "en" ? 1 : 2, "succeeded");
+    }
+    await rpc("remove", { id: bot.id });
+  });
   await step("Geänderte Dateien starten genau einen Lauf, die eigenen Änderungen des Bots keinen", async () => {
     const watched = dir("beobachtet");
     await fs.mkdir(path.join(watched, "docs"), { recursive: true });

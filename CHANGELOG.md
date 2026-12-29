@@ -23,6 +23,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Changed
 
+- New default tasks, agent and team instructions and the seven tool descriptions follow OpenCode's language (German or English). Saved content and automation names stay as they are.
 - Cards, headings, hints and buttons look the same in every view
 - Notifications are sparing: one per agent or team instead of one per approval; approval notices say where to answer them and clicking opens the control center
 - Subagents stay within the permissions of the agent that starts them
@@ -30,6 +31,9 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Fixed
 
+- OpenCode 2.7.0: the control center can answer identical copies of an approval in the session's folder. Conflicting requests still require a decision in the chat.
+- Deleting a team waits for cancelled replies to finish writing, including when its last member is deleted. A failed working chat cleanup is listed with its session ID, even after a restart.
+- A temporary connection failure no longer replaces an existing working chat.
 - Fixed unresponsive text fields in the panel and team chat window. The views now refresh when a field gains or loses focus or its text changes
 - The working folder button stays inside the agent and team forms in narrow panels
 - Background session activity no longer redraws an open editor, and a new team starts with an empty name field instead of “New team”
@@ -41,3 +45,11 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 - Damaged data files can be saved from the interface before they are repaired
 - A typing error in the schedule no longer removes a working routine
 - An interrupted change of a team's lead no longer locks the team for ever when its chat has been deleted
+
+## Aktuelle Änderungen auf Deutsch
+
+- **Team-Chat:** Mitglieder schreiben unter ihrem eigenen Namen. Mit `@Name` verteilst du Aufgaben. Der Chat lässt sich im eigenen Fenster öffnen, mit oder ohne Teamleitung.
+- **Sprachen:** Oberfläche, Vorlagen, neue Standardaufträge, Agenten- und Teamanweisungen sowie die sieben Werkzeugbeschreibungen folgen OpenCode automatisch auf Deutsch oder Englisch. Gespeicherte Texte und Automationsnamen bleiben erhalten.
+- **OpenCode 2.7.0:** Die Zentrale beantwortet identische Freigaben aus mehreren Ordnern einmal im zugehörigen Ordner. Widersprüche klärst du im Chat. Texteingaben im Editor reagieren wieder auf Klicks.
+- **Arbeitschats:** Das Löschen wartet auch bei Entfernung des letzten Mitglieds auf ausstehende Schreibvorgänge. Offene Bereinigungen bleiben mit Session-ID sichtbar. Ein Verbindungsfehler ersetzt keinen bestehenden Chat mehr.
+- **Weitere Funktionen:** [Agenten, Rechte, Routinen, Integrationen, Zentrale und Limits](README.de.md#funktionen) · [Sicherung und Umzug](README.de.md#daten--datenschutz)

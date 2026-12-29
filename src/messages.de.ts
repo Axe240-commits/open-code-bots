@@ -1,5 +1,43 @@
 /** German texts of the server messages; the key is the English text used in the code. */
 export const MESSAGES_DE: Record<string, string> = {
+  "Unnamed agent": "Unbenannter Agent",
+  "New team": "Neues Team",
+  "{{name}} (copy)": "{{name}} (Kopie)",
+  "Carry out your task and report the result.": "Führe deine Aufgabe aus und berichte das Ergebnis.",
+  "Carry out your task.": "Führe deine Aufgabe aus.",
+  "You are “{{name}}”, an independent agent from the Agents panel in OpenCode.": "Du bist „{{name}}“, ein eigenständiger Agent aus dem Agents-Panel von OpenCode.",
+  "Your task and role": "Deine Aufgabe und Rolle",
+  "Complete the tasks you receive in chat carefully and independently.": "Erfülle die Aufträge, die dir im Chat gegeben werden, sorgfältig und selbstständig.",
+  "Your assigned skills": "Deine zugewiesenen Skills",
+  "When needed, load a relevant skill with the skill tool using its exact ID:": "Lade einen passenden Skill bei Bedarf mit dem Skill-Tool über seine exakte ID:",
+  "Role": "Rolle",
+  "Work as team “{{name}}” on your shared goal and deliver one combined result.": "Arbeite als Team „{{name}}“ an eurem gemeinsamen Ziel und liefere ein Gesamtergebnis.",
+  "There are new messages in “{{name}}”. Call `agent_sidebar_team_chat_read` (action: \"unread\") first. Post your reply with `agent_sidebar_team_chat_post`, or end your turn silently if you have nothing new to add.":
+    "Es gibt neue Nachrichten im Team-Chat „{{name}}“. Rufe zuerst `agent_sidebar_team_chat_read` (action: \"unread\") auf. Poste deine Antwort sichtbar mit `agent_sidebar_team_chat_post`, oder beende deinen Zug still ohne zu posten, wenn du nichts Neues beizutragen hast.",
+  "Agent from the Agents panel": "Agent aus dem Agents-Panel",
+  "Custom skill for {{name}}": "Eigener Skill für {{name}}",
+  "Tools for agents from the Agents panel.": "Werkzeuge für Agenten aus dem Agents-Panel.",
+  "Read or update this agent's persistent memory (memory/<agent-id>.md). Set action to 'read', 'append' or 'replace'. Supply text to append or replace the entire contents.":
+    "Lies oder aktualisiere dein dauerhaftes Gedächtnis (memory/<agent-id>.md) für diesen Agenten. action 'read' liest es, 'append' hängt Text an, 'replace' ersetzt den gesamten Inhalt (dann text angeben).",
+  "As team lead, delegate a subtask to a member and wait for the result. Supply member (name or ID) and task (assignment and expected result).":
+    "Als Team-Lead: Delegiere eine Teilaufgabe an ein Mitglied deines Teams, warte auf dessen Ergebnis und erhalte es zurück. Params: member (Name oder ID des Mitglieds), task (klare Aufgabenbeschreibung mit gewünschtem Ergebnis).",
+  "Read the shared team board and messages with action 'read'. Provide text with 'append' to add to the board or 'replace' to overwrite it.":
+    "Lies oder bearbeite das gemeinsame Team-Board deines Teams. action 'read' liest Board und Nachrichten, 'append' hängt Text an, 'replace' ersetzt das Board (dann text angeben).",
+  "Leave a short message in the team log. Supply message and optionally to (member name, ID or 'Team').":
+    "Hinterlasse eine kurze Nachricht an ein Teammitglied oder ans ganze Team im gemeinsamen Team-Protokoll. Params: message, optional to (Name/ID des Mitglieds oder 'Team').",
+  "Read new messages (action: 'unread') or past messages (action: 'history') in the shared team chat. Returns senders, timestamps, @mentions and participants.":
+    "Lies neue (action: 'unread') oder bisherige (action: 'history') Nachrichten im gemeinsamen Team-Chat. Gibt Absender, Zeitstempel, @Erwähnungen und Teilnehmerliste zurück.",
+  "Post a visible message under your own name in the shared team chat. Use @Name to address other members directly.":
+    "Poste eine Nachricht unter deinem eigenen Namen sichtbar im gemeinsamen Team-Chat. Nutze @Name, um andere Teammitglieder gezielt anzusprechen.",
+  "List all team members with name, role (lead or member) and short description.":
+    "Zeigt alle Mitglieder dieses Teams mit Namen, Rolle (Lead/Mitglied) und Kurzbeschreibung.",
+  "Ownership could not be confirmed. The chat was left untouched.":
+    "Die Zugehörigkeit konnte nicht bestätigt werden. Der Chat blieb unverändert.",
+  "OpenCode could not confirm removal. Check the working chat before deleting it manually.":
+    "OpenCode konnte die Löschung nicht bestätigen. Prüfe den Arbeitschat, bevor du ihn von Hand löschst.",
+  "Working chat {{session}} (team {{team}}, member {{member}}): {{reason}}{{warning}}":
+    "Arbeitschat {{session}} (Team {{team}}, Mitglied {{member}}): {{reason}}{{warning}}",
+  " This warning could not be saved.": " Diese Warnung konnte nicht gespeichert werden.",
   "\n\nNote: the temporary member session {{extra}} could not be deleted ({{lastCleanupError}}); another cleanup attempt has been scheduled.":
     "\n\nHinweis: Die temporäre Mitgliedssession {{extra}} konnte nicht gelöscht werden ({{lastCleanupError}}); sie wurde für einen erneuten Bereinigungsversuch vorgemerkt.",
   " (repair case {{compensated_repairID}})":
