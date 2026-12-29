@@ -102,7 +102,7 @@ const COLORS = ["#7aa2ff", "#4fb3ff", "#34d399", "#f59e0b", "#fb7185", "#a78bfa"
 
 function emptyTeamInput(directory: string): TeamInput {
   return {
-    name: t("New team"),
+    name: "",
     emoji: "👥",
     color: "#a78bfa",
     description: "",
@@ -2005,7 +2005,10 @@ export default plugin.defineWindow((ctx) => {
 
   agentEmojiEd.Changed.Connect(() => notify());
   teamEmojiEd.Changed.Connect(() => notify());
-  Sessions.Changed.Connect(() => notify());
+  // Background activity in other sessions only affects status badges in the list view; redrawing an open editor can drop field focus.
+  Sessions.Changed.Connect(() => {
+    if (state.view.mode === "list") notify();
+  });
   Sessions.RoutedChanged.Connect(() => {
     notify();
     markFailuresSeen();
@@ -2033,10 +2036,10 @@ export default plugin.defineWindow((ctx) => {
     render: () =>
       ui.col({ w: "full", gap: 10, pad: 16 }, [
         ui.text(t("Custom skill"), { weight: "semibold", size: 15 }),
-        labeled("Name", ui.field({ label: "Name", editor: skillNameEd, placeholder: t("e.g. Source check"), w: "full" })),
-        labeled("ID (optional)", ui.field({ label: "ID (optional)", editor: skillIdEd, placeholder: t("e.g. source-check"), w: "full" })),
-        labeled(t("Description"), ui.field({ label: t("Description"), editor: skillDescEd, placeholder: t("When should the agent use this skill?"), w: "full" })),
-        labeled(t("Content"), ui.field({ label: t("Content"), editor: skillContentEd, placeholder: t("Instructions, checklist or rules …"), multiline: true, w: "full" })),
+        labeled("Name", ui.field({ key: "field-skill-name", label: "Name", editor: skillNameEd, placeholder: t("e.g. Source check"), w: "full" })),
+        labeled("ID (optional)", ui.field({ key: "field-skill-id", label: "ID (optional)", editor: skillIdEd, placeholder: t("e.g. source-check"), w: "full" })),
+        labeled(t("Description"), ui.field({ key: "field-skill-desc", label: t("Description"), editor: skillDescEd, placeholder: t("When should the agent use this skill?"), w: "full" })),
+        labeled(t("Content"), ui.field({ key: "field-skill-content", label: t("Content"), editor: skillContentEd, placeholder: t("Instructions, checklist or rules …"), multiline: true, w: "full" })),
         ui.row({ w: "full", gap: 8, justify: "end" }, [
           ui.button({ text: t("Cancel"), variant: "neutral", onPress: () => Dialog.Close() }),
           ui.button({ text: t("Apply"), variant: "contrast", onPress: () => saveSkillDialog() }),
@@ -2815,7 +2818,7 @@ export default plugin.defineWindow((ctx) => {
     const title = t("Limits");
     if (isNew) return section(title, [], t("You can set limits for tokens, costs and runs after saving."));
     const shown = limitsShown;
-    const field = (kind: LimitKind, label: string) => labeled(label, ui.field({ label: label, editor: limitEds[kind], placeholder: t("No limit"), size: "small", w: "full", disabled: !shown?.view }));
+    const field = (kind: LimitKind, label: string) => labeled(label, ui.field({ key: `field-limit-${kind}`, label: label, editor: limitEds[kind], placeholder: t("No limit"), size: "small", w: "full", disabled: !shown?.view }));
     return section(
       title,
       [
@@ -2942,22 +2945,22 @@ export default plugin.defineWindow((ctx) => {
         section(t("General"), [
           ui.row({ w: "full", gap: 10, align: "center" }, [
             avatarNode(agentEmojiEd.Text(), draft.color, draft.avatar, 52),
-            labeled("Name", ui.field({ label: "Name", editor: agentNameEd, placeholder: t("e.g. Research Scout"), w: "full" }), undefined, { grow: 1, minW: 0 }),
+            labeled("Name", ui.field({ key: "field-agent-name", label: "Name", editor: agentNameEd, placeholder: t("e.g. Research Scout"), w: "full" }), undefined, { w: "full", grow: 1, minW: 0 }),
           ]),
-          labeled("Emoji", ui.field({ label: "Emoji", editor: agentEmojiEd, placeholder: "🤖", w: 110 })),
+          labeled("Emoji", ui.field({ key: "field-agent-emoji", label: "Emoji", editor: agentEmojiEd, placeholder: "🤖", w: 110 })),
           labeled(t("Color"), colorPalette(draft.color, (color) => updateDraft({ color }))),
           labeled(
             "Avatar",
             avatarChoices(agentEmojiEd.Text(), draft.color, draft.avatar, (avatar) => updateDraft({ avatar })),
             t("Animated avatar – each one moves in its own way. Choose the emoji to use only the emoji."),
           ),
-          labeled(t("Short description"), ui.field({ label: t("Short description"), editor: agentDescEd, placeholder: t("What does this agent do, in one sentence?"), w: "full" })),
+          labeled(t("Short description"), ui.field({ key: "field-agent-desc", label: t("Short description"), editor: agentDescEd, placeholder: t("What does this agent do, in one sentence?"), w: "full" })),
         ]),
         section(
           t("Task & role"),
           [
-            labeled(t("Task / system prompt"), ui.field({ label: t("Task / system prompt"), editor: agentTaskEd, multiline: true, w: "full", placeholder: t("You are a … Approach: … Output: …") })),
-            labeled(t("Task for “Run now”"), ui.field({ label: t("Task for “Run now”"), editor: agentRunPromptEd, multiline: true, w: "full" }), t("This message is sent to the agent when you click the lightning button.")),
+            labeled(t("Task / system prompt"), ui.field({ key: "field-agent-task", label: t("Task / system prompt"), editor: agentTaskEd, multiline: true, w: "full", placeholder: t("You are a … Approach: … Output: …") })),
+            labeled(t("Task for “Run now”"), ui.field({ key: "field-agent-run-prompt", label: t("Task for “Run now”"), editor: agentRunPromptEd, multiline: true, w: "full" }), t("This message is sent to the agent when you click the lightning button.")),
           ],
           t("This is the agent's task and working instructions (system prompt). Describe its role, approach, rules and the result you want."),
         ),
@@ -2984,7 +2987,7 @@ export default plugin.defineWindow((ctx) => {
           labeled(
             t("Working folder"),
             ui.row({ w: "full", gap: 6, align: "center" }, [
-              ui.field({ label: t("Working folder"), editor: agentDirectoryEd, placeholder: baseDirectory(), size: "small", w: "full", grow: 1 }),
+              ui.field({ key: "field-agent-directory", label: t("Working folder"), editor: agentDirectoryEd, placeholder: baseDirectory(), size: "small", w: "full", grow: 1 }),
               ui.iconButton({ icon: "folder", label: t("Choose working folder"), variant: "neutral", size: "small", onPress: () => void pickAgentDirectory() }),
             ]),
             t("The agent works in this folder. New chats are created there."),
@@ -3021,7 +3024,7 @@ export default plugin.defineWindow((ctx) => {
             : [hint(isClosedPreset(draft.preset) ? t("With these permissions the agent uses no MCP server unless you choose some.") : t("With these permissions the agent may use every MCP server unless you choose some."))]),
         ]),
         section("Memory", [
-          ui.field({ label: "Memory", editor: agentMemoryEd, multiline: true, mono: true, w: "full" }),
+          ui.field({ key: "field-agent-memory", label: "Memory", editor: agentMemoryEd, multiline: true, mono: true, w: "full" }),
         ], t("This agent's permanent memory (memory/<agent-id>.md). It is loaded automatically on every run. The agent can read and extend it with the agent_sidebar_memory tool.")),
         section(t("Routines"), original ? routineList(original) : isNew ? newRoutineList() : [infoNote(t("This agent no longer exists."))], original ? `${routineHint()} ${t("Changes to routines are saved at once.")}` : routineHint()),
         limitsSection(!state.editingId),
@@ -3172,28 +3175,28 @@ export default plugin.defineWindow((ctx) => {
             ui.text(t("Run automatically"), { size: 13, grow: 1 }),
             ui.switch({ label: t("Run automatically"), checked: draft.value.enabled, onChange: (ev: UiEvent) => updateRoutine({ enabled: !!ev.checked }) }),
           ]),
-          labeled("Name", ui.field({ label: "Name", editor: routineNameEd, placeholder: t("Optional, e.g. Weekly report"), w: "full" })),
+          labeled("Name", ui.field({ key: "field-routine-name", label: "Name", editor: routineNameEd, placeholder: t("Optional, e.g. Weekly report"), w: "full" })),
           labeled(t("Trigger"), ui.select({ label: t("Trigger"), value: preset, options: presets, onChange: (ev: UiEvent) => setRoutineTriggerPreset(ev.value ?? "daily-9") })),
           preset === "custom-every"
             ? ui.col({ role: "group", label: t("Custom interval"), w: "full", gap: 4 }, [
-                ui.field({ label: t("Custom interval"), editor: routineEveryEd, placeholder: t("e.g. 2 hours or 30 minutes"), size: "small", w: "full" }),
+                ui.field({ key: "field-routine-every", label: t("Custom interval"), editor: routineEveryEd, placeholder: t("e.g. 2 hours or 30 minutes"), size: "small", w: "full" }),
                 hint(t("Interval as number + unit (e.g. “2 hours”, “30 minutes”).")),
               ])
             : null,
           preset === "files"
             ? ui.col({ role: "group", label: t("When files change"), w: "full", gap: 4 }, [
-                ui.field({ label: t("When files change"), editor: routineFilesEd, placeholder: "docs\n**/*.md", multiline: true, w: "full" }),
+                ui.field({ key: "field-routine-files", label: t("When files change"), editor: routineFilesEd, placeholder: "docs\n**/*.md", multiline: true, w: "full" }),
                 hint(t("One folder or pattern per line, relative to the working folder: “docs” is everything in this folder, “*.md” only files at the top, “**/*.md” also those in subfolders. “.git” and “node_modules” never count.")),
                 hint(t("It starts once nothing has changed for a few seconds, at most once a minute and 12 times an hour. What changes during a run of its own does not count, nor does anything while OpenCode is closed.")),
               ])
             : null,
           preset === "custom-cron"
             ? ui.col({ role: "group", label: t("Custom cron expression"), w: "full", gap: 4 }, [
-                ui.field({ label: t("Custom cron expression"), editor: routineCronEd, placeholder: t("Cron expression, e.g. 30 8 * * 1-5"), size: "small", w: "full" }),
+                ui.field({ key: "field-routine-cron", label: t("Custom cron expression"), editor: routineCronEd, placeholder: t("Cron expression, e.g. 30 8 * * 1-5"), size: "small", w: "full" }),
                 hint(t("Format: minute hour day month weekday (e.g. “0 9 * * 1-5” = weekdays at 09:00).")),
               ])
             : null,
-          labeled(t("Task for every run"), ui.field({ label: t("Task for every run"), editor: routinePromptEd, multiline: true, w: "full" })),
+          labeled(t("Task for every run"), ui.field({ key: "field-routine-prompt", label: t("Task for every run"), editor: routinePromptEd, multiline: true, w: "full" })),
           !draft.target ? hint(t("The routine is saved together with the agent.")) : null,
         ]),
       ],
@@ -3244,20 +3247,20 @@ export default plugin.defineWindow((ctx) => {
         section(t("General"), [
           ui.row({ w: "full", gap: 10, align: "center" }, [
             avatarNode(teamEmojiEd.Text() || "👥", draft.color, null, 52),
-            labeled(t("Team name"), ui.field({ label: t("Team name"), editor: teamNameEd, placeholder: t("e.g. Research team"), w: "full" }), undefined, { grow: 1, minW: 0 }),
+            labeled(t("Team name"), ui.field({ key: "field-team-name", label: t("Team name"), editor: teamNameEd, placeholder: t("e.g. Research team"), w: "full" }), undefined, { w: "full", grow: 1, minW: 0 }),
           ]),
-          labeled("Emoji", ui.field({ label: "Emoji", editor: teamEmojiEd, placeholder: "👥", w: 110 })),
+          labeled("Emoji", ui.field({ key: "field-team-emoji", label: "Emoji", editor: teamEmojiEd, placeholder: "👥", w: 110 })),
           labeled(t("Color"), colorPalette(draft.color, (color) => updateTeamDraft({ color }))),
-          labeled(t("Short description"), ui.field({ label: t("Short description"), editor: teamDescEd, placeholder: t("What is this team for?"), w: "full" })),
+          labeled(t("Short description"), ui.field({ key: "field-team-desc", label: t("Short description"), editor: teamDescEd, placeholder: t("What is this team for?"), w: "full" })),
           labeled(
             t("Team goal / default task"),
-            ui.field({ label: t("Team goal / default task"), editor: teamGoalEd, multiline: true, w: "full", placeholder: t("e.g. Research industry news every week and write a compact overview with sources.") }),
+            ui.field({ key: "field-team-goal", label: t("Team goal / default task"), editor: teamGoalEd, multiline: true, w: "full", placeholder: t("e.g. Research industry news every week and write a compact overview with sources.") }),
             t("The team receives this goal when you click “Run now”. You can write other tasks in the team chat at any time."),
           ),
           labeled(
             t("Working folder"),
             ui.row({ w: "full", gap: 6, align: "center" }, [
-              ui.field({ label: t("Working folder"), editor: teamDirectoryEd, placeholder: baseDirectory(), size: "small", w: "full", grow: 1 }),
+              ui.field({ key: "field-team-directory", label: t("Working folder"), editor: teamDirectoryEd, placeholder: baseDirectory(), size: "small", w: "full", grow: 1 }),
               ui.iconButton({ icon: "folder", label: t("Choose working folder"), variant: "neutral", size: "small", onPress: () => void pickTeamDirectory() }),
             ]),
             t("The team chat runs in this folder."),
@@ -3312,6 +3315,7 @@ export default plugin.defineWindow((ctx) => {
                   ])
                 : null,
               ui.field({
+                key: "field-team-board",
                 label: t("Team board"),
                 editor: boardEd,
                 multiline: true,
@@ -3488,6 +3492,7 @@ export default plugin.defineWindow((ctx) => {
       ui.row({ w: "full", gap: 8, align: "end" }, [
         ui.col({ role: "group", label: t("Message to the team"), grow: 1, minW: 0 }, [
           ui.field({
+            key: inWindow ? "field-team-chat-window" : "field-team-chat-panel",
             label: t("Message to the team"),
             editor: teamChatEditorFor(inWindow),
             placeholder: t("Write to the team … (use @Name to address someone)"),
