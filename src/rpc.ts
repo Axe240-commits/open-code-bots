@@ -39,6 +39,12 @@ export const Agents = Rpc.define({
     getTeamBoard: method,
     setTeamBoard: method,
     teamSession: method,
+    /** Shared team group chat: messages, active/waiting members and per-member working sessions. */
+    getTeamChat: method,
+    /** Posts a user message to the team group chat and wakes the matching members. */
+    postTeamChat: method,
+    /** Opens or creates the persistent working session of one team member for inspecting tool calls. */
+    teamMemberSession: method,
     runTeam: method,
     stopTeam: method,
     /** Recorded runs, newest first; optionally only those of one bot or team. */

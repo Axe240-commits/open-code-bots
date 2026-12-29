@@ -171,16 +171,15 @@ Presets:
 
 ### Teams (Gruppen)
 
-- Tab **Teams** im Panel: Teams anlegen/bearbeiten/löschen, Mitglieder auswählen, Lead bestimmen, Teamziel und Arbeitsordner festlegen
-- Ein Team ist eine Gruppe von Agenten, die gemeinsam an einer Aufgabe arbeiten:
-  - Der **Lead** nutzt seine eigenen Skills/Rechte/Modell und bekommt für Team-Läufe zusätzliche Werkzeuge:
-    - `agent_sidebar_team_board` – gemeinsames Team-Board lesen/ergänzen/ersetzen
-    - `agent_sidebar_team_delegate` – Teilaufgabe an ein Mitglied delegieren und auf das Ergebnis warten (max. 8 Delegationen pro Team-Chat; Zähler wird bei `runTeam` und `stopTeam` zurückgesetzt)
-    - `agent_sidebar_team_message` – Nachricht an Mitglied/Team im Team-Protokoll hinterlassen
-  - **Mitglieder** arbeiten pro Delegation in einer isolierten temporären Session mit ihren Skills und Rechten; die Session wird nach der Teilaufgabe aufgeräumt, ihre Ergebnisse landen auf dem Team-Board und beim Lead
-  - Team-Board und Team-Nachrichten sind im Team-Editor einsehbar; das Board kann dort auch bearbeitet werden
-- Klick auf ein Team öffnet den Team-Chat (Session mit dem Lead); der Blitz-Button startet einen Lauf mit dem Teamziel
-- Während eines Team-Laufs werden „Fertig“-Benachrichtigungen der Mitglieder unterdrückt; nur das finale Team-Ergebnis meldet sich
+- Tab **Teams** im Panel: Teams anlegen/bearbeiten/löschen, Mitglieder auswählen, Modus (**Alle Nachrichten** oder **Nur bei @Erwähnung**), optionalen Lead (oder alle gleichberechtigt), Teamziel und Arbeitsordner festlegen
+- **Gemeinsamer Team-Chat:** Alle Mitglieder laufen jeweils in ihrem eigenen dauerhaften Arbeits-Chat (mit eigenem Modell, eigenen Skills und eigenen Rechten) und posten sichtbar unter ihrem eigenen Namen in den gemeinsamen Team-Chat (`teams/<team-id>/CHAT.json`):
+  - `agent_sidebar_team_chat_read` – ungelesene Nachrichten (Posteingang je Mitglied) oder Verlauf lesen
+  - `agent_sidebar_team_chat_post` – sichtbar im Team-Chat posten; `@Name` weckt gezielt angesprochene Mitglieder
+  - `agent_sidebar_team_members` – Teilnehmerliste mit Rollen
+  - `agent_sidebar_team_board` – gemeinsames Team-Board lesen/ergänzen/ersetzen
+- **Modi & Lead:** Mit Lead hört dieser neue Nachrichten von dir zuerst und kann Teile per `@Name` übergeben. Ohne Lead arbeiten alle gleichberechtigt. Nach 12 automatischen Agent-Antworten je Nutzer-Nachricht pausieren weitere Antworten als Schutz gegen Endlosschleifen.
+- Klick auf ein Team (oder **Team-Chat**) öffnet den gemeinsamen Gruppenchat im Panel – oder auf Wunsch im **eigenen Fenster** (`windows`-Capability). Ein Klick auf ein Mitglied im Team-Chat öffnet seinen eigenen Arbeits-Chat für Details und Tool-Aufrufe.
+- Das Team-Board bleibt im Team-Editor einsehbar und bearbeitbar.
 
 ### Integrationen
 
@@ -245,7 +244,7 @@ Plugin-Datenhaltung bleibt lokal im Plugin-Datenordner:
 ├── limits.json          Limits und heutiger Verbrauch (nur, wenn du Limits setzt)
 ├── memory/<agent-id>.md Memory-Dateien
 ├── skills/<agent-id>/   Eigene Skills (SKILL.md)
-├── teams/<team-id>/     BOARD.md und MESSAGES.md
+├── teams/<team-id>/     BOARD.md, MESSAGES.md und CHAT.json (gemeinsamer Team-Chat)
 ├── routine-journals/<txId>.json  transaktionale Routine-Journale (werden nach erfolgreichem Abschluss bzw. Wiederherstellung entfernt)
 ├── deletion-intents/<txId>.json  Löschjournale (Dateischritte, Session-/Übergabe-/Automationsschritte, Snapshots, Reparaturfälle)
 ├── deletion-trash/<txId>/        gesicherte Dateien bis zur bestätigten Löschung

@@ -20,6 +20,7 @@ import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
 import { createSubagentGuard, type Evaluation } from "./subagent-permissions.js";
+import { buildTeamChatInstructions, createTeamChat, type MemberSessionEntry, type TeamChatMember, type TeamChatTeam } from "./team-chat.js";
 import type {
   RunOwner,
   AgentInput,
@@ -207,14 +208,21 @@ function isAutomationNotFoundError(error: unknown): boolean {
   return isResourceNotFound(error, "automation");
 }
 
+const TEAM_CHAT_PERMISSIONS: Rule[] = [
+  { action: "agent_sidebar_team_board", resource: "*", effect: "allow" },
+  { action: "agent_sidebar_team_chat_post", resource: "*", effect: "allow" },
+  { action: "agent_sidebar_team_chat_read", resource: "*", effect: "allow" },
+  { action: "agent_sidebar_team_members", resource: "*", effect: "allow" },
+];
+
 const TEAM_LEAD_PERMISSIONS: Rule[] = [
   { action: "agent_sidebar_team_delegate", resource: "*", effect: "allow" },
-  { action: "agent_sidebar_team_board", resource: "*", effect: "allow" },
+  ...TEAM_CHAT_PERMISSIONS,
   { action: "agent_sidebar_team_message", resource: "*", effect: "allow" },
 ];
 
 const TEAM_MEMBER_PERMISSIONS: Rule[] = [
-  { action: "agent_sidebar_team_board", resource: "*", effect: "allow" },
+  ...TEAM_CHAT_PERMISSIONS,
   { action: "agent_sidebar_team_message", resource: "*", effect: "allow" },
 ];
 
@@ -508,6 +516,7 @@ export default Plugin.define({
     const teamDir = (id: string): string => safePath(teamsRoot(), id);
     const teamBoardFile = (id: string): string => safePath(teamDir(id), "BOARD.md");
     const teamMessagesFile = (id: string): string => safePath(teamDir(id), "MESSAGES.md");
+    const teamChatFile = (id: string): string => safePath(teamDir(id), "CHAT.json");
     const memoryFile = (id: string): string => safePath(memoryDir(), `${id}.md`);
     const agentSkillDir = (agentID: string, skillID: string): string =>
       safePath(skillsDir(), agentID, slugify(skillID) || "skill");
@@ -2421,6 +2430,8 @@ export default Plugin.define({
               goal: typeof snapshot.goal === "string" ? snapshot.goal : "",
               memberIDs: [...(snapshot.memberIDs as string[])],
               leadID: (snapshot.leadID as string | null) ?? null,
+              ...(snapshot.noLead === true ? { noLead: true } : snapshot.noLead === false ? { noLead: false } : {}),
+              ...(snapshot.chatMode === "mentions" || snapshot.chatMode === "all" ? { chatMode: snapshot.chatMode } : {}),
               directory: typeof snapshot.directory === "string" ? snapshot.directory : null,
               created: typeof snapshot.created === "number" ? snapshot.created : Date.now(),
               updated: typeof snapshot.updated === "number" ? snapshot.updated : Date.now(),
@@ -5672,6 +5683,8 @@ export default Plugin.define({
           goal: String(input.goal ?? ""),
           memberIDs,
           leadID,
+          ...(input.noLead === true ? { noLead: true } : input.noLead === false ? { noLead: false } : {}),
+          ...(input.chatMode === "mentions" || input.chatMode === "all" ? { chatMode: input.chatMode } : {}),
           directory: typeof input.directory === "string" && input.directory ? input.directory : null,
           created: typeof input.created === "number" ? input.created : Date.now(),
           updated: typeof input.updated === "number" ? input.updated : Date.now(),
@@ -7233,6 +7246,180 @@ export default Plugin.define({
       await Promise.all([ctx.agent.reload().catch(() => undefined), ctx.skill.reload().catch(() => undefined)]);
     }
 
+    const isTeamChatMemberSession = (teamId: string, memberId: string, info: any): boolean => {
+      const metadata = (info?.metadata ?? {}) as Record<string, unknown>;
+      return metadata.agentSidebarTeamChat === true && String(metadata.agentSidebarTeamId ?? "") === teamId && String(metadata.agentSidebarTeamMemberId ?? "") === memberId;
+    };
+
+    const teamChatDescriptor = (team: TeamRecord): TeamChatTeam => ({
+      id: team.id,
+      name: team.name,
+      goal: team.goal,
+      description: team.description,
+      chatMode: team.chatMode === "mentions" ? "mentions" : "all",
+      leadID: team.noLead ? null : teamLeadID(team),
+      members: team.memberIDs
+        .map((id) => getRecord(id))
+        .filter((record): record is AgentRecord => !!record)
+        .map(
+          (record): TeamChatMember => ({
+            id: record.id,
+            name: record.name,
+            emoji: record.emoji || "🤖",
+            color: record.color,
+            avatar: record.avatar ?? null,
+            description: record.description || record.task.split("\n")[0] || "",
+          }),
+        ),
+    });
+
+    async function cleanupTeamChatSessions(teamId: string, entries: MemberSessionEntry[]): Promise<void> {
+      for (const { memberId, sessionID } of entries) {
+        if (!sessionID) continue;
+        try {
+          const checked = await readSessionInfoForOwnership(sessionID);
+          if (!checked.exists) {
+            limits.gone(sessionID);
+            continue;
+          }
+          if (!isTeamChatMemberSession(teamId, memberId, checked.info)) continue;
+          const owner = delegationOwner({ teamId, memberId });
+          runHistory.observe(sessionID, owner, checked.info);
+          limits.observe(sessionID, owner, checked.info);
+          await ctx.session.interrupt({ sessionID, resume: false }).catch(() => undefined);
+          await ctx.session.remove({ sessionID }).catch(() => undefined);
+          limits.gone(sessionID);
+        } catch {
+          // Best-effort cleanup of working sessions; never corrupt already committed records.
+        }
+      }
+    }
+
+    async function ensureTeamMemberSession(
+      team: TeamRecord,
+      member: AgentRecord,
+      isCancelled?: () => boolean,
+    ): Promise<{ sessionID: string; directory: string } | null> {
+      if (isCancelled?.()) return null;
+      const descriptor = teamChatDescriptor(team);
+      const memberDesc = descriptor.members.find((item) => item.id === member.id) ?? {
+        id: member.id,
+        name: member.name,
+        emoji: member.emoji || "🤖",
+        color: member.color,
+        avatar: member.avatar ?? null,
+        description: member.description,
+      };
+      const instructions = buildTeamChatInstructions(descriptor, memberDesc);
+      const directory = team.directory || member.directory || ctx.location.directory;
+      const existingID = teamChat.getMemberSession(team.id, member.id);
+      if (existingID && isSupportedSessionID(existingID)) {
+        try {
+          const checked = await readSessionInfoForOwnership(existingID);
+          if (isCancelled?.()) return null;
+          if (checked.exists && isTeamChatMemberSession(team.id, member.id, checked.info)) {
+            await ctx.session.instructions.entry.put({ sessionID: existingID, key: "agents-sidebar-team", value: instructions }).catch(() => undefined);
+            return { sessionID: existingID, directory: checked.info?.location?.directory || directory };
+          }
+        } catch {
+          // Fall through and create a fresh working session if the old one disappeared.
+        }
+      }
+      if (isCancelled?.()) return null;
+      const model = member.model ?? (await resolveDefaultModel());
+      if (isCancelled?.()) return null;
+      const input: Record<string, unknown> = {
+        title: `${team.emoji || "👥"} ${team.name} · ${member.emoji || "🤖"} ${member.name}`,
+        agent: member.id,
+        location: { directory },
+        metadata: {
+          agentSidebarTeamId: team.id,
+          agentSidebarTeamMemberId: member.id,
+          agentSidebarTeamChat: true,
+        },
+        permissions: TEAM_CHAT_PERMISSIONS,
+      };
+      if (model) {
+        input.model = {
+          providerID: model.providerID,
+          id: model.id,
+          ...(member.model?.variant ? { variant: member.model.variant } : {}),
+        };
+      }
+      const created = (await ctx.session.create(input as any)) as any;
+      const sessionID = String(created?.data?.id ?? created?.id ?? created?.sessionID ?? "");
+      if (!sessionID) throw new Error(say("The working chat for {{name}} could not be created.", { name: member.name }));
+      // K221: if stopTeam/removeTeam ran while session.create was in flight, clean up the unused session and abort.
+      if (isCancelled?.()) {
+        await ctx.session.remove({ sessionID }).catch(() => undefined);
+        return null;
+      }
+      await ctx.session.instructions.entry.put({ sessionID, key: "agents-sidebar-team", value: instructions }).catch(() => undefined);
+      if (isCancelled?.()) {
+        await ctx.session.remove({ sessionID }).catch(() => undefined);
+        return null;
+      }
+      await teamChat.setMemberSession(team.id, member.id, sessionID);
+      if (isCancelled?.()) {
+        await teamChat.clearMemberSession(team.id, member.id, sessionID).catch(() => undefined);
+        await ctx.session.remove({ sessionID }).catch(() => undefined);
+        return null;
+      }
+      return { sessionID, directory };
+    }
+
+    const teamChat = createTeamChat({
+      readFile: async (teamId) => {
+        await assertNoSymlinkEscape(dataDir(), teamChatFile(teamId));
+        try {
+          return await readRegularFile(teamChatFile(teamId), MAX_RUNS_FILE);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+          throw error;
+        }
+      },
+      writeFile: async (teamId, content) => {
+        if (runsReleased) return;
+        await ensureTeamDir(teamId);
+        await assertNoSymlinkEscape(dataDir(), teamChatFile(teamId));
+        await writeOwnedFile(teamChatFile(teamId), content);
+      },
+      getTeam: (teamId) => {
+        const team = teams.find((item) => item.id === teamId);
+        return team ? teamChatDescriptor(team) : null;
+      },
+      wakeMember: async (descriptor, memberDesc, _reason, isCancelled) => {
+        if (isCancelled()) return null;
+        const team = teams.find((item) => item.id === descriptor.id);
+        const member = getRecord(memberDesc.id);
+        if (!team || !member || !team.memberIDs.includes(member.id)) return null;
+        const created = await ensureTeamMemberSession(team, member, isCancelled);
+        if (!created || isCancelled()) return null;
+        const { sessionID } = created;
+        // K222: team work counts against the team's limits only (matching README), never the member's own chat limit.
+        await limits.allow(limitKey({ agentId: null, teamId: team.id }), sessionID);
+        if (isCancelled()) return null;
+        const wakePrompt = `Es gibt neue Nachrichten im Team-Chat „${team.name}“. Rufe zuerst \`agent_sidebar_team_chat_read\` (action: "unread") auf. Poste deine Antwort sichtbar mit \`agent_sidebar_team_chat_post\`, oder beende deinen Zug still ohne zu posten, wenn du nichts Neues beizutragen hast.`;
+        const pressed = runHistory.expect(sessionID);
+        try {
+          for (let tries = 0; tries < 20 && Date.now() <= pressed; tries++) await new Promise((resolve) => setTimeout(resolve, 2));
+          if (isCancelled()) {
+            runHistory.unexpect(sessionID);
+            return null;
+          }
+          if (Date.now() <= pressed) runHistory.unsure(sessionID);
+          await ctx.session.prompt({ sessionID, text: wakePrompt, delivery: "queue" } as any);
+        } catch (error) {
+          runHistory.unexpect(sessionID);
+          throw error;
+        }
+        return sessionID;
+      },
+      onChanged: (teamId) => {
+        void pushChanged({ teamId, source: "team-chat" });
+      },
+    });
+
     const runsFile = (): string => path.join(dataDir(), "runs.json");
     const delegationOwner = (entry: { memberId: string; teamId: string }): RunOwner => ({
       kind: "member",
@@ -7246,6 +7433,8 @@ export default Plugin.define({
       owner: (sessionID: string): RunOwner | null => {
         const delegation = teamDelegations.get(sessionID);
         if (delegation) return delegationOwner(delegation);
+        const chatMember = teamChat.ownerBySession(sessionID);
+        if (chatMember) return delegationOwner(chatMember);
         const team = teams.find((item) => item.sessionID === sessionID);
         if (team) return { kind: "team", agentId: teamLeadID(team), teamId: team.id, name: team.name };
         const record = records.find((item) => item.sessionID === sessionID || item.previousSessions.includes(sessionID));
@@ -7253,13 +7442,18 @@ export default Plugin.define({
       },
       owns: (owner: RunOwner, sessionID: string, session: any): boolean => {
         const [agentId, teamId] = [owner.agentId ?? "", owner.teamId ?? ""];
-        if (owner.kind === "member") return isDelegationOwnSession({ sessionID, teamId, memberId: agentId }, session);
+        if (owner.kind === "member") {
+          return isDelegationOwnSession({ sessionID, teamId, memberId: agentId }, session) || isTeamChatMemberSession(teamId, agentId, session);
+        }
         return owner.kind === "team" ? isTeamOwnSession(teamId, sessionID, session) : isAgentOwnSession(agentId, sessionID, session);
       },
       sessions: (): string[] =>
-        [...records.flatMap((item) => [item.sessionID, ...item.previousSessions]), ...teams.map((item) => item.sessionID), ...teamDelegations.keys()].filter(
-          (id): id is string => !!id,
-        ),
+        [
+          ...records.flatMap((item) => [item.sessionID, ...item.previousSessions]),
+          ...teams.map((item) => item.sessionID),
+          ...teamDelegations.keys(),
+          ...teamChat.allMemberSessions(),
+        ].filter((id): id is string => !!id),
     };
     const runHistory = createRunHistory({
       read: async () => {
@@ -7674,7 +7868,8 @@ export default Plugin.define({
         return checked.exists ? checked.info : undefined;
       },
       ...runSources,
-      teamSession: (teamId) => teams.find((item) => item.id === teamId)?.sessionID ?? null,
+      teamSession: (teamId, sessionID) =>
+        sessionID && teamChat.ownerBySession(sessionID) ? null : (teams.find((item) => item.id === teamId)?.sessionID ?? null),
       children: async (sessionID) => (await childSessions(sessionID)).items,
       interrupt: async (sessionID) => {
         await ctx.session.interrupt({ sessionID, resume: false }).catch((error: unknown) => {
@@ -7797,6 +7992,7 @@ export default Plugin.define({
       recordingRuns = true;
       await runHistory.load();
       await limits.load();
+      await teamChat.preload(teams.map((item) => item.id));
       void followRuns(
         {
           sync: () => {
@@ -7808,7 +8004,10 @@ export default Plugin.define({
             const sessionID = received.data?.sessionID;
             if (sessionID && received.type === "session.execution.started") {
               if (records.length > 0) subagents.began(sessionID, received.created ?? Date.now());
-            } else if (sessionID && received.type.startsWith("session.execution.")) subagents.ended(sessionID);
+            } else if (sessionID && received.type.startsWith("session.execution.")) {
+              subagents.ended(sessionID);
+              teamChat.onSessionIdle(sessionID);
+            }
             const event = limits.explain(received);
             void limits.handle(event).catch(() => undefined);
             return runHistory.handle(event);
@@ -8283,8 +8482,12 @@ export default Plugin.define({
         .map(([sessionID, value]) => ({ sessionID, memberId: value.memberId }));
       const view: TeamView = {
         ...team,
+        chatMode: team.chatMode === "mentions" ? "mentions" : "all",
+        noLead: team.noLead === true,
         leadID: teamLeadID(team),
         memberSessions,
+        teamChatSessions: teamChat.memberSessionsOf(team.id),
+        activeMembers: teamChat.activeMembersOf(team.id),
         delegationSessions,
         routines: routineEntries(teamOwner(team.id)),
         removingRoutines: routines.removing(teamOwner(team.id)),
@@ -8554,6 +8757,15 @@ Regeln:
       agentID: string,
     ): { team: TeamRecord; role: "lead" | "member"; memberId?: string; leadId: string } | undefined {
       if (!sessionID || !agentID) return undefined;
+      const chatMember = teamChat.ownerBySession(sessionID);
+      if (chatMember) {
+        if (chatMember.memberId !== agentID) return undefined;
+        const team = teams.find((item) => item.id === chatMember.teamId);
+        if (!team || !team.memberIDs.includes(chatMember.memberId) || !getRecord(chatMember.memberId)) return undefined;
+        const leadID = team.noLead ? "" : (teamLeadID(team) ?? "");
+        const role: "lead" | "member" = leadID && leadID === agentID ? "lead" : "member";
+        return { team, role, memberId: chatMember.memberId, leadId: leadID };
+      }
       const mapped = sessionTeams.get(sessionID);
       if (mapped) {
         if (mapped.role !== "member" || !mapped.memberId || mapped.memberId !== agentID) return undefined;
@@ -11435,6 +11647,133 @@ Regeln für dich:
           return { content: say("The message to {{to}} was saved in the team log. All team members and the lead can see it with agent_sidebar_team_board (action read).", { to }) };
         },
       });
+
+      editor.add({
+        name: "team_chat_read",
+        description:
+          "Lies neue (action: 'unread') oder bisherige (action: 'history') Nachrichten im gemeinsamen Team-Chat. Gibt Absender, Zeitstempel, @Erwähnungen und Teilnehmerliste zurück.",
+        options: { namespace: "agent_sidebar" },
+        input: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["unread", "history"] },
+            limit: { type: "number" },
+          },
+          additionalProperties: false,
+        } as any,
+        execute: async (rawInput: any, context: any) => {
+          if (loadError) return { content: loadError() };
+          const input = (rawInput ?? {}) as { action?: "unread" | "history"; limit?: number };
+          const resolved = resolveTeamContext(String(context?.sessionID ?? ""), String(context?.agent ?? ""));
+          if (!resolved) return { content: say("This tool is only available during a team run.") };
+          const memberId = resolved.memberId ?? resolved.leadId;
+          const descriptor = teamChatDescriptor(resolved.team);
+          const action = input.action === "history" ? "history" : "unread";
+          const result = await teamChat.readForMember(descriptor, memberId, action, input.limit);
+          return {
+            content: JSON.stringify(
+              {
+                me: memberId,
+                team: { id: descriptor.id, name: descriptor.name, goal: descriptor.goal, chatMode: descriptor.chatMode, leadID: descriptor.leadID },
+                participants: descriptor.members.map((m) => ({
+                  id: m.id,
+                  name: m.name,
+                  isLead: descriptor.leadID === m.id,
+                  description: m.description,
+                })),
+                unreadCount: result.unreadCount,
+                messages: result.messages.map((m) => ({
+                  id: m.id,
+                  sender: m.senderName,
+                  senderId: m.senderId,
+                  senderKind: m.senderKind,
+                  text: m.text,
+                  mentions: m.mentions,
+                  at: new Date(m.created).toISOString(),
+                })),
+              },
+              null,
+              2,
+            ),
+          };
+        },
+      });
+
+      editor.add({
+        name: "team_chat_post",
+        description:
+          "Poste eine Nachricht unter deinem eigenen Namen sichtbar im gemeinsamen Team-Chat. Nutze @Name, um andere Teammitglieder gezielt anzusprechen.",
+        options: { namespace: "agent_sidebar" },
+        input: {
+          type: "object",
+          properties: {
+            text: { type: "string" },
+          },
+          required: ["text"],
+          additionalProperties: false,
+        } as any,
+        execute: async (rawInput: any, context: any) => {
+          if (loadError) return { content: loadError() };
+          const input = (rawInput ?? {}) as { text?: string };
+          const resolved = resolveTeamContext(String(context?.sessionID ?? ""), String(context?.agent ?? ""));
+          if (!resolved) return { content: say("This tool is only available during a team run.") };
+          const team = resolved.team;
+          try {
+            await assertNoUnknownDeletionBase("agent");
+            await assertNoUnknownDeletionBase("team");
+            await assertNoOpenDeletionForTeam(team.id);
+          } catch (error) {
+            const msg = errorMessage(error);
+            if (hasErrorCode(error, "repair-open")) return { content: msg };
+            throw error;
+          }
+          const memberId = resolved.memberId ?? resolved.leadId;
+          return withTeamResourceLocks([team.id], async () => {
+            const current = resolveTeamContext(String(context?.sessionID ?? ""), String(context?.agent ?? ""));
+            if (!current || current.team.id !== team.id || !teams.some((item) => item.id === team.id)) {
+              return { content: say("You are no longer a member of this team.") };
+            }
+            const descriptor = teamChatDescriptor(current.team);
+            const member = descriptor.members.find((m) => m.id === memberId);
+            if (!member) return { content: say("You are no longer a member of this team.") };
+            const { message, pausedByLimit } = await teamChat.postAgentMessage(descriptor, member, String(input.text ?? ""));
+            return {
+              content: pausedByLimit
+                ? say("Posted to the team chat (id {{id}}). Automatic replies paused after the turn limit.", { id: message.id })
+                : say("Posted to the team chat (id {{id}}).", { id: message.id }),
+            };
+          });
+        },
+      });
+
+      editor.add({
+        name: "team_members",
+        description: "Zeigt alle Mitglieder dieses Teams mit Namen, Rolle (Lead/Mitglied) und Kurzbeschreibung.",
+        options: { namespace: "agent_sidebar" },
+        input: { type: "object", properties: {}, additionalProperties: false } as any,
+        execute: async (_rawInput: any, context: any) => {
+          if (loadError) return { content: loadError() };
+          const resolved = resolveTeamContext(String(context?.sessionID ?? ""), String(context?.agent ?? ""));
+          if (!resolved) return { content: say("This tool is only available during a team run.") };
+          const descriptor = teamChatDescriptor(resolved.team);
+          return {
+            content: JSON.stringify(
+              {
+                team: { id: descriptor.id, name: descriptor.name, goal: descriptor.goal, chatMode: descriptor.chatMode, leadID: descriptor.leadID },
+                participants: descriptor.members.map((m) => ({
+                  id: m.id,
+                  name: m.name,
+                  emoji: m.emoji,
+                  isLead: descriptor.leadID === m.id,
+                  description: m.description,
+                })),
+              },
+              null,
+              2,
+            ),
+          };
+        },
+      });
     });
 
     const confirmedSecretSearches = new Set<string>();
@@ -13105,6 +13444,16 @@ Regeln für dich:
           intent.phase = "committed";
           await writeDeletionIntent(intent).catch(() => undefined);
           await clearDeletionIntent(intent).catch(() => undefined);
+          // K220: stop and remove persistent team-chat working sessions of the deleted agent.
+          for (const plan of planned) {
+            if (plan.memberIDs.length === 0) {
+              const forgotten = teamChat.forgetTeam(plan.team.id);
+              await cleanupTeamChatSessions(plan.team.id, forgotten);
+            } else {
+              const pruned = await teamChat.pruneMembers(plan.team.id, plan.memberIDs).catch(() => []);
+              await cleanupTeamChatSessions(plan.team.id, pruned);
+            }
+          }
           memoryOperations.delete(record.id);
           activeMemorySaves.delete(record.id);
           await reloadRuntime();
@@ -13450,9 +13799,12 @@ Regeln für dich:
           const agents = [];
           for (const record of records) agents.push({ id: record.id, ...(await exportedAgent(record)), limits: await exportedLimits(limitKey({ agentId: record.id, teamId: null })) });
           const saved = [];
-          for (const { id, name, emoji, color, description, goal, memberIDs, leadID, directory } of teams) {
+          for (const { id, name, emoji, color, description, goal, memberIDs, leadID, noLead, chatMode, directory } of teams) {
             saved.push({
-              id, name, emoji, color, description, goal, memberIDs, leadID, directory,
+              id, name, emoji, color, description, goal, memberIDs, leadID,
+              ...(noLead ? { noLead: true } : {}),
+              ...(chatMode === "mentions" ? { chatMode } : {}),
+              directory,
               board: await readTeamBoard(id),
               routines: routines.list(teamOwner(id)).map(exportedRoutine),
               limits: await exportedLimits(limitKey({ agentId: null, teamId: id })),
@@ -13495,6 +13847,8 @@ Regeln für dich:
           for (const memberID of memberIDs) await assertNoOpenDeletionForAgent(memberID);
           const leadID =
             typeof data.leadID === "string" && memberIDs.includes(data.leadID) ? data.leadID : memberIDs[0];
+          const noLead = data.noLead === true;
+          const chatMode = data.chatMode === "mentions" ? "mentions" : "all";
           const emoji = Array.from(String(data.emoji ?? "").trim() || "👥").slice(0, 2).join("") || "👥";
           const color = /^#[0-9a-fA-F]{6}$/.test(String(data.color ?? "")) ? String(data.color) : "#a78bfa";
           const description = String(data.description ?? "").trim();
@@ -13522,6 +13876,8 @@ Regeln für dich:
               goal,
               memberIDs,
               leadID,
+              noLead,
+              chatMode,
               directory,
               updated: now,
             };
@@ -13536,6 +13892,8 @@ Regeln für dich:
               goal,
               memberIDs,
               leadID,
+              noLead,
+              chatMode,
               directory,
               created: now,
               updated: now,
@@ -13552,6 +13910,7 @@ Regeln für dich:
           await ensureTeamDir(team.id);
           await assertNoSymlinkEscape(dataDir(), teamBoardFile(team.id));
           await assertNoSymlinkEscape(dataDir(), teamMessagesFile(team.id));
+          await assertNoSymlinkEscape(dataDir(), teamChatFile(team.id));
           await assertTeamsPersistWritable();
 
           const previousTeams = teams;
@@ -13762,6 +14121,10 @@ Regeln für dich:
           if (leadJournal) {
             if (await clearTeamLeadJournal(leadJournal.txId)) leadJournal = null;
           }
+          if (existing) {
+            const pruned = await teamChat.pruneMembers(team.id, team.memberIDs).catch(() => []);
+            await cleanupTeamChatSessions(team.id, pruned);
+          }
           await pushChanged({ teamId: team.id });
           return teamView(team) as unknown as Record<string, unknown>;
           }
@@ -13782,6 +14145,10 @@ Regeln für dich:
             await assertNoSymlinkEscape(dataDir(), teamDir(team.id));
             await assertNoSymlinkEscape(dataDir(), teamBoardFile(team.id));
             await assertNoSymlinkEscape(dataDir(), teamMessagesFile(team.id));
+            await assertNoSymlinkEscape(dataDir(), teamChatFile(team.id));
+            // K220: stop active/pending team chat wakes and wait for in-flight writes before staging files.
+            teamChat.stopTeam(team.id);
+            await teamChat.drain(team.id);
             // K28: only verified temporary delegation sessions are cleaned via finishDelegationCleanup.
             // Check this before creating a deletion journal, so a refused deletion leaves nothing new.
             const pendingErrors = await retryPendingDelegationCleanups(team.id);
@@ -13917,6 +14284,8 @@ Regeln für dich:
             intent.phase = "committed";
             await writeDeletionIntent(intent).catch(() => undefined);
             await clearDeletionIntent(intent).catch(() => undefined);
+            const forgotten = teamChat.forgetTeam(team.id);
+            await cleanupTeamChatSessions(team.id, forgotten);
             await pushChanged({ teamId: team.id, removed: true });
             return {};
           }).finally(() => dropLeftRoutines().catch(() => undefined));
@@ -13974,6 +14343,42 @@ Regeln für dich:
             sessionID,
             directory: team.sessionDirectory || team.directory || lead?.directory || ctx.location.directory,
           } as unknown as Record<string, unknown>;
+        }),
+
+      getTeamChat: (raw) =>
+        withLock(async () => {
+          const input = raw as { id?: string };
+          const team = teams.find((item) => item.id === String(input?.id ?? ""));
+          if (!team) throw new Error(say("Team not found."));
+          await assertNoOpenDeletionForTeam(team.id);
+          return (await teamChat.getState(teamChatDescriptor(team))) as unknown as Record<string, unknown>;
+        }),
+
+      postTeamChat: (raw) =>
+        withLock(async () => {
+          const input = raw as { id?: string; text?: string };
+          const team = teams.find((item) => item.id === String(input?.id ?? ""));
+          if (!team) throw new Error(say("Team not found."));
+          await assertNoOpenDeletionForTeam(team.id);
+          await assertNoUnknownDeletionBase("team");
+          await assertNoUnknownDeletionBase("agent");
+          return (await teamChat.postUserMessage(teamChatDescriptor(team), String(input?.text ?? ""))) as unknown as Record<string, unknown>;
+        }),
+
+      teamMemberSession: (raw) =>
+        withLock(async () => {
+          const input = raw as { id?: string; memberId?: string };
+          const team = teams.find((item) => item.id === String(input?.id ?? ""));
+          if (!team) throw new Error(say("Team not found."));
+          await assertNoOpenDeletionForTeam(team.id);
+          await assertNoUnknownDeletionBase("team");
+          await assertNoUnknownDeletionBase("agent");
+          const memberId = String(input?.memberId ?? "");
+          const member = team.memberIDs.includes(memberId) ? getRecord(memberId) : undefined;
+          if (!member) throw new Error(say("Agent not found in this team."));
+          const opened = await ensureTeamMemberSession(team, member);
+          if (!opened) throw new Error(say("The working chat for {{name}} could not be created.", { name: member.name }));
+          return opened as unknown as Record<string, unknown>;
         }),
 
       runTeam: (raw) =>
@@ -14074,6 +14479,24 @@ Regeln für dich:
             }
             activeTeamRuns.delete(sessionID);
           }
+          // Stop all active turns, timers and working sessions of the shared team chat.
+          const chatSessions = teamChat.stopTeam(team.id);
+          for (const { memberId, sessionID } of chatSessions) {
+            let checked: SessionInfoResult;
+            try {
+              checked = await readSessionInfoForOwnership(sessionID);
+            } catch (error) {
+              interruptErrors.push(say("{{sessionID}}: check failed: {{error}}", { sessionID, error: errorMessage(error) }));
+              continue;
+            }
+            if (!checked.exists) continue;
+            if (!isTeamChatMemberSession(team.id, memberId, checked.info)) continue;
+            try {
+              await ctx.session.interrupt({ sessionID, resume: false });
+            } catch (error) {
+              if (!isSessionNotFoundError(error)) interruptErrors.push(`${sessionID}: ${errorMessage(error)}`);
+            }
+          }
           const cleanupErrors = await retryPendingDelegationCleanups(team.id);
           const allErrors = [...interruptErrors, ...cleanupErrors];
           if (allErrors.length > 0) {
@@ -14113,6 +14536,7 @@ Regeln für dich:
     if (!loadError && !routines.error()) await atMost(5_000, withLock(() => settleRoutines(() => routines.reconcile())));
     return async () => {
       if (routinesTimer) clearTimeout(routinesTimer);
+      teamChat.dispose();
       // Events that have already arrived still get into the queue.
       await new Promise((resolve) => setImmediate(resolve));
       await Promise.all([limits.close(3_000), runHistory.close(3_000), routines.close(3_000)]);

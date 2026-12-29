@@ -6,6 +6,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Added
 
+- Shared team group chat: every team member runs in its own persistent working chat and posts visibly under its own name; supports `@Name` mentions, “All messages” vs. “Mentions only”, optional lead (hears your messages first) or equal members, anti-loop turn limit, and opening the team chat in its own window
 - Agents with their own role, model, working folder, skills, memory, permissions and permanent chat, and teams with a lead, a shared board and delegation
 - English and German interface and messages, following the language of OpenCode
 - Control center: open approvals to answer, running and latest runs with outcome, duration and usage, the reason for errors, and integrations with problems

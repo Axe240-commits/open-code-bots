@@ -137,10 +137,12 @@ Teams can have routines as well: the lead gets the task on schedule, delegates s
 
 ### Teams
 
-- Choose members, a lead, a goal and a working folder
-- The lead splits the task, delegates subtasks (at most 8 per team run) and combines the results
-- Members work in isolated temporary sessions that are cleaned up afterwards
-- The team board and team messages are visible in the team editor
+- Group agents into a team with a shared group chat, an optional lead (or all equal) and a shared board
+- Every member runs in its own persistent working chat and posts visibly under its own name using `@Name` mentions
+- Choose between **All messages** (everyone hears new messages; with a lead, the lead hears yours first) and **Mentions only** (only `@Name`-addressed members reply)
+- An automatic turn limit pauses bot-to-bot replies after 12 messages per user message so teams cannot loop forever
+- Open the team chat inside the panel or in its own window, and click any member to inspect its working chat
+- The team board stays editable in the team editor
 
 ### Integrations
 

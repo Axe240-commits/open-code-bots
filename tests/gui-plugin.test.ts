@@ -184,6 +184,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
   const externalUrls: string[] = [];
   const rpcCalls: Array<{ method: string; input: any }> = [];
   const panels: any[] = [];
+  const windows: any[] = [];
   const dialogs: any[] = [];
   const commands: any[] = [];
   const menuItems: any[] = [];
@@ -247,7 +248,11 @@ function setupFakeHost(options: FakeHostOptions = {}) {
       Wait: makeSignal().Wait,
     }),
     FocusChanged: { Connect: (callback: (inFront: boolean) => void) => focusCallbacks.push(callback) },
-    CreateEditor: (initial = "") => ({ ...makeEditor(initial, editors), Focused: () => !!options.typing?.() }),
+    CreateEditor: (initial = "") => {
+      const editor = { ...makeEditor(initial), Focused: () => !!options.typing?.(), Focus: () => undefined };
+      editors.push(editor);
+      return editor;
+    },
     BindHotState: () => undefined,
     GetService: (name: string) => {
       if (name === "I18n") return i18n;
@@ -350,6 +355,13 @@ function setupFakeHost(options: FakeHostOptions = {}) {
         };
       }
       if (name === "System") return { OpenExternal: (url: string) => void externalUrls.push(url) };
+      if (name === "Windows") {
+        return {
+          Open: (id: string, opts: any) => dialogCalls.push({ method: "WindowsOpen", args: [id, opts] }),
+          Close: (id: string) => dialogCalls.push({ method: "WindowsClose", args: [id] }),
+          IsOpen: () => false,
+        };
+      }
       if (name === "Workspace") {
         return {
           PickFileAsync: async (...args: any[]) => {
@@ -370,6 +382,10 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     },
     AddPanel: (spec: any) => {
       panels.push(spec);
+      return { Withdraw: () => undefined, Refresh: () => undefined };
+    },
+    AddWindow: (spec: any) => {
+      windows.push(spec);
       return { Withdraw: () => undefined, Refresh: () => undefined };
     },
     AddDialog: (spec: any) => {
@@ -419,6 +435,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     props,
     data,
     panels,
+    windows,
     dialogs,
     commands,
     menuItems,
@@ -3270,5 +3287,156 @@ describe("backup", () => {
     await none.choose("import");
     expect(none.host.dialogCalls.some((call: any) => call.method === "ConfirmAsync")).toBe(false);
     expect(none.host.toasts.at(-1)!.title).toBe("Nichts zu importieren");
+  });
+});
+
+describe("shared team group chat UI", () => {
+  it("opens the team chat, inserts @mentions, posts messages, opens a member session and own window, and saves mode/noLead", async () => {
+    const beta = agent("agent-beta", "Beta");
+    const alpha = agent("agent-alpha", "Alpha");
+    const crew = { ...team("team-alpha", "Alpha-Team", alpha.id), memberIDs: [alpha.id, beta.id] };
+    const chatState: any = {
+      teamId: crew.id,
+      chatMode: "all",
+      leadID: alpha.id,
+      messages: [
+        { id: "m1", senderId: alpha.id, senderKind: "agent", senderName: "Alpha", senderEmoji: "🤖", text: "Erster **Beitrag**", mentions: [], created: Date.now() },
+      ],
+      activeMembers: [beta.id],
+      waitingMembers: [],
+      memberSessions: {},
+      pausedByLimit: false,
+    };
+    const posted: any[] = [];
+    const savedTeams: any[] = [];
+    const host = setupFakeHost({
+      agents: [alpha, beta],
+      teams: [crew],
+      rpc: {
+        getTeamChat: () => chatState,
+        postTeamChat: ({ id, text }: any) => {
+          posted.push({ id, text });
+          chatState.messages = [...chatState.messages, { id: "m2", senderId: "user", senderKind: "user", senderName: "Du", senderEmoji: "👤", text, mentions: [alpha.id], created: Date.now() }];
+          return chatState;
+        },
+        teamMemberSession: ({ memberId }: any) => ({ sessionID: `work-${memberId}`, directory: "/tmp/work" }),
+        saveTeam: ({ input }: any) => {
+          savedTeams.push(input);
+          return { ...crew, ...input };
+        },
+        getTeamBoard: () => ({ board: "", messages: "" }),
+      },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const tree = () => collect(host.panels[0].render(host.view, host.props));
+    tree().find((node) => node.type === "tabs")!.args[0].onChange({ value: "teams" });
+    findButton(host, "Team-Chat").onPress();
+    await flushPromises();
+
+    // Renders markdown message and working status.
+    const nodes = tree();
+    expect(nodes.some((node) => node.type === "markdown" && node.args?.[0]?.source === "Erster **Beitrag**")).toBe(true);
+    expect(JSON.stringify(nodes)).toContain("Arbeitet: Beta …");
+
+    // Clicking @Alpha inserts @Alpha into the team chat editor, then Send calls postTeamChat.
+    findButton(host, "@Alpha").onPress();
+    const chatEd = host.editors[host.editors.length - 3]!;
+    expect(chatEd.Text()).toBe("@Alpha ");
+    chatEd.SetText("@Alpha bitte prüfen");
+    findButton(host, "Senden").onPress();
+    await flushPromises();
+    expect(posted).toEqual([{ id: "team-alpha", text: "@Alpha bitte prüfen" }]);
+    expect(chatEd.Text()).toBe("");
+
+    // Clicking a member chip opens its persistent working chat.
+    findButton(host, "🤖 Beta · ⚡").onPress();
+    await flushPromises();
+    expect(host.opened).toContain("work-agent-beta");
+
+    // Opening in own window calls Windows.Open and renders the same team chat window.
+    findButton(host, "In eigenem Fenster öffnen").onPress();
+    await flushPromises();
+    expect(host.dialogCalls).toContainEqual({ method: "WindowsOpen", args: ["team-chat", { title: "👥 Alpha-Team" }] });
+    expect(host.windows).toHaveLength(1);
+    expect(JSON.stringify(host.windows[0].render(host.view))).toContain("Erster **Beitrag**");
+
+    // Team editor lets the user switch to Mentions only and No lead (all equal).
+    findButton(host, "Bearbeiten & Team-Board").onPress();
+    await flushPromises();
+    const selects = tree().filter((node) => node.type === "select");
+    selects.find((node) => node.args[0].label === "Team-Chat-Modus")!.args[0].onChange({ value: "mentions" });
+    selects.find((node) => node.args[0].label === "Team-Lead")!.args[0].onChange({ value: "" });
+    findButton(host, "Speichern").onPress();
+    await flushPromises();
+    expect(savedTeams[0]).toMatchObject({ chatMode: "mentions", noLead: true });
+  });
+
+  it("keeps separate drafts per team chat and window, and never resends across a team switch (K223, W301, H217)", async () => {
+    const alpha = agent("agent-alpha", "Alpha");
+    const teamA = { ...team("team-a", "Team A", alpha.id), memberIDs: [alpha.id] };
+    const teamB = { ...team("team-b", "Team B", alpha.id), memberIDs: [alpha.id] };
+    const emptyState = (teamId: string) => ({ teamId, chatMode: "all", leadID: alpha.id, messages: [], activeMembers: [], waitingMembers: [], memberSessions: {}, pausedByLimit: false });
+    let finishPost: (() => void) | null = null;
+    const sent: Array<{ id: string; text: string }> = [];
+    const host = setupFakeHost({
+      agents: [alpha],
+      teams: [teamA, teamB],
+      rpc: {
+        getTeamChat: ({ id }: any) => emptyState(id),
+        postTeamChat: async ({ id, text }: any) => {
+          sent.push({ id, text });
+          await new Promise<void>((resolve) => (finishPost = resolve));
+          return emptyState(id);
+        },
+      },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const panelEd = host.editors[host.editors.length - 3]! as any;
+    const winEd = host.editors[host.editors.length - 2]! as any;
+    let focusCount = 0;
+    panelEd.Focus = () => {
+      focusCount += 1;
+    };
+    const tree = () => collect(host.panels[0].render(host.view, host.props));
+    tree().find((node) => node.type === "tabs")!.args[0].onChange({ value: "teams" });
+
+    // K223 (Ablauf 1): open Team A in its own window and Team B in the panel -> separate editors, no cross-posting.
+    collect(host.panels[0].render(host.view, host.props)).filter((n) => n.type === "button" && n.args?.[0]?.text === "Team-Chat")[0]!.args[0].onPress();
+    await flushPromises();
+    findButton(host, "In eigenem Fenster öffnen").onPress();
+    await flushPromises();
+    winEd.SetText("Nachricht im Fenster für A");
+    findButton(host, "Zurück").onPress();
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props)).filter((n) => n.type === "button" && n.args?.[0]?.text === "Team-Chat")[1]!.args[0].onPress();
+    await flushPromises();
+    panelEd.SetText("Nachricht im Panel für B");
+    expect(winEd.Text()).toBe("Nachricht im Fenster für A");
+    const winNodes = collect(host.windows[0].render(host.view));
+    winNodes.find((n) => n.type === "button" && n.args?.[0]?.key === "send-team-chat")!.args[0].onPress();
+    finishPost!();
+    await flushPromises();
+    expect(sent[0]).toEqual({ id: "team-a", text: "Nachricht im Fenster für A" });
+    expect(winEd.Text()).toBe("");
+    expect(panelEd.Text()).toBe("Nachricht im Panel für B");
+
+    // K223 (Ablauf 2) + W301 + H217: send in Team B, switch to A while in flight, type follow-up -> sent text is not restored as draft.
+    findButton(host, "Senden").onPress();
+    expect(panelEd.Text()).toBe("");
+    panelEd.SetText("Nachtrag");
+    finishPost!();
+    await flushPromises();
+    expect(sent[1]).toEqual({ id: "team-b", text: "Nachricht im Panel für B" });
+    expect(panelEd.Text()).toBe("Nachtrag");
+    expect(focusCount).toBeGreaterThanOrEqual(1);
+    findButton(host, "Zurück").onPress();
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props)).filter((n) => n.type === "button" && n.args?.[0]?.text === "Team-Chat")[0]!.args[0].onPress();
+    await flushPromises();
+    expect(panelEd.Text()).toBe("");
   });
 });

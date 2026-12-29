@@ -93,12 +93,14 @@ export async function restoreBackup(backup: Backup, options: RestoreOptions): Pr
     const directory = await folderFor(item);
     await attempt(item.name, async () => {
       const { name, emoji, color, description, goal } = item;
+      const chatMode = item.chatMode === "mentions" ? "mentions" : "all";
+      const noLead = item.noLead === true;
       const leadID = ids.get(item.leadID) ?? null;
-      const created = await options.call("saveTeam", { input: { name, emoji, color, description, goal, memberIDs, leadID, directory } });
+      const created = await options.call("saveTeam", { input: { name, emoji, color, description, goal, memberIDs, leadID, noLead, chatMode, directory } });
       const { id } = created;
       result.teams++;
       tellFolder(item, directory, created);
-      if (!leadID) result.problems.push(say("{{name}}: The lead is missing, so another member leads the team now.", { name }));
+      if (!noLead && !leadID) result.problems.push(say("{{name}}: The lead is missing, so another member leads the team now.", { name }));
       await setLimits(item, { teamId: id });
       if (typeof item.board === "string" && item.board) await attempt(name, () => options.call("setTeamBoard", { id, board: item.board }));
       for (const routine of Array.isArray(item.routines) ? item.routines : []) {

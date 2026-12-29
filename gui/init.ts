@@ -54,6 +54,8 @@ import type {
   RoutineEntry,
   RoutineInput,
   RunInfo,
+  TeamChatMode,
+  TeamChatState,
   TeamInput,
   TeamView,
   Trigger,
@@ -65,6 +67,7 @@ type Screen =
   | { mode: "integrations" }
   | { mode: "edit"; isNew: boolean }
   | { mode: "team-edit"; isNew: boolean }
+  | { mode: "team-chat"; teamId: string }
   | { mode: "routines"; target: RoutineTarget }
   | { mode: "routine" };
 
@@ -106,6 +109,8 @@ function emptyTeamInput(directory: string): TeamInput {
     goal: "",
     memberIDs: [],
     leadID: null,
+    noLead: false,
+    chatMode: "all",
     directory: directory || null,
   };
 }
@@ -119,6 +124,8 @@ function teamToInput(team: TeamView): TeamInput {
     goal: team.goal,
     memberIDs: [...team.memberIDs],
     leadID: team.leadID,
+    noLead: team.noLead === true,
+    chatMode: team.chatMode === "mentions" ? "mentions" : "all",
     directory: team.directory,
   };
 }
@@ -173,6 +180,13 @@ export default plugin.defineWindow((ctx) => {
   const Notifications = ctx.GetService("Notifications");
   const Workspace = ctx.GetService("Workspace");
   const System = ctx.GetService("System");
+  const Windows = (() => {
+    try {
+      return ctx.GetService("Windows");
+    } catch {
+      return null;
+    }
+  })();
 
   // Host-owned text fields. Their order is fixed so the host restores them across a hot reload.
   const editors: ReturnType<typeof ctx.CreateEditor>[] = [];
@@ -210,6 +224,9 @@ export default plugin.defineWindow((ctx) => {
   };
   /** One pattern per line. */
   const routineFilesEd = createEditor("");
+  /** Message inputs for the shared team group chat: separate editors for the panel and the own window (K223). */
+  const teamChatEd = createEditor("");
+  const teamChatWinEd = createEditor("");
   const routineNameEd = createEditor("");
   /** Limits of the bot or team in the editor; they are saved on their own. */
   let limitsShown: { target: { agentId: string } | { teamId: string }; view: LimitsView | null; error: string | null; saving: boolean } | null = null;
@@ -258,6 +275,14 @@ export default plugin.defineWindow((ctx) => {
     boardLoadGeneration: 0,
     boardLoadState: "idle" as "idle" | "loading" | "ready" | "error",
     boardError: null as string | null,
+    teamChats: {} as Record<string, TeamChatState>,
+    teamChatDrafts: {} as Record<string, string>,
+    activeTeamChatDraftId: null as string | null,
+    teamChatWinDrafts: {} as Record<string, string>,
+    activeTeamChatWinDraftId: null as string | null,
+    teamChatLoading: null as string | null,
+    teamChatSending: false,
+    teamChatWindowId: null as string | null,
     editorGeneration: 0,
     repairs: [] as Array<{ kind: string; id: string; label: string; agentId?: string; teamId?: string; txId?: string }>,
     skillIndex: -1,
@@ -574,11 +599,13 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function teamStatusOf(team: TeamView): { kind: string; label: string } {
-    const states = [team.sessionID, ...(team.delegationSessions ?? []).map((item) => item.sessionID)].map((id) =>
-      sessionState(id),
-    );
+    const states = [
+      team.sessionID,
+      ...(team.delegationSessions ?? []).map((item) => item.sessionID),
+      ...Object.values(team.teamChatSessions ?? {}),
+    ].map((id) => sessionState(id));
     if (states.some((item) => item.needsYou)) return { kind: "needs", label: t("Needs you") };
-    if (states.some((item) => item.running)) return { kind: "working", label: t("Working …") };
+    if (states.some((item) => item.running) || (team.activeMembers?.length ?? 0) > 0) return { kind: "working", label: t("Working …") };
     const mark = state.marks[`team:${team.id}`];
     if (mark === "error") return { kind: "error", label: t("Error") };
     if (mark === "done") return { kind: "done", label: t("Done") };
@@ -1612,20 +1639,123 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
+  async function loadTeamChat(teamId: string, showError = false) {
+    state.teamChatLoading = teamId;
+    try {
+      const chat = await rpcCall<TeamChatState>("getTeamChat", { id: teamId });
+      state.teamChats[teamId] = chat;
+      if (state.teamChatLoading === teamId) state.teamChatLoading = null;
+      notify();
+    } catch (err) {
+      if (state.teamChatLoading === teamId) state.teamChatLoading = null;
+      if (showError) setError(err);
+      else notify();
+    }
+  }
+
+  function teamChatEditorFor(inWindow: boolean) {
+    return inWindow ? teamChatWinEd : teamChatEd;
+  }
+
+  function switchTeamChatDraft(teamId: string, inWindow: boolean) {
+    const ed = teamChatEditorFor(inWindow);
+    const drafts = inWindow ? state.teamChatWinDrafts : state.teamChatDrafts;
+    const prev = inWindow ? state.activeTeamChatWinDraftId : state.activeTeamChatDraftId;
+    if (prev && prev !== teamId) {
+      drafts[prev] = ed.Text();
+    }
+    if (prev !== teamId) {
+      if (inWindow) state.activeTeamChatWinDraftId = teamId;
+      else state.activeTeamChatDraftId = teamId;
+      ed.SetText(drafts[teamId] ?? "");
+    }
+  }
+
   async function openTeamChat(team: TeamView) {
-    await withBusy(`team:${team.id}`, async () => {
-      const res = await rpcCall<{ sessionID: string; directory: string }>("teamSession", { id: team.id });
+    invalidateBoardLoad();
+    bumpEditorGeneration();
+    switchTeamChatDraft(team.id, false);
+    state.tab = "teams";
+    state.error = null;
+    state.view = { mode: "team-chat", teamId: team.id };
+    clearMark(`team:${team.id}`);
+    notify();
+    await loadTeamChat(team.id, true);
+  }
+
+  async function openTeamChatWindow(team: TeamView) {
+    switchTeamChatDraft(team.id, true);
+    state.teamChatWindowId = team.id;
+    clearMark(`team:${team.id}`);
+    notify();
+    void loadTeamChat(team.id, true);
+    if (Windows) {
+      Windows.Open("team-chat", { title: `${team.emoji || "👥"} ${team.name}` });
+    } else {
+      await openTeamChat(team);
+    }
+  }
+
+  async function openTeamMemberChat(team: TeamView, member: AgentView) {
+    await withBusy(`team-member:${team.id}:${member.id}`, async () => {
+      const res = await rpcCall<{ sessionID: string; directory: string }>("teamMemberSession", { id: team.id, memberId: member.id });
       openTab(res.sessionID);
-      clearMark(`team:${team.id}`);
-      await refresh(false);
+      await loadTeamChat(team.id);
     });
+  }
+
+  function insertMention(name: string, inWindow: boolean) {
+    const ed = teamChatEditorFor(inWindow);
+    const current = ed.Text();
+    const sep = current.length > 0 && !/\s$/.test(current) ? " " : "";
+    ed.SetText(`${current}${sep}@${name} `);
+    (ed as any).Focus?.();
+    notify();
+  }
+
+  async function sendTeamChat(team: TeamView, inWindow: boolean) {
+    if (state.teamChatSending) return;
+    const ed = teamChatEditorFor(inWindow);
+    const drafts = inWindow ? state.teamChatWinDrafts : state.teamChatDrafts;
+    const raw = ed.Text();
+    const text = raw.trim();
+    if (!text) return;
+    // K223: consume the draft immediately so switching teams while sending never saves or resends it.
+    ed.SetText("");
+    delete drafts[team.id];
+    state.teamChatSending = true;
+    state.error = null;
+    notify();
+    try {
+      const chat = await rpcCall<TeamChatState>("postTeamChat", { id: team.id, text });
+      state.teamChats[team.id] = chat;
+      clearMark(`team:${team.id}`);
+      // H217: return keyboard focus to this chat's field unless the user is typing elsewhere.
+      if (!Composer.Focused() && !editors.some((editor) => editor !== ed && editor.Focused())) {
+        (ed as any).Focus?.();
+      }
+    } catch (err) {
+      // Restore the unsent text if the field/draft for this team is still empty.
+      const activeId = inWindow ? state.activeTeamChatWinDraftId : state.activeTeamChatDraftId;
+      if (activeId === team.id) {
+        if (!ed.Text().trim()) ed.SetText(raw);
+      } else if (!drafts[team.id]?.trim()) {
+        drafts[team.id] = raw;
+      }
+      setError(err);
+    } finally {
+      state.teamChatSending = false;
+      notify();
+    }
   }
 
   async function runTeamNow(team: TeamView) {
     await withBusy(`team:${team.id}`, async () => {
       const prompt = team.goal?.trim() || t("Work as team “{{name}}” on your shared goal and deliver one combined result.", { name: team.name });
-      const res = await rpcCall<{ sessionID: string; directory: string }>("runTeam", { id: team.id, prompt });
-      openTab(res.sessionID);
+      const chat = await rpcCall<TeamChatState>("postTeamChat", { id: team.id, text: prompt });
+      state.teamChats[team.id] = chat;
+      state.tab = "teams";
+      state.view = { mode: "team-chat", teamId: team.id };
       clearMark(`team:${team.id}`);
       await refresh(false);
       toast(t("{{emoji}} Team “{{name}}”", { emoji: team.emoji, name: team.name }), t("Team run started."));
@@ -1637,6 +1767,7 @@ export default plugin.defineWindow((ctx) => {
       await rpcCall("stopTeam", { id: team.id });
       toast(t("{{emoji}} Team “{{name}}”", { emoji: team.emoji, name: team.name }), t("Team run stopped."));
       await refresh(false);
+      if (state.teamChats[team.id]) await loadTeamChat(team.id);
     } catch (err) {
       setError(err);
     }
@@ -1711,6 +1842,7 @@ export default plugin.defineWindow((ctx) => {
   async function openTeamMenu(team: TeamView, anchorKey: string) {
     const items: MenuEntry[] = [
       { id: "open", title: t("Open team chat"), icon: "comment" },
+      ...(Windows ? [{ id: "window", title: t("Open in own window"), icon: "expand" as const }] : []),
       { id: "edit", title: t("Edit & team board"), icon: "pencil-line" },
       { id: "run", title: t("Run now"), icon: "bolt" },
       { id: "stop", title: t("Stop team"), icon: "stop" },
@@ -1721,6 +1853,7 @@ export default plugin.defineWindow((ctx) => {
     const picked = await Menu.OpenAsync({ anchorKey, label: t("More actions for team {{name}}", { name: team.name }), items });
     if (!picked) return;
     if (picked === "open") await openTeamChat(team);
+    else if (picked === "window") await openTeamChatWindow(team);
     else if (picked === "edit") await editTeam(team);
     else if (picked === "run") await runTeamNow(team);
     else if (picked === "stop") await stopTeamNow(team);
@@ -1822,10 +1955,18 @@ export default plugin.defineWindow((ctx) => {
     })();
   });
 
-  // The server tells when it knows more about the runs, for example that its events are interrupted.
+  // The server tells when it knows more about the runs or when a team chat changes.
   let reloading = false;
   Server.OnEvent("rpc.agent-sidebar.changed", { server: "local" }).Connect((event) => {
-    if ((event.data as any)?.source !== "runs" || reloading) return;
+    const data = event.data as any;
+    if (data?.source === "team-chat" && typeof data.teamId === "string") {
+      const openId = state.view.mode === "team-chat" ? state.view.teamId : null;
+      if (openId === data.teamId || state.teamChatWindowId === data.teamId) {
+        void loadTeamChat(data.teamId);
+      }
+      return;
+    }
+    if (data?.source !== "runs" || reloading) return;
     // Every open folder reports the same change.
     reloading = true;
     void (async () => {
@@ -1973,7 +2114,18 @@ export default plugin.defineWindow((ctx) => {
   function openedCard(): string | undefined {
     const { view } = state;
     if (view.mode === "templates") return "new-entry";
-    const id = view.mode === "routines" ? ("teamId" in view.target ? view.target.teamId : view.target.agentId) : view.mode === "edit" ? state.editingId : view.mode === "team-edit" ? state.editingTeamId : null;
+    const id =
+      view.mode === "routines"
+        ? "teamId" in view.target
+          ? view.target.teamId
+          : view.target.agentId
+        : view.mode === "team-chat"
+          ? view.teamId
+          : view.mode === "edit"
+            ? state.editingId
+            : view.mode === "team-edit"
+              ? state.editingTeamId
+              : null;
     const target = view.mode === "routine" ? state.routineDraft?.id : id;
     if (target) return cardKey(target);
     if (view.mode === "routine" && state.routineDraft && state.routineDraft.index >= 0) return newRoutineKey(state.routineDraft.index);
@@ -2224,7 +2376,8 @@ export default plugin.defineWindow((ctx) => {
                 ? [para(team.description || team.goal, { maxLines: 2 })]
                 : []),
               ui.row({ gap: 4, wrap: true }, [
-                ...(lead ? [ui.badge({ text: `👑 Lead: ${lead.name}`, variant: "accent" })] : []),
+                ...(!team.noLead && lead ? [ui.badge({ text: `👑 Lead: ${lead.name}`, variant: "accent" })] : []),
+                ...(team.chatMode === "mentions" ? [ui.badge({ text: t("Mentions only"), variant: "subtle" })] : []),
                 ui.badge({ text: t("{{count}} members", { count: members.length }), variant: "neutral" }),
               ]),
               ...(routine ? [hint(routine, { truncate: true })] : []),
@@ -2232,6 +2385,14 @@ export default plugin.defineWindow((ctx) => {
             ]),
           ]),
           ui.row({ w: "full", gap: 6, align: "center" }, [
+            ui.button({
+              key: `chat-${team.id}`,
+              text: t("Team chat"),
+              icon: "comment",
+              size: "small",
+              variant: "ghost-muted",
+              onPress: () => void openTeamChat(team),
+            }),
             ui.iconButton({
               icon: "bolt",
               label: t("Run team {{name}} now", { name: team.name }),
@@ -3056,7 +3217,7 @@ export default plugin.defineWindow((ctx) => {
       .map((id) => state.agents.find((agent) => agent.id === id))
       .filter((agent): agent is AgentView => !!agent);
     const leadOptions = [
-      { value: "", label: t("No lead chosen") },
+      { value: "", label: t("No lead (all equal)") },
       ...memberOptions.map((agent) => ({ value: agent.id, label: `${agent.emoji} ${agent.name}` })),
     ];
     const memberNode =
@@ -3106,17 +3267,33 @@ export default plugin.defineWindow((ctx) => {
           hint(t("Choose the agents that should work together. The lead coordinates, hands out subtasks and summarizes the results.")),
           memberNode,
           labeled(
+            t("Team chat mode"),
+            ui.select({
+              label: t("Team chat mode"),
+              value: draft.chatMode ?? "all",
+              options: [
+                { value: "all", label: t("All messages") },
+                { value: "mentions", label: t("Mentions only") },
+              ],
+              onChange: (ev: UiEvent) => updateTeamDraft({ chatMode: ev.value === "mentions" ? "mentions" : ("all" as TeamChatMode) }),
+            }),
+            t("With “All messages”, every member hears new messages (with a lead, the lead hears yours first). With “Mentions only”, only members addressed with @Name answer."),
+          ),
+          labeled(
             t("Team lead"),
             ui.select({ label: t("Team lead"),
-              value: draft.leadID ?? "",
+              value: draft.noLead ? "" : (draft.leadID ?? ""),
               options: leadOptions,
               disabled: draft.memberIDs.length === 0,
-              onChange: (ev: UiEvent) => updateTeamDraft({ leadID: ev.value || null }),
+              onChange: (ev: UiEvent) => {
+                const picked = ev.value || "";
+                updateTeamDraft(picked ? { leadID: picked, noLead: false } : { leadID: null, noLead: true });
+              },
             }),
-            t("The lead uses its own skills, permissions and model, and gets the tools for delegating, the team board and team messages. Tip: the “👑 Team Lead” template is made for this."),
+            t("Optional. A lead hears your messages first and can hand off parts with @Name. Choose “No lead” if all members should be equal."),
           ),
           infoNote(
-            t("👥 How the team works: the lead splits the task, delegates subtasks to the members (each in an isolated temporary session that is cleaned up afterwards), collects the results and writes important progress to the shared team board. You can view and edit the board below. Members can leave each other messages in the team log."),
+            t("👥 How the team chat works: every member runs in its own persistent working chat and posts visibly under its own name in the shared team chat. Use @Name to address someone directly. Important results can be stored on the shared team board below."),
           ),
         ]),
         section(
@@ -3188,6 +3365,154 @@ export default plugin.defineWindow((ctx) => {
     );
   }
 
+  function renderTeamChat(teamId: string, inWindow: boolean): UiNode {
+    const team = state.teams.find((item) => item.id === teamId);
+    if (!team) {
+      return inWindow ? emptyState("👥", t("Team not found."), []) : renderListBody();
+    }
+    const chat = state.teamChats[team.id];
+    const members = team.memberIDs
+      .map((id) => state.agents.find((agent) => agent.id === id))
+      .filter((agent): agent is AgentView => !!agent);
+    const active = new Set(chat?.activeMembers ?? team.activeMembers ?? []);
+    const waiting = new Set(chat?.waitingMembers ?? []);
+    const activeNames = members.filter((m) => active.has(m.id)).map((m) => m.name);
+    const waitingNames = members.filter((m) => !active.has(m.id) && waiting.has(m.id)).map((m) => m.name);
+    const isWorking = active.size > 0 || waiting.size > 0;
+    const leadId = team.noLead ? null : team.leadID;
+
+    const headActions: UiNode[] = [];
+    if (isWorking) {
+      headActions.push(ui.iconButton({ icon: "stop", label: t("Stop team"), variant: "danger", size: "small", onPress: () => void stopTeamNow(team) }));
+    }
+    if (!inWindow && Windows) {
+      headActions.push(ui.iconButton({ icon: "expand", label: t("Open in own window"), variant: "ghost-muted", size: "small", onPress: () => void openTeamChatWindow(team) }));
+    }
+    headActions.push(ui.iconButton({ icon: "refresh", label: t("Refresh"), variant: "ghost-muted", size: "small", onPress: () => void loadTeamChat(team.id, true) }));
+    if (!inWindow) {
+      headActions.push(ui.iconButton({ icon: "pencil-line", label: t("Edit & team board"), variant: "ghost-muted", size: "small", onPress: () => void editTeam(team) }));
+    }
+
+    const memberBar = buttons(
+      members.map((member) => {
+        const prefix = member.id === leadId ? "👑 " : "";
+        const suffix = active.has(member.id) ? " · ⚡" : waiting.has(member.id) ? " · ⏳" : "";
+        return ui.button({
+          key: `member-chat-${member.id}`,
+          text: `${prefix}${member.emoji || "🤖"} ${member.name}${suffix}`,
+          help: t("Open working chat of {{name}}", { name: member.name }),
+          size: "small",
+          variant: active.has(member.id) ? "neutral" : "ghost-muted",
+          onPress: () => void openTeamMemberChat(team, member),
+        });
+      }),
+    );
+
+    const modeBadge = ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+      ui.badge({ text: team.chatMode === "mentions" ? t("Mentions only") : t("All messages"), variant: "subtle" }),
+      leadId
+        ? ui.badge({ text: t("Lead answers first"), variant: "neutral" })
+        : ui.badge({ text: t("All equal"), variant: "neutral" }),
+      hint(t("Click a member to view its own working chat.")),
+    ]);
+
+    const bodyNodes: UiNode[] = [errorBanner(), modeBadge, memberBar].filter((node): node is UiNode => !!node);
+    if (!chat && state.teamChatLoading === team.id) {
+      bodyNodes.push(loading(t("Loading team chat …")));
+    } else if (!chat || chat.messages.length === 0) {
+      bodyNodes.push(
+        emptyState(team.emoji || "👥", t("Start the team chat"), [
+          para(t("Write a message below. Every member posts here under its own name; use @Name to address someone directly.")),
+        ]),
+      );
+    } else {
+      for (const msg of chat.messages) {
+        if (msg.senderKind === "system") {
+          bodyNodes.push(notice("info", [hint(msg.text)]));
+        } else if (msg.senderKind === "user") {
+          bodyNodes.push(
+            notice("next", [
+              ui.row({ w: "full", gap: 6, align: "center" }, [
+                cardTitle(msg.senderName, { truncate: true, grow: 1 }),
+                hint(formatTime(msg.created)),
+              ]),
+              ui.markdown({ source: msg.text, size: "small", w: "full" }),
+            ]),
+          );
+        } else {
+          bodyNodes.push(
+            card({ key: msg.id, name: msg.senderName }, [
+              ui.row({ w: "full", gap: 8, align: "center" }, [
+                avatarNode(msg.senderEmoji || "🤖", msg.senderColor || "#7aa2ff", msg.senderAvatar, 26),
+                cardTitle(msg.senderName, { truncate: true, grow: 1 }),
+                hint(formatTime(msg.created)),
+              ]),
+              ui.markdown({ source: msg.text, size: "small", w: "full" }),
+            ]),
+          );
+        }
+      }
+    }
+
+    if (activeNames.length > 0 || waitingNames.length > 0) {
+      const parts = [
+        activeNames.length > 0 ? t("Working: {{names}} …", { names: activeNames.join(", ") }) : null,
+        waitingNames.length > 0 ? t("Waiting for lead: {{names}}", { names: waitingNames.join(", ") }) : null,
+      ].filter((item): item is string => !!item);
+      bodyNodes.push(
+        notice(
+          "info",
+          [
+            para(parts.join(" · ")),
+            buttons([ui.button({ text: t("Stop team"), icon: "stop", size: "small", variant: "danger", onPress: () => void stopTeamNow(team) })]),
+          ],
+          "status",
+        ),
+      );
+    }
+
+    const composer = ui.col({ w: "full", gap: 6 }, [
+      members.length > 0
+        ? buttons(
+            members.map((member) =>
+              ui.button({
+                key: `mention-${member.id}`,
+                text: `@${member.name}`,
+                size: "small",
+                variant: "ghost-muted",
+                onPress: () => insertMention(member.name, inWindow),
+              }),
+            ),
+          )
+        : null,
+      ui.row({ w: "full", gap: 8, align: "end" }, [
+        ui.col({ role: "group", label: t("Message to the team"), grow: 1, minW: 0 }, [
+          ui.field({
+            label: t("Message to the team"),
+            editor: teamChatEditorFor(inWindow),
+            placeholder: t("Write to the team … (use @Name to address someone)"),
+            multiline: true,
+            w: "full",
+          }),
+        ]),
+        ui.button({
+          key: "send-team-chat",
+          text: t("Send"),
+          variant: "contrast",
+          loading: state.teamChatSending,
+          disabled: state.teamChatSending,
+          onPress: () => void sendTeamChat(team, inWindow),
+        }),
+      ]),
+    ]);
+
+    return page(
+      header(`${team.emoji || "👥"} ${team.name}`, undefined, headActions, inWindow ? undefined : backToList),
+      bodyNodes,
+      [composer],
+    );
+  }
+
   function renderPanel(view: View, props: PanelProps): UiNode {
     state.panelDirectory = props.directory || "";
     return view.Memo(`agents-panel-${props.instance ?? "main"}`, `${localeId()}:${changed.Version()}:${props.sessionId}:${props.directory}:${props.placement}:${props.active}:${props.width}:${view.dark}`, () => {
@@ -3197,6 +3522,7 @@ export default plugin.defineWindow((ctx) => {
       if (state.view.mode === "integrations") return renderIntegrations();
       if (state.view.mode === "edit") return renderAgentEditor();
       if (state.view.mode === "team-edit") return renderTeamEditor();
+      if (state.view.mode === "team-chat") return renderTeamChat(state.view.teamId, false);
       if (state.view.mode === "routines") return renderRoutines(state.view.target);
       if (state.view.mode === "routine") return renderRoutineEditor();
       return renderListBody();
@@ -3213,6 +3539,24 @@ export default plugin.defineWindow((ctx) => {
     mobile: { title: "Agents", order: 45, kind: "menu", icon: "brain" },
     render: (view: View, props: PanelProps) => renderPanel(view, props),
   });
+
+  if (typeof ctx.AddWindow === "function") {
+    ctx.AddWindow({
+      id: "team-chat",
+      title: t("Team chat"),
+      width: 780,
+      height: 680,
+      minWidth: 460,
+      minHeight: 420,
+      render: (view: View) =>
+        view.Memo(`team-chat-window`, `${localeId()}:${changed.Version()}:${state.teamChatWindowId ?? ""}:${view.dark}`, () =>
+          state.teamChatWindowId ? renderTeamChat(state.teamChatWindowId, true) : emptyState("👥", t("No team selected."), []),
+        )!,
+      onClose: () => {
+        state.teamChatWindowId = null;
+      },
+    });
+  }
 
   // The palette keeps the text it was given, so the command is added again in the new language.
   const addOpenCommand = () => ctx.AddCommand({
@@ -3291,6 +3635,10 @@ export default plugin.defineWindow((ctx) => {
     await task.wait(30);
     loadControl();
     reloadIntegrations();
+    if (state.view.mode === "team-chat") void loadTeamChat(state.view.teamId);
+    if (state.teamChatWindowId && (state.view.mode !== "team-chat" || state.view.teamId !== state.teamChatWindowId)) {
+      void loadTeamChat(state.teamChatWindowId);
+    }
     if (!state.saving && !state.boardSaving && !state.busyId) await refresh(false);
     void pollLoop();
   }

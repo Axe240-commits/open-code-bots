@@ -5,4 +5,4 @@ version = "0.1.0"
 contract = "1.23"
 description = "Local agents and teams sidebar for OpenCode Desktop"
 entry = "gui/init.ts"
-capabilities = ["server-write", "workspace-write"]
+capabilities = ["server-write", "workspace-write", "windows"]

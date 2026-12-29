@@ -982,4 +982,25 @@ export const MESSAGES_DE: Record<string, string> = {
     "Ein Reparaturfall ist offen, die Sicherung wäre deshalb unvollständig. Bitte starte OpenCode neu, damit er geklärt werden kann, und versuche es dann noch einmal.",
   "{{name}}: {{count}} members are missing.":
     "{{name}}: Es fehlen {{count}} Mitglieder.",
+  "You": "Du",
+  "Please write a message first.": "Bitte schreib zuerst eine Nachricht.",
+  "The message is too long.": "Die Nachricht ist zu lang.",
+  "In “Mentions only” mode without a lead, address a member with @Name so they answer.":
+    "Im Modus „Nur bei @Erwähnung“ ohne Leitung sprich bitte ein Mitglied mit @Name an.",
+  "Automatic replies paused after {{count}} messages. Send a message to continue.":
+    "Automatische Antworten wurden nach {{count}} Beiträgen pausiert. Schreib eine Nachricht, um weiterzumachen.",
+  "The working chat for {{name}} could not be created.":
+    "Der Arbeits-Chat für {{name}} konnte nicht angelegt werden.",
+  "You are no longer a member of this team.":
+    "Du bist kein Mitglied dieses Teams mehr.",
+  "Posted to the team chat (id {{id}}).":
+    "Im Team-Chat gepostet (ID {{id}}).",
+  "Posted to the team chat (id {{id}}). Automatic replies paused after the turn limit.":
+    "Im Team-Chat gepostet (ID {{id}}). Automatische Antworten wurden nach dem Rundenlimit pausiert.",
+  "Agent not found in this team.":
+    "Agent in diesem Team nicht gefunden.",
+  "The team chat file is damaged and could not be read.":
+    "Die Team-Chat-Datei ist beschädigt und konnte nicht gelesen werden.",
+  "{{name}} could not reply: {{reason}}":
+    "{{name}} konnte nicht antworten: {{reason}}",
 };

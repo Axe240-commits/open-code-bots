@@ -154,6 +154,38 @@ export type ListResult = {
   repairs?: RepairView[];
 };
 
+export type TeamChatMode = "all" | "mentions";
+
+export type TeamChatMessage = {
+  id: string;
+  /** `"user"`, `"system"`, or the `AgentRecord.id` of the member who posted. */
+  senderId: string;
+  senderKind: "user" | "agent" | "system";
+  senderName: string;
+  senderEmoji: string;
+  senderColor?: string;
+  senderAvatar?: string | null;
+  text: string;
+  /** Member agent IDs explicitly addressed with `@Name`. */
+  mentions: string[];
+  created: number;
+};
+
+export type TeamChatState = {
+  teamId: string;
+  chatMode: TeamChatMode;
+  leadID: string | null;
+  messages: TeamChatMessage[];
+  /** Member IDs currently working on a turn in this team chat. */
+  activeMembers: string[];
+  /** Member IDs scheduled to wake soon (e.g. during lead head-start). */
+  waitingMembers: string[];
+  /** Persistent team-chat working session per member ID, if already created. */
+  memberSessions: Record<string, string>;
+  /** True once automatic bot-to-bot replies paused after the burst limit. */
+  pausedByLimit: boolean;
+};
+
 export type TeamInput = {
   name: string;
   emoji: string;
@@ -162,6 +194,10 @@ export type TeamInput = {
   goal: string;
   memberIDs: string[];
   leadID: string | null;
+  /** When true, no member acts as lead in the team chat and all members are equal. */
+  noLead?: boolean;
+  /** `"all"` (default): all members hear messages; `"mentions"`: only `@Name`-addressed members (plus lead for user messages). */
+  chatMode?: TeamChatMode;
   directory: string | null;
 };
 
@@ -175,6 +211,10 @@ export type TeamRecord = TeamInput & {
 
 export type TeamView = TeamRecord & {
   memberSessions: Record<string, string>;
+  /** Persistent team-chat working session per member ID, if created. */
+  teamChatSessions?: Record<string, string>;
+  /** Member IDs currently working in the team chat. */
+  activeMembers?: string[];
   delegationSessions: Array<{ sessionID: string; memberId: string }>;
   routines: RoutineEntry[];
   removingRoutines?: RemovingRoutine[];
