@@ -124,12 +124,16 @@ type FakeEditor = {
   Text: () => string;
   SetText: (text: string) => void;
   Version: () => number;
+  Focus: () => void;
+  Blur: () => void;
+  Focused: () => boolean;
   Changed: { Connect: (fn: () => void) => { Disconnect: () => void } };
 };
 
 function makeEditor(initial = "", editors?: FakeEditor[]): FakeEditor {
   let text = initial;
   let version = 0;
+  let focused = false;
   const editor: FakeEditor = {
     Text: () => text,
     SetText: (next: string) => {
@@ -137,6 +141,17 @@ function makeEditor(initial = "", editors?: FakeEditor[]): FakeEditor {
       version += 1;
     },
     Version: () => version,
+    Focus: () => {
+      if (focused) return;
+      focused = true;
+      version += 1;
+    },
+    Blur: () => {
+      if (!focused) return;
+      focused = false;
+      version += 1;
+    },
+    Focused: () => focused,
     Changed: { Connect: () => ({ Disconnect: () => undefined }) },
   };
   editors?.push(editor);
@@ -261,7 +276,11 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     }),
     FocusChanged: { Connect: (callback: (inFront: boolean) => void) => focusCallbacks.push(callback) },
     CreateEditor: (initial = "") => {
-      const editor = { ...makeEditor(initial), Focused: () => !!options.typing?.(), Focus: () => undefined };
+      const editor = makeEditor(initial);
+      if (options.typing) {
+        const own = editor.Focused;
+        editor.Focused = () => own() || !!options.typing?.();
+      }
       editors.push(editor);
       return editor;
     },
@@ -3439,6 +3458,8 @@ describe("shared team group chat UI", () => {
     expect(sent[0]).toEqual({ id: "team-a", text: "Nachricht im Fenster für A" });
     expect(winEd.Text()).toBe("");
     expect(panelEd.Text()).toBe("Nachricht im Panel für B");
+    // The host keeps focus in one field: typing in the panel takes it from the window editor.
+    winEd.Blur();
 
     // K223 (Ablauf 2) + W301 + H217: send in Team B, switch to A while in flight, type follow-up -> sent text is not restored as draft.
     findButton(host, "Senden").onPress();
@@ -3512,5 +3533,105 @@ describe("shared team group chat UI", () => {
     const vAgent = host.version();
     host.emitSessionsChanged();
     expect(host.version()).toBe(vAgent);
+  });
+
+  it("rebuilds panel and team-chat window when a field editor changes focus or text", async () => {
+    const alpha = agent("agent-alpha", "Alpha");
+    const crew = team("team-a", "Crew", alpha.id);
+    const host = setupFakeHost({
+      agents: [alpha],
+      teams: [crew],
+      rpc: {
+        get: () => alpha,
+        getTeamBoard: () => ({ board: "", messages: "" }),
+        getTeamChat: () => ({ teamId: crew.id, chatMode: "all", leadID: alpha.id, messages: [], activeMembers: [], waitingMembers: [], memberSessions: {}, pausedByLimit: false }),
+      },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const renderPanel = () => host.panels[0].render(host.view, host.props);
+    const tree = () => collect(renderPanel());
+    const expectRebuildsForEveryField = (where: string, render: () => any) => {
+      const fields = collect(render()).filter((node) => node.type === "field");
+      expect(fields.length, where).toBeGreaterThan(0);
+      if (where === "team-edit") {
+        expect(fields.map((field) => field.args[0].key)).toEqual(expect.arrayContaining([
+          "field-team-name", "field-team-emoji", "field-team-desc", "field-team-goal", "field-team-directory",
+        ]));
+      }
+      for (const field of fields) {
+        const editor = field.args[0].editor as FakeEditor;
+        const before = render();
+        expect(render(), where).toBe(before);
+        editor.Focus();
+        const afterFocus = render();
+        expect(afterFocus, where).not.toBe(before);
+        editor.SetText(`${editor.Text()}x`);
+        const afterTyping = render();
+        expect(afterTyping, where).not.toBe(afterFocus);
+        editor.Blur();
+        expect(render(), where).not.toBe(afterTyping);
+      }
+    };
+
+    tree().find((node) => node.type === "tabs")!.args[0].onChange({ value: "teams" });
+    findButton(host, "Neues Team").onPress();
+    await flushPromises();
+    expectRebuildsForEveryField("team-edit", renderPanel);
+    findButton(host, "Abbrechen").onPress();
+    await flushPromises();
+
+    findButton(host, "Team-Chat").onPress();
+    await flushPromises();
+    expectRebuildsForEveryField("team-chat-panel", renderPanel);
+    findButton(host, "In eigenem Fenster öffnen").onPress();
+    await flushPromises();
+    expectRebuildsForEveryField("team-chat-window", () => host.windows[0].render(host.view));
+
+    findButton(host, "Zurück").onPress();
+    await flushPromises();
+    tree().find((node) => node.type === "tabs")!.args[0].onChange({ value: "agents" });
+    findButton(host, "Details").onPress();
+    await flushPromises();
+    expectRebuildsForEveryField("agent-edit", renderPanel);
+  });
+
+  it("reserves room for the folder button and keeps a typed path when the picker is cancelled", async () => {
+    const alpha = agent("agent-alpha", "Alpha");
+    let picked: string | null = null;
+    const host = setupFakeHost({
+      agents: [alpha],
+      rpc: { get: () => alpha },
+      workspace: { pickDirectory: async () => picked },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const tree = () => collect(host.panels[0].render(host.view, host.props));
+    const checkFolder = async (kind: string) => {
+      const key = `field-${kind}-directory`;
+      const column = tree().find((node) => node.type === "col" && node.args[1]?.[0]?.args?.[0]?.key === key);
+      expect(column?.args[0]).toMatchObject({ grow: 1, minW: 0 });
+      const editor = column!.args[1][0].args[0].editor as FakeEditor;
+      editor.SetText("/tmp/typed");
+      picked = null;
+      findButton(host, "Arbeitsordner wählen").onPress();
+      await flushPromises();
+      expect(editor.Text()).toBe("/tmp/typed");
+      picked = `/tmp/${kind}`;
+      findButton(host, "Arbeitsordner wählen").onPress();
+      await flushPromises();
+      expect(editor.Text()).toBe(picked);
+    };
+    findButton(host, "Details").onPress();
+    await flushPromises();
+    await checkFolder("agent");
+    findButton(host, "Abbrechen").onPress();
+    await flushPromises();
+    tree().find((node) => node.type === "tabs")!.args[0].onChange({ value: "teams" });
+    findButton(host, "Neues Team").onPress();
+    await flushPromises();
+    await checkFolder("team");
   });
 });

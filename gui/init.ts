@@ -228,6 +228,9 @@ export default plugin.defineWindow((ctx) => {
   const teamChatEd = createEditor("");
   const teamChatWinEd = createEditor("");
   const routineNameEd = createEditor("");
+  // ui.field snapshots focus, selection and text. Read Version() outside the memo that draws it.
+  const panelEditors = editors.filter((editor) => editor !== teamChatWinEd);
+  const panelEditorVersions = () => panelEditors.map((editor) => editor.Version()).join(".");
   /** Limits of the bot or team in the editor; they are saved on their own. */
   let limitsShown: { target: { agentId: string } | { teamId: string }; view: LimitsView | null; error: string | null; saving: boolean } | null = null;
 
@@ -2857,6 +2860,18 @@ export default plugin.defineWindow((ctx) => {
     ].filter((node): node is UiNode => !!node);
   }
 
+  function workingFolder(kind: "agent" | "team"): UiNode {
+    const editor = kind === "team" ? teamDirectoryEd : agentDirectoryEd;
+    const pick = kind === "team" ? pickTeamDirectory : pickAgentDirectory;
+    return ui.row({ w: "full", gap: 6, align: "center" }, [
+      // Let the column shrink so even a long path leaves room for the folder button.
+      ui.col({ grow: 1, minW: 0, w: "full" }, [
+        ui.field({ key: `field-${kind}-directory`, label: t("Working folder"), editor, placeholder: baseDirectory(), size: "small", w: "full" }),
+      ]),
+      ui.iconButton({ icon: "folder", label: t("Choose working folder"), variant: "neutral", size: "small", onPress: () => void pick() }),
+    ]);
+  }
+
   function renderAgentEditor(): UiNode {
     const draft = state.draft;
     if (!draft) return renderListBody();
@@ -2986,10 +3001,7 @@ export default plugin.defineWindow((ctx) => {
             : null,
           labeled(
             t("Working folder"),
-            ui.row({ w: "full", gap: 6, align: "center" }, [
-              ui.field({ key: "field-agent-directory", label: t("Working folder"), editor: agentDirectoryEd, placeholder: baseDirectory(), size: "small", w: "full", grow: 1 }),
-              ui.iconButton({ icon: "folder", label: t("Choose working folder"), variant: "neutral", size: "small", onPress: () => void pickAgentDirectory() }),
-            ]),
+            workingFolder("agent"),
             t("The agent works in this folder. New chats are created there."),
           ),
         ]),
@@ -3259,10 +3271,7 @@ export default plugin.defineWindow((ctx) => {
           ),
           labeled(
             t("Working folder"),
-            ui.row({ w: "full", gap: 6, align: "center" }, [
-              ui.field({ key: "field-team-directory", label: t("Working folder"), editor: teamDirectoryEd, placeholder: baseDirectory(), size: "small", w: "full", grow: 1 }),
-              ui.iconButton({ icon: "folder", label: t("Choose working folder"), variant: "neutral", size: "small", onPress: () => void pickTeamDirectory() }),
-            ]),
+            workingFolder("team"),
             t("The team chat runs in this folder."),
           ),
         ]),
@@ -3520,7 +3529,7 @@ export default plugin.defineWindow((ctx) => {
 
   function renderPanel(view: View, props: PanelProps): UiNode {
     state.panelDirectory = props.directory || "";
-    return view.Memo(`agents-panel-${props.instance ?? "main"}`, `${localeId()}:${changed.Version()}:${props.sessionId}:${props.directory}:${props.placement}:${props.active}:${props.width}:${view.dark}`, () => {
+    return view.Memo(`agents-panel-${props.instance ?? "main"}`, `${localeId()}:${changed.Version()}:${panelEditorVersions()}:${props.sessionId}:${props.directory}:${props.placement}:${props.active}:${props.width}:${view.dark}`, () => {
       // Before the editors: nothing can be saved now. Their input is kept until the list loads again.
       if (state.blocked) return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [header("Agents", undefined, []), loadErrorView()]);
       if (state.view.mode === "templates") return renderTemplates();
@@ -3554,7 +3563,7 @@ export default plugin.defineWindow((ctx) => {
       minWidth: 460,
       minHeight: 420,
       render: (view: View) =>
-        view.Memo(`team-chat-window`, `${localeId()}:${changed.Version()}:${state.teamChatWindowId ?? ""}:${view.dark}`, () =>
+        view.Memo(`team-chat-window`, `${localeId()}:${changed.Version()}:${teamChatWinEd.Version()}:${state.teamChatWindowId ?? ""}:${view.dark}`, () =>
           state.teamChatWindowId ? renderTeamChat(state.teamChatWindowId, true) : emptyState("👥", t("No team selected."), []),
         )!,
       onClose: () => {
