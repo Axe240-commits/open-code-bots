@@ -3342,7 +3342,7 @@ describe("shared team group chat UI", () => {
 
     // Clicking @Alpha inserts @Alpha into the team chat editor, then Send calls postTeamChat.
     findButton(host, "@Alpha").onPress();
-    const chatEd = host.editors[host.editors.length - 2]!;
+    const chatEd = host.editors[host.editors.length - 3]!;
     expect(chatEd.Text()).toBe("@Alpha ");
     chatEd.SetText("@Alpha bitte prüfen");
     findButton(host, "Senden").onPress();
@@ -3373,18 +3373,20 @@ describe("shared team group chat UI", () => {
     expect(savedTeams[0]).toMatchObject({ chatMode: "mentions", noLead: true });
   });
 
-  it("keeps separate drafts per team chat and does not wipe text typed while sending (W301, H217)", async () => {
+  it("keeps separate drafts per team chat and window, and never resends across a team switch (K223, W301, H217)", async () => {
     const alpha = agent("agent-alpha", "Alpha");
     const teamA = { ...team("team-a", "Team A", alpha.id), memberIDs: [alpha.id] };
     const teamB = { ...team("team-b", "Team B", alpha.id), memberIDs: [alpha.id] };
     const emptyState = (teamId: string) => ({ teamId, chatMode: "all", leadID: alpha.id, messages: [], activeMembers: [], waitingMembers: [], memberSessions: {}, pausedByLimit: false });
     let finishPost: (() => void) | null = null;
+    const sent: Array<{ id: string; text: string }> = [];
     const host = setupFakeHost({
       agents: [alpha],
       teams: [teamA, teamB],
       rpc: {
         getTeamChat: ({ id }: any) => emptyState(id),
-        postTeamChat: async ({ id }: any) => {
+        postTeamChat: async ({ id, text }: any) => {
+          sent.push({ id, text });
           await new Promise<void>((resolve) => (finishPost = resolve));
           return emptyState(id);
         },
@@ -3393,30 +3395,48 @@ describe("shared team group chat UI", () => {
     installTaskStub();
     (await loadGui()).setup(host.ctx);
     await flushPromises();
-    const chatEd = host.editors[host.editors.length - 2]! as any;
+    const panelEd = host.editors[host.editors.length - 3]! as any;
+    const winEd = host.editors[host.editors.length - 2]! as any;
     let focusCount = 0;
-    chatEd.Focus = () => {
+    panelEd.Focus = () => {
       focusCount += 1;
     };
     const tree = () => collect(host.panels[0].render(host.view, host.props));
     tree().find((node) => node.type === "tabs")!.args[0].onChange({ value: "teams" });
 
-    // Open Team A, type draft, switch to Team B -> Team B starts empty; switch back -> Team A draft restored.
+    // K223 (Ablauf 1): open Team A in its own window and Team B in the panel -> separate editors, no cross-posting.
     collect(host.panels[0].render(host.view, host.props)).filter((n) => n.type === "button" && n.args?.[0]?.text === "Team-Chat")[0]!.args[0].onPress();
     await flushPromises();
-    chatEd.SetText("Entwurf für A");
+    findButton(host, "In eigenem Fenster öffnen").onPress();
+    await flushPromises();
+    winEd.SetText("Nachricht im Fenster für A");
     findButton(host, "Zurück").onPress();
     await flushPromises();
     collect(host.panels[0].render(host.view, host.props)).filter((n) => n.type === "button" && n.args?.[0]?.text === "Team-Chat")[1]!.args[0].onPress();
     await flushPromises();
-    expect(chatEd.Text()).toBe("");
-    chatEd.SetText("Nachricht an B");
-    findButton(host, "Senden").onPress();
-    // User starts typing a follow-up while the first message is still in flight.
-    chatEd.SetText("Nachtrag");
+    panelEd.SetText("Nachricht im Panel für B");
+    expect(winEd.Text()).toBe("Nachricht im Fenster für A");
+    const winNodes = collect(host.windows[0].render(host.view));
+    winNodes.find((n) => n.type === "button" && n.args?.[0]?.key === "send-team-chat")!.args[0].onPress();
     finishPost!();
     await flushPromises();
-    expect(chatEd.Text()).toBe("Nachtrag");
+    expect(sent[0]).toEqual({ id: "team-a", text: "Nachricht im Fenster für A" });
+    expect(winEd.Text()).toBe("");
+    expect(panelEd.Text()).toBe("Nachricht im Panel für B");
+
+    // K223 (Ablauf 2) + W301 + H217: send in Team B, switch to A while in flight, type follow-up -> sent text is not restored as draft.
+    findButton(host, "Senden").onPress();
+    expect(panelEd.Text()).toBe("");
+    panelEd.SetText("Nachtrag");
+    finishPost!();
+    await flushPromises();
+    expect(sent[1]).toEqual({ id: "team-b", text: "Nachricht im Panel für B" });
+    expect(panelEd.Text()).toBe("Nachtrag");
     expect(focusCount).toBeGreaterThanOrEqual(1);
+    findButton(host, "Zurück").onPress();
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props)).filter((n) => n.type === "button" && n.args?.[0]?.text === "Team-Chat")[0]!.args[0].onPress();
+    await flushPromises();
+    expect(panelEd.Text()).toBe("");
   });
 });

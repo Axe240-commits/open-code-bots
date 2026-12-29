@@ -224,8 +224,9 @@ export default plugin.defineWindow((ctx) => {
   };
   /** One pattern per line. */
   const routineFilesEd = createEditor("");
-  /** Message input for the shared team group chat. */
+  /** Message inputs for the shared team group chat: separate editors for the panel and the own window (K223). */
   const teamChatEd = createEditor("");
+  const teamChatWinEd = createEditor("");
   const routineNameEd = createEditor("");
   /** Limits of the bot or team in the editor; they are saved on their own. */
   let limitsShown: { target: { agentId: string } | { teamId: string }; view: LimitsView | null; error: string | null; saving: boolean } | null = null;
@@ -277,6 +278,8 @@ export default plugin.defineWindow((ctx) => {
     teamChats: {} as Record<string, TeamChatState>,
     teamChatDrafts: {} as Record<string, string>,
     activeTeamChatDraftId: null as string | null,
+    teamChatWinDrafts: {} as Record<string, string>,
+    activeTeamChatWinDraftId: null as string | null,
     teamChatLoading: null as string | null,
     teamChatSending: false,
     teamChatWindowId: null as string | null,
@@ -1650,20 +1653,28 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
-  function switchTeamChatDraft(teamId: string) {
-    if (state.activeTeamChatDraftId && state.activeTeamChatDraftId !== teamId) {
-      state.teamChatDrafts[state.activeTeamChatDraftId] = teamChatEd.Text();
+  function teamChatEditorFor(inWindow: boolean) {
+    return inWindow ? teamChatWinEd : teamChatEd;
+  }
+
+  function switchTeamChatDraft(teamId: string, inWindow: boolean) {
+    const ed = teamChatEditorFor(inWindow);
+    const drafts = inWindow ? state.teamChatWinDrafts : state.teamChatDrafts;
+    const prev = inWindow ? state.activeTeamChatWinDraftId : state.activeTeamChatDraftId;
+    if (prev && prev !== teamId) {
+      drafts[prev] = ed.Text();
     }
-    if (state.activeTeamChatDraftId !== teamId) {
-      state.activeTeamChatDraftId = teamId;
-      teamChatEd.SetText(state.teamChatDrafts[teamId] ?? "");
+    if (prev !== teamId) {
+      if (inWindow) state.activeTeamChatWinDraftId = teamId;
+      else state.activeTeamChatDraftId = teamId;
+      ed.SetText(drafts[teamId] ?? "");
     }
   }
 
   async function openTeamChat(team: TeamView) {
     invalidateBoardLoad();
     bumpEditorGeneration();
-    switchTeamChatDraft(team.id);
+    switchTeamChatDraft(team.id, false);
     state.tab = "teams";
     state.error = null;
     state.view = { mode: "team-chat", teamId: team.id };
@@ -1673,7 +1684,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   async function openTeamChatWindow(team: TeamView) {
-    switchTeamChatDraft(team.id);
+    switchTeamChatDraft(team.id, true);
     state.teamChatWindowId = team.id;
     clearMark(`team:${team.id}`);
     notify();
@@ -1693,36 +1704,44 @@ export default plugin.defineWindow((ctx) => {
     });
   }
 
-  function insertMention(name: string) {
-    const current = teamChatEd.Text();
+  function insertMention(name: string, inWindow: boolean) {
+    const ed = teamChatEditorFor(inWindow);
+    const current = ed.Text();
     const sep = current.length > 0 && !/\s$/.test(current) ? " " : "";
-    teamChatEd.SetText(`${current}${sep}@${name} `);
-    (teamChatEd as any).Focus?.();
+    ed.SetText(`${current}${sep}@${name} `);
+    (ed as any).Focus?.();
     notify();
   }
 
-  async function sendTeamChat(team: TeamView) {
+  async function sendTeamChat(team: TeamView, inWindow: boolean) {
     if (state.teamChatSending) return;
-    const raw = teamChatEd.Text();
+    const ed = teamChatEditorFor(inWindow);
+    const drafts = inWindow ? state.teamChatWinDrafts : state.teamChatDrafts;
+    const raw = ed.Text();
     const text = raw.trim();
     if (!text) return;
+    // K223: consume the draft immediately so switching teams while sending never saves or resends it.
+    ed.SetText("");
+    delete drafts[team.id];
     state.teamChatSending = true;
     state.error = null;
     notify();
     try {
       const chat = await rpcCall<TeamChatState>("postTeamChat", { id: team.id, text });
       state.teamChats[team.id] = chat;
-      // W301: only clear if the user has neither switched teams nor typed something new while sending.
-      if (state.activeTeamChatDraftId === team.id && teamChatEd.Text() === raw) {
-        teamChatEd.SetText("");
-        delete state.teamChatDrafts[team.id];
-      }
       clearMark(`team:${team.id}`);
-      // H217: return keyboard focus to the team chat field unless the user is typing elsewhere.
-      if (!Composer.Focused() && !editors.some((editor) => editor !== teamChatEd && editor.Focused())) {
-        (teamChatEd as any).Focus?.();
+      // H217: return keyboard focus to this chat's field unless the user is typing elsewhere.
+      if (!Composer.Focused() && !editors.some((editor) => editor !== ed && editor.Focused())) {
+        (ed as any).Focus?.();
       }
     } catch (err) {
+      // Restore the unsent text if the field/draft for this team is still empty.
+      const activeId = inWindow ? state.activeTeamChatWinDraftId : state.activeTeamChatDraftId;
+      if (activeId === team.id) {
+        if (!ed.Text().trim()) ed.SetText(raw);
+      } else if (!drafts[team.id]?.trim()) {
+        drafts[team.id] = raw;
+      }
       setError(err);
     } finally {
       state.teamChatSending = false;
@@ -3461,7 +3480,7 @@ export default plugin.defineWindow((ctx) => {
                 text: `@${member.name}`,
                 size: "small",
                 variant: "ghost-muted",
-                onPress: () => insertMention(member.name),
+                onPress: () => insertMention(member.name, inWindow),
               }),
             ),
           )
@@ -3470,7 +3489,7 @@ export default plugin.defineWindow((ctx) => {
         ui.col({ role: "group", label: t("Message to the team"), grow: 1, minW: 0 }, [
           ui.field({
             label: t("Message to the team"),
-            editor: teamChatEd,
+            editor: teamChatEditorFor(inWindow),
             placeholder: t("Write to the team … (use @Name to address someone)"),
             multiline: true,
             w: "full",
@@ -3482,7 +3501,7 @@ export default plugin.defineWindow((ctx) => {
           variant: "contrast",
           loading: state.teamChatSending,
           disabled: state.teamChatSending,
-          onPress: () => void sendTeamChat(team),
+          onPress: () => void sendTeamChat(team, inWindow),
         }),
       ]),
     ]);

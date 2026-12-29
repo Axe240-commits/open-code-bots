@@ -7278,9 +7278,17 @@ export default Plugin.define({
         if (!sessionID) continue;
         try {
           const checked = await readSessionInfoForOwnership(sessionID);
-          if (!checked.exists || !isTeamChatMemberSession(teamId, memberId, checked.info)) continue;
+          if (!checked.exists) {
+            limits.gone(sessionID);
+            continue;
+          }
+          if (!isTeamChatMemberSession(teamId, memberId, checked.info)) continue;
+          const owner = delegationOwner({ teamId, memberId });
+          runHistory.observe(sessionID, owner, checked.info);
+          limits.observe(sessionID, owner, checked.info);
           await ctx.session.interrupt({ sessionID, resume: false }).catch(() => undefined);
           await ctx.session.remove({ sessionID }).catch(() => undefined);
+          limits.gone(sessionID);
         } catch {
           // Best-effort cleanup of working sessions; never corrupt already committed records.
         }
@@ -7352,6 +7360,11 @@ export default Plugin.define({
         return null;
       }
       await teamChat.setMemberSession(team.id, member.id, sessionID);
+      if (isCancelled?.()) {
+        await teamChat.clearMemberSession(team.id, member.id, sessionID).catch(() => undefined);
+        await ctx.session.remove({ sessionID }).catch(() => undefined);
+        return null;
+      }
       return { sessionID, directory };
     }
 
