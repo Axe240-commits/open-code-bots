@@ -20,7 +20,7 @@ import { sharedSetup } from "./shared-instance.js";
 import { codedError, hasErrorCode, say, withCallLocale } from "./server-i18n.js";
 import { shellPolicyEffect } from "./shell-policy.js";
 import { createSubagentGuard, type Evaluation } from "./subagent-permissions.js";
-import { buildTeamChatInstructions, createTeamChat, type TeamChatMember, type TeamChatTeam } from "./team-chat.js";
+import { buildTeamChatInstructions, createTeamChat, type MemberSessionEntry, type TeamChatMember, type TeamChatTeam } from "./team-chat.js";
 import type {
   RunOwner,
   AgentInput,
@@ -7273,7 +7273,26 @@ export default Plugin.define({
         ),
     });
 
-    async function ensureTeamMemberSession(team: TeamRecord, member: AgentRecord): Promise<{ sessionID: string; directory: string }> {
+    async function cleanupTeamChatSessions(teamId: string, entries: MemberSessionEntry[]): Promise<void> {
+      for (const { memberId, sessionID } of entries) {
+        if (!sessionID) continue;
+        try {
+          const checked = await readSessionInfoForOwnership(sessionID);
+          if (!checked.exists || !isTeamChatMemberSession(teamId, memberId, checked.info)) continue;
+          await ctx.session.interrupt({ sessionID, resume: false }).catch(() => undefined);
+          await ctx.session.remove({ sessionID }).catch(() => undefined);
+        } catch {
+          // Best-effort cleanup of working sessions; never corrupt already committed records.
+        }
+      }
+    }
+
+    async function ensureTeamMemberSession(
+      team: TeamRecord,
+      member: AgentRecord,
+      isCancelled?: () => boolean,
+    ): Promise<{ sessionID: string; directory: string } | null> {
+      if (isCancelled?.()) return null;
       const descriptor = teamChatDescriptor(team);
       const memberDesc = descriptor.members.find((item) => item.id === member.id) ?? {
         id: member.id,
@@ -7289,6 +7308,7 @@ export default Plugin.define({
       if (existingID && isSupportedSessionID(existingID)) {
         try {
           const checked = await readSessionInfoForOwnership(existingID);
+          if (isCancelled?.()) return null;
           if (checked.exists && isTeamChatMemberSession(team.id, member.id, checked.info)) {
             await ctx.session.instructions.entry.put({ sessionID: existingID, key: "agents-sidebar-team", value: instructions }).catch(() => undefined);
             return { sessionID: existingID, directory: checked.info?.location?.directory || directory };
@@ -7297,7 +7317,9 @@ export default Plugin.define({
           // Fall through and create a fresh working session if the old one disappeared.
         }
       }
+      if (isCancelled?.()) return null;
       const model = member.model ?? (await resolveDefaultModel());
+      if (isCancelled?.()) return null;
       const input: Record<string, unknown> = {
         title: `${team.emoji || "👥"} ${team.name} · ${member.emoji || "🤖"} ${member.name}`,
         agent: member.id,
@@ -7319,7 +7341,16 @@ export default Plugin.define({
       const created = (await ctx.session.create(input as any)) as any;
       const sessionID = String(created?.data?.id ?? created?.id ?? created?.sessionID ?? "");
       if (!sessionID) throw new Error(say("The working chat for {{name}} could not be created.", { name: member.name }));
+      // K221: if stopTeam/removeTeam ran while session.create was in flight, clean up the unused session and abort.
+      if (isCancelled?.()) {
+        await ctx.session.remove({ sessionID }).catch(() => undefined);
+        return null;
+      }
       await ctx.session.instructions.entry.put({ sessionID, key: "agents-sidebar-team", value: instructions }).catch(() => undefined);
+      if (isCancelled?.()) {
+        await ctx.session.remove({ sessionID }).catch(() => undefined);
+        return null;
+      }
       await teamChat.setMemberSession(team.id, member.id, sessionID);
       return { sessionID, directory };
     }
@@ -7344,18 +7375,25 @@ export default Plugin.define({
         const team = teams.find((item) => item.id === teamId);
         return team ? teamChatDescriptor(team) : null;
       },
-      wakeMember: async (descriptor, memberDesc) => {
+      wakeMember: async (descriptor, memberDesc, _reason, isCancelled) => {
+        if (isCancelled()) return null;
         const team = teams.find((item) => item.id === descriptor.id);
         const member = getRecord(memberDesc.id);
         if (!team || !member || !team.memberIDs.includes(member.id)) return null;
-        const { sessionID } = await ensureTeamMemberSession(team, member);
-        // Check both the member's own limits and the team's limits before waking.
-        await limits.allow(limitKey({ agentId: member.id, teamId: null }), sessionID);
+        const created = await ensureTeamMemberSession(team, member, isCancelled);
+        if (!created || isCancelled()) return null;
+        const { sessionID } = created;
+        // K222: team work counts against the team's limits only (matching README), never the member's own chat limit.
         await limits.allow(limitKey({ agentId: null, teamId: team.id }), sessionID);
+        if (isCancelled()) return null;
         const wakePrompt = `Es gibt neue Nachrichten im Team-Chat „${team.name}“. Rufe zuerst \`agent_sidebar_team_chat_read\` (action: "unread") auf. Poste deine Antwort sichtbar mit \`agent_sidebar_team_chat_post\`, oder beende deinen Zug still ohne zu posten, wenn du nichts Neues beizutragen hast.`;
         const pressed = runHistory.expect(sessionID);
         try {
           for (let tries = 0; tries < 20 && Date.now() <= pressed; tries++) await new Promise((resolve) => setTimeout(resolve, 2));
+          if (isCancelled()) {
+            runHistory.unexpect(sessionID);
+            return null;
+          }
           if (Date.now() <= pressed) runHistory.unsure(sessionID);
           await ctx.session.prompt({ sessionID, text: wakePrompt, delivery: "queue" } as any);
         } catch (error) {
@@ -7817,7 +7855,8 @@ export default Plugin.define({
         return checked.exists ? checked.info : undefined;
       },
       ...runSources,
-      teamSession: (teamId) => teams.find((item) => item.id === teamId)?.sessionID ?? null,
+      teamSession: (teamId, sessionID) =>
+        sessionID && teamChat.ownerBySession(sessionID) ? null : (teams.find((item) => item.id === teamId)?.sessionID ?? null),
       children: async (sessionID) => (await childSessions(sessionID)).items,
       interrupt: async (sessionID) => {
         await ctx.session.interrupt({ sessionID, resume: false }).catch((error: unknown) => {
@@ -11676,15 +11715,21 @@ Regeln für dich:
             throw error;
           }
           const memberId = resolved.memberId ?? resolved.leadId;
-          const descriptor = teamChatDescriptor(team);
-          const member = descriptor.members.find((m) => m.id === memberId);
-          if (!member) return { content: say("You are no longer a member of this team.") };
-          const { message, pausedByLimit } = await teamChat.postAgentMessage(descriptor, member, String(input.text ?? ""));
-          return {
-            content: pausedByLimit
-              ? say("Posted to the team chat (id {{id}}). Automatic replies paused after the turn limit.", { id: message.id })
-              : say("Posted to the team chat (id {{id}}).", { id: message.id }),
-          };
+          return withTeamResourceLocks([team.id], async () => {
+            const current = resolveTeamContext(String(context?.sessionID ?? ""), String(context?.agent ?? ""));
+            if (!current || current.team.id !== team.id || !teams.some((item) => item.id === team.id)) {
+              return { content: say("You are no longer a member of this team.") };
+            }
+            const descriptor = teamChatDescriptor(current.team);
+            const member = descriptor.members.find((m) => m.id === memberId);
+            if (!member) return { content: say("You are no longer a member of this team.") };
+            const { message, pausedByLimit } = await teamChat.postAgentMessage(descriptor, member, String(input.text ?? ""));
+            return {
+              content: pausedByLimit
+                ? say("Posted to the team chat (id {{id}}). Automatic replies paused after the turn limit.", { id: message.id })
+                : say("Posted to the team chat (id {{id}}).", { id: message.id }),
+            };
+          });
         },
       });
 
@@ -13386,6 +13431,16 @@ Regeln für dich:
           intent.phase = "committed";
           await writeDeletionIntent(intent).catch(() => undefined);
           await clearDeletionIntent(intent).catch(() => undefined);
+          // K220: stop and remove persistent team-chat working sessions of the deleted agent.
+          for (const plan of planned) {
+            if (plan.memberIDs.length === 0) {
+              const forgotten = teamChat.forgetTeam(plan.team.id);
+              await cleanupTeamChatSessions(plan.team.id, forgotten);
+            } else {
+              const pruned = await teamChat.pruneMembers(plan.team.id, plan.memberIDs).catch(() => []);
+              await cleanupTeamChatSessions(plan.team.id, pruned);
+            }
+          }
           memoryOperations.delete(record.id);
           activeMemorySaves.delete(record.id);
           await reloadRuntime();
@@ -13731,9 +13786,12 @@ Regeln für dich:
           const agents = [];
           for (const record of records) agents.push({ id: record.id, ...(await exportedAgent(record)), limits: await exportedLimits(limitKey({ agentId: record.id, teamId: null })) });
           const saved = [];
-          for (const { id, name, emoji, color, description, goal, memberIDs, leadID, directory } of teams) {
+          for (const { id, name, emoji, color, description, goal, memberIDs, leadID, noLead, chatMode, directory } of teams) {
             saved.push({
-              id, name, emoji, color, description, goal, memberIDs, leadID, directory,
+              id, name, emoji, color, description, goal, memberIDs, leadID,
+              ...(noLead ? { noLead: true } : {}),
+              ...(chatMode === "mentions" ? { chatMode } : {}),
+              directory,
               board: await readTeamBoard(id),
               routines: routines.list(teamOwner(id)).map(exportedRoutine),
               limits: await exportedLimits(limitKey({ agentId: null, teamId: id })),
@@ -14050,7 +14108,10 @@ Regeln für dich:
           if (leadJournal) {
             if (await clearTeamLeadJournal(leadJournal.txId)) leadJournal = null;
           }
-          if (existing) await teamChat.pruneMembers(team.id, team.memberIDs).catch(() => undefined);
+          if (existing) {
+            const pruned = await teamChat.pruneMembers(team.id, team.memberIDs).catch(() => []);
+            await cleanupTeamChatSessions(team.id, pruned);
+          }
           await pushChanged({ teamId: team.id });
           return teamView(team) as unknown as Record<string, unknown>;
           }
@@ -14072,6 +14133,9 @@ Regeln für dich:
             await assertNoSymlinkEscape(dataDir(), teamBoardFile(team.id));
             await assertNoSymlinkEscape(dataDir(), teamMessagesFile(team.id));
             await assertNoSymlinkEscape(dataDir(), teamChatFile(team.id));
+            // K220: stop active/pending team chat wakes and wait for in-flight writes before staging files.
+            teamChat.stopTeam(team.id);
+            await teamChat.drain(team.id);
             // K28: only verified temporary delegation sessions are cleaned via finishDelegationCleanup.
             // Check this before creating a deletion journal, so a refused deletion leaves nothing new.
             const pendingErrors = await retryPendingDelegationCleanups(team.id);
@@ -14207,7 +14271,8 @@ Regeln für dich:
             intent.phase = "committed";
             await writeDeletionIntent(intent).catch(() => undefined);
             await clearDeletionIntent(intent).catch(() => undefined);
-            teamChat.forgetTeam(team.id);
+            const forgotten = teamChat.forgetTeam(team.id);
+            await cleanupTeamChatSessions(team.id, forgotten);
             await pushChanged({ teamId: team.id, removed: true });
             return {};
           }).finally(() => dropLeftRoutines().catch(() => undefined));
@@ -14298,7 +14363,9 @@ Regeln für dich:
           const memberId = String(input?.memberId ?? "");
           const member = team.memberIDs.includes(memberId) ? getRecord(memberId) : undefined;
           if (!member) throw new Error(say("Agent not found in this team."));
-          return (await ensureTeamMemberSession(team, member)) as unknown as Record<string, unknown>;
+          const opened = await ensureTeamMemberSession(team, member);
+          if (!opened) throw new Error(say("The working chat for {{name}} could not be created.", { name: member.name }));
+          return opened as unknown as Record<string, unknown>;
         }),
 
       runTeam: (raw) =>
@@ -14401,9 +14468,7 @@ Regeln für dich:
           }
           // Stop all active turns, timers and working sessions of the shared team chat.
           const chatSessions = teamChat.stopTeam(team.id);
-          for (const sessionID of chatSessions) {
-            const owner = teamChat.ownerBySession(sessionID);
-            if (!owner) continue;
+          for (const { memberId, sessionID } of chatSessions) {
             let checked: SessionInfoResult;
             try {
               checked = await readSessionInfoForOwnership(sessionID);
@@ -14412,7 +14477,7 @@ Regeln für dich:
               continue;
             }
             if (!checked.exists) continue;
-            if (!isTeamChatMemberSession(team.id, owner.memberId, checked.info)) continue;
+            if (!isTeamChatMemberSession(team.id, memberId, checked.info)) continue;
             try {
               await ctx.session.interrupt({ sessionID, resume: false });
             } catch (error) {

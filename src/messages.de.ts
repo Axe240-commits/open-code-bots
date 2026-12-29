@@ -999,4 +999,8 @@ export const MESSAGES_DE: Record<string, string> = {
     "Im Team-Chat gepostet (ID {{id}}). Automatische Antworten wurden nach dem Rundenlimit pausiert.",
   "Agent not found in this team.":
     "Agent in diesem Team nicht gefunden.",
+  "The team chat file is damaged and could not be read.":
+    "Die Team-Chat-Datei ist beschädigt und konnte nicht gelesen werden.",
+  "{{name}} could not reply: {{reason}}":
+    "{{name}} konnte nicht antworten: {{reason}}",
 };

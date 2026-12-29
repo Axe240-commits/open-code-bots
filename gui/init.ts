@@ -275,6 +275,8 @@ export default plugin.defineWindow((ctx) => {
     boardLoadState: "idle" as "idle" | "loading" | "ready" | "error",
     boardError: null as string | null,
     teamChats: {} as Record<string, TeamChatState>,
+    teamChatDrafts: {} as Record<string, string>,
+    activeTeamChatDraftId: null as string | null,
     teamChatLoading: null as string | null,
     teamChatSending: false,
     teamChatWindowId: null as string | null,
@@ -1648,9 +1650,20 @@ export default plugin.defineWindow((ctx) => {
     }
   }
 
+  function switchTeamChatDraft(teamId: string) {
+    if (state.activeTeamChatDraftId && state.activeTeamChatDraftId !== teamId) {
+      state.teamChatDrafts[state.activeTeamChatDraftId] = teamChatEd.Text();
+    }
+    if (state.activeTeamChatDraftId !== teamId) {
+      state.activeTeamChatDraftId = teamId;
+      teamChatEd.SetText(state.teamChatDrafts[teamId] ?? "");
+    }
+  }
+
   async function openTeamChat(team: TeamView) {
     invalidateBoardLoad();
     bumpEditorGeneration();
+    switchTeamChatDraft(team.id);
     state.tab = "teams";
     state.error = null;
     state.view = { mode: "team-chat", teamId: team.id };
@@ -1660,6 +1673,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   async function openTeamChatWindow(team: TeamView) {
+    switchTeamChatDraft(team.id);
     state.teamChatWindowId = team.id;
     clearMark(`team:${team.id}`);
     notify();
@@ -1689,7 +1703,8 @@ export default plugin.defineWindow((ctx) => {
 
   async function sendTeamChat(team: TeamView) {
     if (state.teamChatSending) return;
-    const text = teamChatEd.Text().trim();
+    const raw = teamChatEd.Text();
+    const text = raw.trim();
     if (!text) return;
     state.teamChatSending = true;
     state.error = null;
@@ -1697,8 +1712,16 @@ export default plugin.defineWindow((ctx) => {
     try {
       const chat = await rpcCall<TeamChatState>("postTeamChat", { id: team.id, text });
       state.teamChats[team.id] = chat;
-      teamChatEd.SetText("");
+      // W301: only clear if the user has neither switched teams nor typed something new while sending.
+      if (state.activeTeamChatDraftId === team.id && teamChatEd.Text() === raw) {
+        teamChatEd.SetText("");
+        delete state.teamChatDrafts[team.id];
+      }
       clearMark(`team:${team.id}`);
+      // H217: return keyboard focus to the team chat field unless the user is typing elsewhere.
+      if (!Composer.Focused() && !editors.some((editor) => editor !== teamChatEd && editor.Focused())) {
+        (teamChatEd as any).Focus?.();
+      }
     } catch (err) {
       setError(err);
     } finally {

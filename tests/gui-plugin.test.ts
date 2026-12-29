@@ -248,7 +248,11 @@ function setupFakeHost(options: FakeHostOptions = {}) {
       Wait: makeSignal().Wait,
     }),
     FocusChanged: { Connect: (callback: (inFront: boolean) => void) => focusCallbacks.push(callback) },
-    CreateEditor: (initial = "") => ({ ...makeEditor(initial, editors), Focused: () => !!options.typing?.() }),
+    CreateEditor: (initial = "") => {
+      const editor = { ...makeEditor(initial), Focused: () => !!options.typing?.(), Focus: () => undefined };
+      editors.push(editor);
+      return editor;
+    },
     BindHotState: () => undefined,
     GetService: (name: string) => {
       if (name === "I18n") return i18n;
@@ -3367,5 +3371,52 @@ describe("shared team group chat UI", () => {
     findButton(host, "Speichern").onPress();
     await flushPromises();
     expect(savedTeams[0]).toMatchObject({ chatMode: "mentions", noLead: true });
+  });
+
+  it("keeps separate drafts per team chat and does not wipe text typed while sending (W301, H217)", async () => {
+    const alpha = agent("agent-alpha", "Alpha");
+    const teamA = { ...team("team-a", "Team A", alpha.id), memberIDs: [alpha.id] };
+    const teamB = { ...team("team-b", "Team B", alpha.id), memberIDs: [alpha.id] };
+    const emptyState = (teamId: string) => ({ teamId, chatMode: "all", leadID: alpha.id, messages: [], activeMembers: [], waitingMembers: [], memberSessions: {}, pausedByLimit: false });
+    let finishPost: (() => void) | null = null;
+    const host = setupFakeHost({
+      agents: [alpha],
+      teams: [teamA, teamB],
+      rpc: {
+        getTeamChat: ({ id }: any) => emptyState(id),
+        postTeamChat: async ({ id }: any) => {
+          await new Promise<void>((resolve) => (finishPost = resolve));
+          return emptyState(id);
+        },
+      },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const chatEd = host.editors[host.editors.length - 2]! as any;
+    let focusCount = 0;
+    chatEd.Focus = () => {
+      focusCount += 1;
+    };
+    const tree = () => collect(host.panels[0].render(host.view, host.props));
+    tree().find((node) => node.type === "tabs")!.args[0].onChange({ value: "teams" });
+
+    // Open Team A, type draft, switch to Team B -> Team B starts empty; switch back -> Team A draft restored.
+    collect(host.panels[0].render(host.view, host.props)).filter((n) => n.type === "button" && n.args?.[0]?.text === "Team-Chat")[0]!.args[0].onPress();
+    await flushPromises();
+    chatEd.SetText("Entwurf für A");
+    findButton(host, "Zurück").onPress();
+    await flushPromises();
+    collect(host.panels[0].render(host.view, host.props)).filter((n) => n.type === "button" && n.args?.[0]?.text === "Team-Chat")[1]!.args[0].onPress();
+    await flushPromises();
+    expect(chatEd.Text()).toBe("");
+    chatEd.SetText("Nachricht an B");
+    findButton(host, "Senden").onPress();
+    // User starts typing a follow-up while the first message is still in flight.
+    chatEd.SetText("Nachtrag");
+    finishPost!();
+    await flushPromises();
+    expect(chatEd.Text()).toBe("Nachtrag");
+    expect(focusCount).toBeGreaterThanOrEqual(1);
   });
 });

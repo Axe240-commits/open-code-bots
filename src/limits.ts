@@ -45,7 +45,7 @@ type Options = {
   owner: (sessionID: string) => RunOwner | null;
   owns: (owner: RunOwner, sessionID: string, session: unknown) => boolean;
   sessions: () => string[];
-  teamSession: (teamId: string) => string | null;
+  teamSession: (teamId: string, sessionID?: string) => string | null;
   /** Sessions of the subagents that this session has started. */
   children: (sessionID: string) => Promise<Array<Session & { id: string }>>;
   interrupt: (sessionID: string) => Promise<void>;
@@ -176,7 +176,7 @@ export function createLimits(options: Options) {
 
   const placeFor = (owner: RunOwner, sessionID: string): Place => ({
     key: limitKey(owner),
-    root: (owner.kind === "member" && owner.teamId && options.teamSession(owner.teamId)) || sessionID,
+    root: (owner.kind === "member" && owner.teamId && options.teamSession(owner.teamId, sessionID)) || sessionID,
   });
 
   /**
@@ -260,8 +260,8 @@ export function createLimits(options: Options) {
     if (today && !repeated) today.runs++;
     if (known && known.began > began) return;
     const current = usageUntil(session, at ?? began);
-    // In a new session everything belongs to this run, and every subtask has a session of its own.
-    const fresh = member || (!!session && number(session.time?.idle) === null && !session.fork);
+    // In a new session everything belongs to this run, and every temporary subtask has a session of its own.
+    const fresh = (member && sessionID !== place.root) || (!!session && number(session.time?.idle) === null && !session.fork);
     const kept = known && (!current || usageBetween(known.total, current)) ? known.total : null;
     const entry: Entry = { ...place, active: true, began, total: kept ?? (fresh ? NO_USAGE : current), ...(member ? { member } : {}) };
     const most = limits.get(place.key)?.dayRuns;

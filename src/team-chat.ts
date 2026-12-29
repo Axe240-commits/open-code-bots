@@ -29,6 +29,8 @@ export type TeamChatTeam = {
   members: TeamChatMember[];
 };
 
+export type MemberSessionEntry = { memberId: string; sessionID: string };
+
 type StoredChat = {
   version: 1;
   messages: TeamChatMessage[];
@@ -45,9 +47,10 @@ export type TeamChatDeps = {
   getTeam: (teamId: string) => TeamChatTeam | null;
   /**
    * Wakes one member's persistent working session for this team.
+   * `isCancelled()` becomes true when the team was stopped or deleted while this wake was in flight.
    * Must return the working session ID so completion can be matched when it goes idle.
    */
-  wakeMember: (team: TeamChatTeam, member: TeamChatMember, reason: string) => Promise<string | null>;
+  wakeMember: (team: TeamChatTeam, member: TeamChatMember, reason: string, isCancelled: () => boolean) => Promise<string | null>;
   /** Notifies connected clients that the team chat or active state changed. */
   onChanged: (teamId: string) => void;
   now?: () => number;
@@ -86,27 +89,30 @@ export function extractMentions(text: string, members: Array<{ id: string; name:
 }
 
 function parseStoredChat(raw: string | null): StoredChat {
-  if (!raw || !raw.trim()) return EMPTY_CHAT();
+  if (raw === null || !raw.trim()) return EMPTY_CHAT();
+  let parsed: Partial<StoredChat> | null;
   try {
-    const parsed = JSON.parse(raw) as Partial<StoredChat> | null;
-    if (!parsed || typeof parsed !== "object") return EMPTY_CHAT();
-    const messages = Array.isArray(parsed.messages)
-      ? parsed.messages
-          .filter((item): item is TeamChatMessage => !!item && typeof item === "object" && typeof item.id === "string" && typeof item.text === "string")
-          .slice(-MAX_TEAM_CHAT_MESSAGES)
-      : [];
-    const cursors: Record<string, string> = {};
-    if (parsed.cursors && typeof parsed.cursors === "object") {
-      for (const [k, v] of Object.entries(parsed.cursors)) if (typeof v === "string") cursors[k] = v;
-    }
-    const memberSessions: Record<string, string> = {};
-    if (parsed.memberSessions && typeof parsed.memberSessions === "object") {
-      for (const [k, v] of Object.entries(parsed.memberSessions)) if (typeof v === "string" && v) memberSessions[k] = v;
-    }
-    return { version: 1, messages, cursors, memberSessions };
+    parsed = JSON.parse(raw) as Partial<StoredChat> | null;
   } catch {
-    return EMPTY_CHAT();
+    throw new Error(say("The team chat file is damaged and could not be read."));
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || (parsed.messages !== undefined && !Array.isArray(parsed.messages))) {
+    throw new Error(say("The team chat file is damaged and could not be read."));
+  }
+  const messages = Array.isArray(parsed.messages)
+    ? parsed.messages
+        .filter((item): item is TeamChatMessage => !!item && typeof item === "object" && typeof item.id === "string" && typeof item.text === "string")
+        .slice(-MAX_TEAM_CHAT_MESSAGES)
+    : [];
+  const cursors: Record<string, string> = {};
+  if (parsed.cursors && typeof parsed.cursors === "object") {
+    for (const [k, v] of Object.entries(parsed.cursors)) if (typeof v === "string") cursors[k] = v;
+  }
+  const memberSessions: Record<string, string> = {};
+  if (parsed.memberSessions && typeof parsed.memberSessions === "object") {
+    for (const [k, v] of Object.entries(parsed.memberSessions)) if (typeof v === "string" && v) memberSessions[k] = v;
+  }
+  return { version: 1, messages, cursors, memberSessions };
 }
 
 export function buildTeamChatInstructions(team: TeamChatTeam, member: TeamChatMember): string {
@@ -269,6 +275,14 @@ export function createTeamChat(deps: TeamChatDeps) {
     return set;
   }
 
+  function sessionEntriesOf(teamId: string): MemberSessionEntry[] {
+    const stored = cache.get(teamId);
+    if (!stored) return [];
+    return Object.entries(stored.memberSessions)
+      .filter(([, sessionID]) => !!sessionID)
+      .map(([memberId, sessionID]) => ({ memberId, sessionID }));
+  }
+
   function launchWake(teamId: string, memberId: string, reason: string, gen: number) {
     clearTimers(teamId, [memberId]);
     if (teamGen(teamId) !== gen) return;
@@ -282,12 +296,14 @@ export function createTeamChat(deps: TeamChatDeps) {
     }
     act.add(memberId);
     deps.onChanged(teamId);
+    const isCancelled = () => teamGen(teamId) !== gen || !deps.getTeam(teamId)?.members.some((item) => item.id === memberId);
     void (async () => {
       let sessionID: string | null = null;
       try {
-        sessionID = await deps.wakeMember(team, member, reason);
-        if (sessionID && teamGen(teamId) === gen) {
+        sessionID = await deps.wakeMember(team, member, reason, isCancelled);
+        if (sessionID && !isCancelled()) {
           await withTeamLock(teamId, async () => {
+            if (isCancelled()) return;
             const stored = await load(teamId);
             if (stored.memberSessions[memberId] !== sessionID) {
               stored.memberSessions[memberId] = sessionID!;
@@ -295,14 +311,31 @@ export function createTeamChat(deps: TeamChatDeps) {
             }
           });
         }
-      } catch {
-        // Error is surfaced through run history / session state; release active slot so the member isn't stuck.
+      } catch (error) {
         act.delete(memberId);
+        // Surface rejected wakes (e.g. team limit reached) in the team chat so the user knows why a member stayed silent (K222).
+        if (!isCancelled()) {
+          const detail = error instanceof Error ? error.message : String(error);
+          await withTeamLock(teamId, async () => {
+            if (isCancelled()) return;
+            const stored = await load(teamId);
+            stored.messages.push({
+              id: `msg-${randomUUID()}`,
+              senderId: "system",
+              senderKind: "system",
+              senderName: "System",
+              senderEmoji: "⚠️",
+              text: say("{{name}} could not reply: {{reason}}", { name: member.name, reason: detail }),
+              mentions: [],
+              created: now(),
+            });
+            await save(teamId, stored);
+          }).catch(() => undefined);
+        }
         deps.onChanged(teamId);
         return;
       }
-      // If wakeMember did not start a session (e.g. blocked by limits), release immediately.
-      if (!sessionID) {
+      if (!sessionID || isCancelled()) {
         act.delete(memberId);
         deps.onChanged(teamId);
       }
@@ -364,15 +397,9 @@ export function createTeamChat(deps: TeamChatDeps) {
       return { hitLimit: false, noRecipientHint: true };
     }
 
-    // Agent post: check loop burst limit before waking anyone else.
     const nextBurst = (burst.get(team.id) ?? 0) + 1;
     burst.set(team.id, nextBurst);
-    const targets =
-      mentionedOthers.length > 0
-        ? mentionedOthers
-        : team.chatMode === "all"
-          ? others
-          : [];
+    const targets = mentionedOthers.length > 0 ? mentionedOthers : team.chatMode === "all" ? others : [];
 
     if (targets.length === 0) return { hitLimit: false, noRecipientHint: false };
     if (nextBurst >= maxBurst) {
@@ -380,7 +407,6 @@ export function createTeamChat(deps: TeamChatDeps) {
       paused.set(team.id, true);
       return { hitLimit: true, noRecipientHint: false };
     }
-    // If the lead just posted with explicit @mentions, drop any remaining head-start timers for unmentioned members.
     if (message.senderId === team.leadID && mentionedOthers.length > 0) {
       clearTimers(team.id);
     }
@@ -410,6 +436,11 @@ export function createTeamChat(deps: TeamChatDeps) {
           await load(teamId);
         }).catch(() => undefined);
       }
+    },
+
+    /** Waits for any in-flight team chat file write to finish before destructive operations (K220). */
+    drain(teamId: string): Promise<void> {
+      return withTeamLock(teamId, async () => undefined);
     },
 
     getState(team: TeamChatTeam): Promise<TeamChatState> {
@@ -535,7 +566,8 @@ export function createTeamChat(deps: TeamChatDeps) {
     },
 
     memberSessionsOf(teamId: string): Record<string, string> {
-      return { ...(cache.get(teamId)?.memberSessions ?? {}) };
+      const sessions = cache.get(teamId)?.memberSessions;
+      return sessions ? { ...sessions } : {};
     },
 
     activeMembersOf(teamId: string): string[] {
@@ -568,20 +600,20 @@ export function createTeamChat(deps: TeamChatDeps) {
       }
     },
 
-    /** Cancels pending wakes, timers and active flags for a team; returns all known member session IDs to interrupt. */
-    stopTeam(teamId: string): string[] {
+    /** Cancels pending wakes, timers and active flags for a team; returns all known member sessions to interrupt. */
+    stopTeam(teamId: string): MemberSessionEntry[] {
       stopGeneration.set(teamId, teamGen(teamId) + 1);
       clearTimers(teamId);
       pending.delete(teamId);
       active.delete(teamId);
       deps.onChanged(teamId);
-      return Object.values(cache.get(teamId)?.memberSessions ?? {}).filter(Boolean);
+      return sessionEntriesOf(teamId);
     },
 
-    /** Removes cursors, sessions and timers for members no longer in the team. */
-    async pruneMembers(teamId: string, validMemberIds: string[]): Promise<string[]> {
+    /** Removes cursors, sessions and timers for members no longer in the team and returns their sessions for cleanup (K220). */
+    async pruneMembers(teamId: string, validMemberIds: string[]): Promise<MemberSessionEntry[]> {
       const valid = new Set(validMemberIds);
-      const removedSessions: string[] = [];
+      const removedSessions: MemberSessionEntry[] = [];
       await withTeamLock(teamId, async () => {
         const stored = await load(teamId);
         let changed = false;
@@ -591,26 +623,34 @@ export function createTeamChat(deps: TeamChatDeps) {
             changed = true;
           }
         }
-        for (const [id, sid] of Object.entries(stored.memberSessions)) {
-          if (!valid.has(id)) {
-            removedSessions.push(sid);
-            delete stored.memberSessions[id];
+        for (const [memberId, sessionID] of Object.entries(stored.memberSessions)) {
+          if (!valid.has(memberId)) {
+            removedSessions.push({ memberId, sessionID });
+            delete stored.memberSessions[memberId];
             changed = true;
           }
         }
         const map = timers.get(teamId);
-        if (map) clearTimers(teamId, [...map.keys()].filter((id) => !valid.has(id)));
+        if (map) {
+          const drop: string[] = [];
+          for (const id of map.keys()) if (!valid.has(id)) drop.push(id);
+          clearTimers(teamId, drop);
+        }
         const act = active.get(teamId);
-        if (act) for (const id of [...act]) if (!valid.has(id)) act.delete(id);
+        if (act) {
+          for (const id of act) if (!valid.has(id)) act.delete(id);
+        }
         const pend = pending.get(teamId);
-        if (pend) for (const id of [...pend]) if (!valid.has(id)) pend.delete(id);
+        if (pend) {
+          for (const id of pend) if (!valid.has(id)) pend.delete(id);
+        }
         if (changed) await save(teamId, stored);
       });
       return removedSessions;
     },
 
-    /** Clears all in-memory state for a deleted team and returns its member session IDs. */
-    forgetTeam(teamId: string): string[] {
+    /** Clears all in-memory state for a deleted team and returns its member sessions for cleanup (K220). */
+    forgetTeam(teamId: string): MemberSessionEntry[] {
       const sessions = this.stopTeam(teamId);
       cache.delete(teamId);
       burst.delete(teamId);
@@ -622,7 +662,7 @@ export function createTeamChat(deps: TeamChatDeps) {
     },
 
     dispose(): void {
-      for (const teamId of [...timers.keys()]) clearTimers(teamId);
+      for (const teamId of Array.from(timers.keys())) clearTimers(teamId);
       active.clear();
       pending.clear();
     },

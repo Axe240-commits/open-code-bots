@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildTeamChatInstructions, createTeamChat, extractMentions, type TeamChatMember, type TeamChatTeam } from "../src/team-chat.js";
 import type { AgentView, TeamChatState, TeamView } from "../src/types.js";
@@ -198,18 +200,45 @@ describe("createTeamChat", () => {
       await chat.postUserMessage(team, "Los");
       await Promise.resolve();
       const sessions = chat.stopTeam(team.id);
-      expect(sessions).toEqual(["ses-bot-alice"]);
+      expect(sessions).toEqual([{ memberId: alice.id, sessionID: "ses-bot-alice" }]);
 
       vi.advanceTimersByTime(10_000);
       await Promise.resolve();
       expect(wakes).toHaveLength(1);
 
       const removed = await chat.pruneMembers(team.id, [bob.id]);
-      expect(removed).toEqual(["ses-bot-alice"]);
+      expect(removed).toEqual([{ memberId: alice.id, sessionID: "ses-bot-alice" }]);
       expect(chat.ownerBySession("ses-bot-alice")).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("refuses damaged CHAT.json instead of silently overwriting it (H218)", async () => {
+    const team = makeTeam();
+    const { chat, files } = setup(team);
+    files.set(team.id, "{not-valid-json");
+    await expect(chat.getState(team)).rejects.toThrow(/beschädigt|damaged/i);
+    expect(files.get(team.id)).toBe("{not-valid-json");
+  });
+
+  it("posts a visible system notice when wakeMember rejects (K222)", async () => {
+    const team = makeTeam({ chatMode: "mentions", leadID: alice.id });
+    const files = new Map<string, string>();
+    const chat = createTeamChat({
+      readFile: async (id) => files.get(id) ?? null,
+      writeFile: async (id, content) => void files.set(id, content),
+      getTeam: () => team,
+      wakeMember: async () => {
+        throw new Error("Tageslimit erreicht");
+      },
+      onChanged: () => undefined,
+    });
+    await chat.postUserMessage(team, "Hallo");
+    await vi.waitFor(async () => {
+      const state = await chat.getState(team);
+      expect(state.messages.some((m) => m.senderKind === "system" && m.text.includes("Tageslimit erreicht"))).toBe(true);
+    });
   });
 
   it("builds role-specific instructions for lead, member and equal teams", () => {
@@ -293,5 +322,91 @@ describe("team chat server integration", () => {
     await h.rpc("stopTeam", { id: team.id });
     const stopped = (await h.rpc("getTeamChat", { id: team.id })) as unknown as TeamChatState;
     expect(stopped.activeMembers).toEqual([]);
+
+    // K220: removing a member from the team deletes its working session; deleting the team deletes the rest.
+    await h.rpc("saveTeam", {
+      id: team.id,
+      input: { name: "Crew", memberIDs: [lead.id], leadID: lead.id, chatMode: "mentions", noLead: false },
+    });
+    expect(h.sessions.has(peerSid)).toBe(false);
+    expect(h.sessions.has(leadSid)).toBe(true);
+    await h.rpc("removeTeam", { id: team.id });
+    expect(h.sessions.has(leadSid)).toBe(false);
+  });
+
+  it("cancels an in-flight wake cleanly on stopTeam without prompting or leaking the session (K221)", async () => {
+    let releaseCreate: (() => void) | null = null;
+    let createStarted: (() => void) | null = null;
+    const started = new Promise<void>((resolve) => (createStarted = resolve));
+    const h = await createHarness();
+    harness = h;
+    const lead = (await h.rpc("save", { input: { name: "Astra" } })) as unknown as AgentView;
+    const team = (await h.rpc("saveTeam", {
+      input: { name: "Crew", memberIDs: [lead.id], leadID: lead.id, chatMode: "mentions" },
+    })) as unknown as TeamView;
+
+    let promptCount = 0;
+    const origPrompt = h.ctx.session.prompt;
+    h.ctx.session.prompt = async (input: any) => {
+      promptCount += 1;
+      return origPrompt(input);
+    };
+    const origCreate = h.ctx.session.create;
+    h.ctx.session.create = async (input: any) => {
+      createStarted?.();
+      await new Promise<void>((resolve) => (releaseCreate = resolve));
+      return origCreate(input);
+    };
+    await h.rpc("postTeamChat", { id: team.id, text: "Start" });
+    await started;
+    await h.rpc("stopTeam", { id: team.id });
+    releaseCreate!();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect(promptCount).toBe(0);
+    const state = (await h.rpc("getTeamChat", { id: team.id })) as unknown as TeamChatState;
+    expect(state.memberSessions[lead.id]).toBeUndefined();
+    expect(h.sessions.size).toBe(0);
+  });
+
+  it("applies only team limits (not agent limits), counts dayRuns and preserves chatMode/noLead in full backups (K222, W302)", async () => {
+    const h = await createHarness();
+    harness = h;
+    const lead = (await h.rpc("save", { input: { name: "Astra" } })) as unknown as AgentView;
+    const team = (await h.rpc("saveTeam", {
+      input: { name: "Crew", memberIDs: [lead.id], leadID: lead.id, chatMode: "mentions", noLead: true },
+    })) as unknown as TeamView;
+
+    // W302: exportAll + importAll preserves chatMode and noLead.
+    const exported = (await h.rpc("exportAll")) as { data: string };
+    const backupJson = JSON.parse(exported.data);
+    expect(backupJson.teams[0]).toMatchObject({ chatMode: "mentions", noLead: true });
+    const backupPath = path.join(h.root, "team-backup.json");
+    await fs.writeFile(backupPath, exported.data, "utf8");
+    await h.rpc("removeTeam", { id: team.id });
+    await h.rpc("importAll", { path: backupPath });
+    const listed = (await h.rpc("list")) as unknown as { teams: TeamView[] };
+    const restored = listed.teams.find((t) => t.name === "Crew")!;
+    expect(restored).toMatchObject({ chatMode: "mentions", noLead: true });
+
+    // K222: team limit dayRuns=1 allows the first wake, counts it and reports the second refusal visibly in the chat.
+    await h.rpc("setLimits", { teamId: restored.id, limits: { dayRuns: 1 } });
+    await h.rpc("postTeamChat", { id: restored.id, text: "@Astra erster Lauf" });
+    await vi.waitFor(async () => {
+      const state = (await h.rpc("getTeamChat", { id: restored.id })) as unknown as TeamChatState;
+      expect(state.memberSessions[lead.id]).toBeTruthy();
+    });
+    const sid = ((await h.rpc("getTeamChat", { id: restored.id })) as unknown as TeamChatState).memberSessions[lead.id]!;
+    // Simulate run start + completion so limits counts the run against the team's dayRuns.
+    h.emitHostEvent("session.execution.started", { sessionID: sid });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    h.emitHostEvent("session.execution.succeeded", { sessionID: sid });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    await h.rpc("postTeamChat", { id: restored.id, text: "@Astra zweiter Lauf" });
+    await vi.waitFor(async () => {
+      const state = (await h.rpc("getTeamChat", { id: restored.id })) as unknown as TeamChatState;
+      expect(state.messages.some((m) => m.senderKind === "system" && /konnte nicht antworten|could not reply/i.test(m.text))).toBe(true);
+    });
   });
 });
