@@ -106,7 +106,18 @@ function team(id: string, name: string, leadID: string): TeamView {
 }
 
 function makeSignal() {
-  return { Connect: () => ({ Disconnect: () => undefined }), Once: () => ({ Disconnect: () => undefined }), Wait: async () => undefined };
+  const listeners: Array<() => void> = [];
+  return {
+    Connect: (fn?: () => void) => {
+      if (fn) listeners.push(fn);
+      return { Disconnect: () => undefined };
+    },
+    Once: () => ({ Disconnect: () => undefined }),
+    Wait: async () => undefined,
+    Fire: () => {
+      for (const fn of listeners) fn();
+    },
+  };
 }
 
 type FakeEditor = {
@@ -175,6 +186,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     meta: { skills: options.skills ?? [], models: options.models ?? [], defaultDirectory: "/tmp/work" },
     repairs: options.repairs ?? [],
   };
+  const sessionsChanged = makeSignal();
   const focusCallbacks: Array<(inFront: boolean) => void> = [];
   /** The session whose panel is on screen. */
   let visible: string | null = null;
@@ -287,7 +299,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
             return options.sessionGet ? options.sessionGet(sessionID, server) : null;
           },
           Routed: () => (visible ? { id: visible, directory: "/tmp/work" } : null),
-          Changed: makeSignal(),
+          Changed: sessionsChanged,
           RoutedChanged: makeSignal(),
         };
       }
@@ -456,6 +468,10 @@ function setupFakeHost(options: FakeHostOptions = {}) {
     focus(inFront: boolean) {
       for (const callback of focusCallbacks) callback(inFront);
     },
+    emitSessionsChanged() {
+      sessionsChanged.Fire();
+    },
+    version: () => version,
     show(sessionID: string | null) {
       visible = sessionID;
     },
@@ -3438,5 +3454,63 @@ describe("shared team group chat UI", () => {
     collect(host.panels[0].render(host.view, host.props)).filter((n) => n.type === "button" && n.args?.[0]?.text === "Team-Chat")[0]!.args[0].onPress();
     await flushPromises();
     expect(panelEd.Text()).toBe("");
+  });
+
+  it("keeps text fields stable with keys, starts a new team name empty and skips Sessions.Changed redraws while editing", async () => {
+    const alpha = agent("agent-alpha", "Alpha");
+    const crew = team("team-a", "Crew", alpha.id);
+    const host = setupFakeHost({
+      agents: [alpha],
+      teams: [crew],
+      rpc: {
+        get: () => alpha,
+        getTeamBoard: () => ({ board: "", messages: "" }),
+        getTeamChat: () => ({ teamId: crew.id, chatMode: "all", leadID: alpha.id, messages: [], activeMembers: [], waitingMembers: [], memberSessions: {}, pausedByLimit: false }),
+      },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const tree = () => collect(host.panels[0].render(host.view, host.props));
+    const checkFieldKeys = (where: string) => {
+      const fields = tree().filter((node) => node.type === "field");
+      expect(fields.length, where).toBeGreaterThan(0);
+      for (const field of fields) expect(field.args?.[0]?.key, `${where}: ${field.args?.[0]?.label}`).toBeTruthy();
+    };
+
+    // In the list view, Sessions.Changed refreshes status badges.
+    const vList = host.version();
+    host.emitSessionsChanged();
+    expect(host.version()).toBeGreaterThan(vList);
+
+    // New team starts with an empty name (placeholder instead of "Neues Team") and ignores background Sessions.Changed redraws.
+    tree().find((node) => node.type === "tabs")!.args[0].onChange({ value: "teams" });
+    findButton(host, "Neues Team").onPress();
+    await flushPromises();
+    expect(host.editors[10]!.Text()).toBe("");
+    checkFieldKeys("team-edit");
+    const vEdit = host.version();
+    host.emitSessionsChanged();
+    expect(host.version()).toBe(vEdit);
+
+    // Same for agent editor and team chat.
+    findButton(host, "Abbrechen").onPress();
+    await flushPromises();
+    findButton(host, "Team-Chat").onPress();
+    await flushPromises();
+    checkFieldKeys("team-chat");
+    const vChat = host.version();
+    host.emitSessionsChanged();
+    expect(host.version()).toBe(vChat);
+
+    findButton(host, "Zurück").onPress();
+    await flushPromises();
+    tree().find((node) => node.type === "tabs")!.args[0].onChange({ value: "agents" });
+    findButton(host, "Details").onPress();
+    await flushPromises();
+    checkFieldKeys("agent-edit");
+    const vAgent = host.version();
+    host.emitSessionsChanged();
+    expect(host.version()).toBe(vAgent);
   });
 });
