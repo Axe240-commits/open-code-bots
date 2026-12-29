@@ -1,6 +1,6 @@
 # Testplan
 
-Stand: 25.12.2026, OpenCode 2.6.7. Drei Stufen: **automatisch** (läuft bei jedem PR), **von Hand am isolierten Host** und **von Hand in der Desktop-App**.
+Stand: 29.12.2026, OpenCode 2.7.0. Drei Stufen: **automatisch** (läuft bei jedem PR), **von Hand am isolierten Host** und **von Hand in der Desktop-App**.
 
 ## Was auf welchem System geprüft ist
 
@@ -29,7 +29,7 @@ Vor einer Veröffentlichung einmal je unterstütztem System, mit einer Sicherung
 8. **Sicherung:** Exportieren, einen Agenten löschen, importieren. Er ist wieder da, seine Routine ausgeschaltet.
 9. **Neustart** von OpenCode während eines Laufs: Danach ist der Lauf als abgebrochen vermerkt, nichts ist doppelt oder gesperrt.
 10. **Nur Tastatur:** Schritt 2 ohne Maus.
-11. **Sprache** auf Englisch stellen und einen Agenten aus einer Vorlage neu anlegen: Oberfläche, Meldungen und Vorlage sind englisch. Bereits gespeicherte Texte bleiben deutsch, ebenso die in der README genannten Ausnahmen (interne Anweisungen, Standardaufträge, Namen der Automationen).
+11. **Sprache** auf Englisch stellen und einen Agenten aus einer Vorlage neu anlegen: Oberfläche, Meldungen, Vorlage und neuer Standardauftrag sind englisch. Zurück auf Deutsch wechseln. Gespeicherte Texte und Automationsnamen bleiben erhalten. Die erzeugten Agentenanweisungen prüft der Host-Test mit einem lokalen Ersatzmodell.
 12. **Update und zurück:** Eine Version aktualisieren und wieder zurückgehen (README), die Agenten bleiben.
 
 Ergebnisse gehören mit Datum, System und Version in `STATUS.md`. Bisher ist kein vollständiger Durchgang gemacht.

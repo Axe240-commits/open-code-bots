@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isDeepStrictEqual } from "node:util";
 import { say, withCallLocale } from "./server-i18n.js";
 import type { Plugin } from "@opencode/plugin";
 
@@ -87,7 +88,7 @@ function createFacade(hub: Hub, first: Instance): Context {
     if (!Array.isArray(data)) throw new Error(say("The response of the host is unusable."));
     return data;
   };
-  // The host lists what is open in a chat only at the location the chat runs in, and says nothing elsewhere.
+  // 2.6 lists requests by location; 2.7 can mirror the same request in multiple locations.
   const listEverywhere = async (list: (ctx: any) => Promise<any>): Promise<{ data: any[]; incomplete: boolean }> => {
     const asked = live();
     const answers = await Promise.allSettled(asked.map(async (instance) => entries(await list(instance.ctx))));
@@ -102,18 +103,40 @@ function createFacade(hub: Hub, first: Instance): Context {
     list: (input) => listEverywhere((ctx) => ctx.permission.list(input)),
     /** The open location that has this request, so that it is checked and answered at the same place. */
     locate: async (sessionID: string, requestID: string) => {
-      const read = async (instance: Instance) =>
-        entries(await (instance.ctx as any).permission.list({ sessionID })).find((item) => item?.id === requestID && item.sessionID === sessionID) ?? null;
-      const asked = live();
-      const found = await Promise.allSettled(asked.map(read));
-      const holders = asked.filter((_instance, index) => found[index]!.status === "fulfilled" && (found[index] as PromiseFulfilledResult<unknown>).value);
-      const failed = found.find((answer, index) => answer.status === "rejected" && asked[index]!.live) as PromiseRejectedResult | undefined;
-      if (holders.length === 0 && failed) throw failed.reason;
-      if (holders.length > 1) return "several";
-      const [holder] = holders;
-      if (!holder) return null;
+      const inspect = async () => {
+        const asked = live();
+        const found = await Promise.allSettled(asked.map(async (instance) => {
+          const items = entries(await (instance.ctx as any).permission.list({ sessionID }));
+          return items.filter((item) => item?.id === requestID && item.sessionID === sessionID);
+        }));
+        const holders: Array<{ instance: Instance; item: any }> = [];
+        for (const [i, result] of found.entries()) {
+          const instance = asked[i]!;
+          if (!instance.live) continue;
+          if (result.status === "rejected") throw result.reason;
+          if (result.value.length > 1) return "several";
+          if (result.value.length) holders.push({ instance, item: result.value[0] });
+        }
+        const first = holders[0];
+        if (!first) return null;
+        if (holders.length === 1) return first;
+        // Never pick the first copy. Require identical full requests and a unique session location.
+        if (holders.some(({ item }) => !isDeepStrictEqual(item, first.item))) return "several";
+        const response = await current().session.get({ sessionID });
+        const info = response?.data ?? response;
+        const directory = info?.location?.directory;
+        if (info?.id !== sessionID || !directory) return "several";
+        const local = holders.filter(({ instance }) => instance.ctx.location.directory === directory);
+        return local.length === 1 ? local[0]! : "several";
+      };
+      const located = await inspect();
+      if (!located || located === "several") return located;
+      const holder = located.instance;
       return {
-        read: () => read(holder),
+        read: async () => {
+          const again = await inspect();
+          return again && again !== "several" && again.instance === holder ? again.item : null;
+        },
         live: () => holder.live,
         reply: (decision: string) => (holder.ctx as any).permission.reply({ sessionID, requestID, decision }),
       };

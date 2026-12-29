@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { say } from "./server-i18n.js";
+import { say, serverLanguage } from "./server-i18n.js";
 import type { TeamChatMessage, TeamChatMode, TeamChatState } from "./types.js";
 
 export const MAX_TEAM_CHAT_MESSAGES = 500;
@@ -119,12 +119,34 @@ export function buildTeamChatInstructions(team: TeamChatTeam, member: TeamChatMe
   const isLead = team.leadID === member.id;
   const roster = team.members
     .map((item) => {
-      const tags = [item.id === member.id ? "Du" : null, item.id === team.leadID ? "Lead" : null].filter(Boolean).join(", ");
+      const tags = [item.id === member.id ? say("You") : null, item.id === team.leadID ? "Lead" : null].filter(Boolean).join(", ");
       const desc = item.description.trim();
       return `- @${item.name}${tags ? ` (${tags})` : ""}${desc ? ` – ${desc.slice(0, 180)}` : ""}`;
     })
     .join("\n");
 
+  if (serverLanguage() === "en") {
+    const role = isLead
+      ? "You are the team lead. You hear unaddressed user messages first. Answer directly when you can, assign subtasks with @Name and say when no further response is needed."
+      : team.leadID
+        ? `Your lead is @${team.members.find((m) => m.id === team.leadID)?.name ?? "Lead"}. Read previous replies, take tasks addressed to @${member.name} and speak up only when you can add something important.`
+        : "There is no designated lead. Work as peers and coordinate subtasks in the team chat using @Name.";
+    return `You are ${member.name} in the shared team chat “${team.name}”.
+
+Team goal: ${team.goal || team.description || "Handle requests together."}
+${team.description ? `Description: ${team.description}\n` : ""}Mode: ${team.chatMode === "mentions" ? "Mentions only. Use @Name to wake another member." : "All messages. All members can read the conversation."}
+
+Participants:
+${roster}
+
+Call \`agent_sidebar_team_chat_read\` first (action: "unread" for new messages, "history" for previous messages).
+Your normal text reply in this session is invisible in the team chat. Post messages for the team or user under your own name with \`agent_sidebar_team_chat_post\` (text). Use @Name for a specific member.
+Use \`agent_sidebar_team_members\` for names and roles, and \`agent_sidebar_team_board\` for longer-term notes and progress.
+
+${role}
+Avoid loops. Never post simple acknowledgements. If you have nothing new to add or the message is for someone else, end your turn silently.
+Never invent other members' results. Stay within your permissions. Reply in the user's language.`;
+  }
   const modeNote =
     team.chatMode === "mentions"
       ? "Modus: Nur bei @Erwähnung. Nachrichten ohne @Name wecken andere Mitglieder nicht."
@@ -185,6 +207,8 @@ export function createTeamChat(deps: TeamChatDeps) {
   const paused = new Map<string, boolean>();
   /** Serialized file/state lock per teamId. */
   const queues = new Map<string, Promise<unknown>>();
+  // A cancelled wake can still enqueue a session cleanup after the current file write.
+  const waking = new Map<string, Set<Promise<void>>>();
   /** Monotonic generation per teamId to cancel stale async wakes after stopTeam/delete. */
   const stopGeneration = new Map<string, number>();
 
@@ -297,7 +321,7 @@ export function createTeamChat(deps: TeamChatDeps) {
     act.add(memberId);
     deps.onChanged(teamId);
     const isCancelled = () => teamGen(teamId) !== gen || !deps.getTeam(teamId)?.members.some((item) => item.id === memberId);
-    void (async () => {
+    const wake = (async () => {
       let sessionID: string | null = null;
       try {
         sessionID = await deps.wakeMember(team, member, reason, isCancelled);
@@ -340,6 +364,14 @@ export function createTeamChat(deps: TeamChatDeps) {
         deps.onChanged(teamId);
       }
     })();
+    const running = waking.get(teamId) ?? new Set<Promise<void>>();
+    waking.set(teamId, running);
+    running.add(wake);
+    const done = () => {
+      running.delete(wake);
+      if (!running.size) waking.delete(teamId);
+    };
+    void wake.then(done, done);
   }
 
   function scheduleDelayed(teamId: string, memberIds: string[], delayMs: number, reason: string, gen: number) {
@@ -438,9 +470,10 @@ export function createTeamChat(deps: TeamChatDeps) {
       }
     },
 
-    /** Waits for any in-flight team chat file write to finish before destructive operations (K220). */
-    drain(teamId: string): Promise<void> {
-      return withTeamLock(teamId, async () => undefined);
+    /** After stopTeam, wait outside the file lock so cancelled wakes can clear their sessions. */
+    async drain(teamId: string): Promise<void> {
+      await Promise.allSettled(waking.get(teamId) ?? []);
+      await withTeamLock(teamId, async () => undefined);
     },
 
     getState(team: TeamChatTeam): Promise<TeamChatState> {

@@ -27,9 +27,12 @@ export function withCallLocale<T>(locale: unknown, run: () => T): T {
   return state.call.run(state.latest, run);
 }
 
+export function serverLanguage(): "de" | "en" {
+  return /^de([-_]|$)/i.test(state.call.getStore() ?? state.latest) ? "de" : "en";
+}
+
 export function say(key: string, args: Record<string, unknown> = {}): string {
-  const locale = (state.call.getStore() ?? state.latest).toLowerCase();
-  const text = /^de([-_]|$)/.test(locale) ? (MESSAGES_DE[key] ?? key) : key;
+  const text = serverLanguage() === "de" ? (MESSAGES_DE[key] ?? key) : key;
   return text.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(args[name] ?? ""));
 }
 

@@ -209,6 +209,8 @@ export async function createHarness(options: HarnessOptions = {}) {
   let sessionContextHook: (() => Promise<void>) | null = null;
   let switchAgentHook: ((input: { sessionID: string; agent: string }) => Promise<void>) | null = null;
   const tools = new Map<string, ToolExecute>();
+  const toolDescriptions = new Map<string, string>();
+  let reloadTools = () => {};
   const transformedAgents = new Map<string, any>();
   const addedSkills: any[] = [];
   const instructions = new Map<string, unknown>(Object.entries(options.instructions ?? {}));
@@ -479,19 +481,24 @@ export async function createHarness(options: HarnessOptions = {}) {
         if (name === "execute.after") toolAfterHook = callback;
         return { dispose: async () => undefined };
       },
+      reload: async () => reloadTools(),
       transform: async (callback: (editor: any) => void) => {
-        let namespace = "agent_sidebar";
-        callback({
-          namespace: (value: any) => {
-            namespace = value?.name ?? namespace;
-          },
-          add: (definition: any) => {
-            const ns = definition?.options?.namespace ?? namespace;
-            tools.set(`${ns}_${definition.name}`, definition.execute);
-          },
-          update: () => undefined,
-          remove: () => undefined,
-        });
+        reloadTools = () => {
+          let namespace = "agent_sidebar";
+          callback({
+            namespace: (value: any) => {
+              namespace = value?.name ?? namespace;
+            },
+            add: (definition: any) => {
+              const ns = definition?.options?.namespace ?? namespace;
+              tools.set(`${ns}_${definition.name}`, definition.execute);
+              toolDescriptions.set(definition.name, definition.description);
+            },
+            update: () => undefined,
+            remove: () => undefined,
+          });
+        };
+        reloadTools();
         return { dispose: async () => undefined };
       },
     },
@@ -609,6 +616,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     sessionUpdates,
     addedSkills,
     transformedAgents,
+    toolDescriptions,
     instructions,
     deletedFiles,
     rpc: async (name: string, raw: any = {}) => {
@@ -735,6 +743,7 @@ export async function createHarness(options: HarnessOptions = {}) {
           hook: async (_name: string, callback: typeof hook) => { hook = callback; },
         },
         tool: {
+          reload: async () => undefined,
           transform: async () => undefined,
           hook: async () => {
             if (options.failToolHook) throw new Error("Hook nicht verfügbar");

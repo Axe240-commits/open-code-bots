@@ -45,6 +45,10 @@ With the permissions of the template it asks before it writes. The request waits
 
 The lead splits the task, hands out at most 8 subtasks per run and sums up the result in the team chat.
 
+To talk directly to the group, open the team and type `@Test Writer Which edge cases are missing?` using the member's saved name. Each member posts under its own name. Select a member to inspect its working chat. With no lead in mentions-only mode, include `@Name` in each request.
+
+OpenCode's language setting also controls the sidebar, new templates and generated instructions. Choose German for German; all other languages use English. Existing tasks keep their original wording.
+
 ### Keep costs under control
 
 Open an agent or team that you have already saved. Under **Limits**, enter for example 5 as **Runs per day** and a number of **Tokens per day**, then press **Save limits**. At the limit the run is stopped, and the control center shows why. Once a daily limit is reached, the lightning button starts nothing more that day. A limit in dollars only works for models that report a price.

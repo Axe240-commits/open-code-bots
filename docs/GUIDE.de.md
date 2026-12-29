@@ -45,6 +45,10 @@ Mit den Rechten der Vorlage fragt er, bevor er schreibt. Die Anfrage wartet in d
 
 Der Lead teilt die Aufgabe auf, vergibt höchstens 8 Teilaufgaben je Lauf und fasst das Ergebnis im Team-Chat zusammen.
 
+Für eine direkte Frage an die Gruppe öffne das Team und schreibe zum Beispiel `@Test-Schreiber Welche Randfälle fehlen?` mit dem gespeicherten Namen. Jedes Mitglied schreibt unter seinem eigenen Namen. Ein Klick auf das Mitglied öffnet seinen Arbeitschat. Im Erwähnungsmodus ohne Lead braucht jede Anfrage ein `@Name`.
+
+Die Sprache von OpenCode gilt auch für die Seitenleiste, neue Vorlagen und erzeugte Anweisungen. Bei deutscher Einstellung ist die Sprache Deutsch, sonst Englisch. Bestehende Aufgaben behalten ihren Wortlaut.
+
 ### Kosten im Griff behalten
 
 Öffne einen Agenten oder ein Team, das schon gespeichert ist. Trage unter **Limits** zum Beispiel 5 bei **Läufe pro Tag** und eine Zahl bei **Tokens pro Tag** ein und drücke **Limits speichern**. Am Limit wird der Lauf gestoppt, und die Zentrale zeigt den Grund. Ist ein Tageslimit erreicht, startet der Blitz an diesem Tag nichts mehr. Ein Limit in Dollar wirkt nur bei Modellen, die einen Preis melden.

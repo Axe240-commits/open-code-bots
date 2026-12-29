@@ -129,6 +129,35 @@ describe("server messages", () => {
     await expect(harness.rpc("get", { id: "bot-none", locale: "de" })).rejects.toThrow("Agent nicht gefunden.");
   });
 
+  it("switches all seven tool descriptions and generated instructions without rewriting user text", async () => {
+    const h = await createHarness();
+    harness = h;
+    const task = "Eigene Aufgabe {{name}}";
+    const input = { name: "Alpha", task, memory: "Merksatz" };
+    const agent = await h.rpc("save", { input, locale: "de-CH" });
+    const german = new Map(h.toolDescriptions);
+    expect(german.size).toBe(7);
+    expect(german.get("memory")).toContain("Gedächtnis");
+    const en = await h.rpc("get", { id: agent.id, locale: "en-US" });
+    expect(en.runPrompt).toBe(agent.runPrompt);
+    expect(en.task).toBe(task);
+    const instructions = h.transformedAgents.get(agent.id).instructions;
+    for (const text of ["Your task and role", task, "Merksatz", "agent_sidebar_memory", "user's language"]) expect(instructions).toContain(text);
+    for (const [key, text] of german) expect(h.toolDescriptions.get(key)).not.toBe(text);
+    expect(h.toolDescriptions.get("team_chat_post")).toContain("Post a visible message");
+    const peer = await h.rpc("save", { input: { name: "Beta" }, locale: "fr" });
+    expect(peer.runPrompt).toBe("Carry out your task and report the result.");
+    const team = await h.rpc("saveTeam", { input: { name: "Crew", memberIDs: [agent.id, peer.id], leadID: agent.id }, locale: "en" });
+    const lead = await h.rpc("teamSession", { id: team.id, locale: "en" });
+    expect(h.instructions.get(`${lead.sessionID}:agents-sidebar-team`)).toContain("You coordinate");
+    const member = await h.rpc("teamMemberSession", { id: team.id, memberId: peer.id, locale: "en" });
+    expect(h.instructions.get(`${member.sessionID}:agents-sidebar-team`)).toContain("Your lead is @Alpha");
+    await h.rpc("teamMemberSession", { id: team.id, memberId: peer.id, locale: "de" });
+    expect(h.instructions.get(`${member.sessionID}:agents-sidebar-team`)).toContain("Leitung: @Alpha");
+    expect(h.transformedAgents.get(agent.id).instructions).toContain("Deine Aufgabe und Rolle");
+    expect(h.toolDescriptions).toEqual(german);
+  });
+
   it.each([
     ["en", /^(Error: )?Chat \S+ could not be confirmed as this agent's own chat; no new chat was created\.$/],
     ["de", /^(Error: )?Chat \S+ konnte nicht als eigener Agentenchat bestätigt werden; neuer Chat wurde nicht erstellt\.$/],

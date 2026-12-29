@@ -2,7 +2,20 @@
 
 **English** · [Deutsch](README.de.md)
 
-A local agents and teams sidebar for OpenCode Desktop. Create bots with their own role, model, working folder, skills, memory, permissions, routines and chat, and combine them into teams with a lead, a shared board and delegation.
+Run a team of agents from the **Agents** sidebar in OpenCode Desktop. Give each bot its own model, working folder, skills, memory and permissions. Ask the team a question, see who replies and open any member's working chat to inspect the tools it used.
+
+```bash
+opencode plugin add github:Axe240-commits/open-code-bots
+```
+
+Installs the current `main` branch. [Finish setup](#installation) · [Create your first bot](docs/GUIDE.md) · [Update or roll back](#update-and-go-back) · [What's new](CHANGELOG.md)
+
+**macOS** · Linux beta · Windows unsupported · **English or German automatically**, based on OpenCode's language.
+
+- **Work together:** use `@Name` in the [team chat](#teams), share a board and choose a lead or work as peers.
+- **Automate tasks:** start [routines](#routines) on a schedule or file change and choose which [MCP servers](#integrations) each agent can use.
+- **Stay in control:** handle [approvals](#control-center) across folders, inspect errors and costs, and set [limits](#limits) for tokens, spending and runs.
+- **Keep your setup:** return to earlier chats and [export agents and teams](#data--privacy) with their skills, notes and routines.
 
 This repository contains the plugin (`agent-sidebar`), its tests and CI. The project notes are in German: [roadmap](PLAN.md), [status](STATUS.md), [contributor rules](AGENTS.md), [deployment](docs/DEPLOYMENT.md) and [review reports](docs/reviews/).
 
@@ -27,7 +40,7 @@ The [test plan](docs/TESTPLAN.md) (German) has the details.
 **You need:**
 
 - macOS or Linux
-- OpenCode Desktop with GUI plugin support (tested with **2.6.7**, contract `1.23`)
+- OpenCode Desktop with GUI plugin support (server and web client tested with **2.7.0**, GUI contract `1.23`)
 - [Git](https://git-scm.com) and the `opencode` command in the terminal
 
 ```bash
@@ -83,7 +96,9 @@ Use either the clone or the package, not both. To switch to the package, delete 
 
 The interface follows OpenCode's language setting: German for a German interface, English for every other language. To add an interface language, add `locales/<id>.json` with the same keys as `locales/en.json`. The agent templates exist in English and German.
 
-Messages from the server part of the plugin follow the same setting; their German texts are in `src/messages.de.ts`. Errors found while loading the data at startup appear in the language known at that moment, which is that of your operating system on the first start. The internal instructions and tool descriptions the plugin gives to agents, the default tasks and the automation names are still in German; agents are told to answer in your language.
+The sidebar sends its language with each request. The server uses it for messages, generated agent and team instructions, tool descriptions and new default tasks. Work started by a request keeps its language. Other background work uses the last language received, or the operating system's locale before the first request. Agents are asked to reply in your language.
+
+Changing languages leaves saved tasks, skills, memory, messages and automation names intact. OpenCode uses those names to identify existing automations.
 
 ## Opening it
 
@@ -139,10 +154,11 @@ Teams can have routines as well: the lead gets the task on schedule, delegates s
 
 - Group agents into a team with a shared group chat, an optional lead (or all equal) and a shared board
 - Every member runs in its own persistent working chat and posts visibly under its own name using `@Name` mentions
-- Choose between **All messages** (everyone hears new messages; with a lead, the lead hears yours first) and **Mentions only** (only `@Name`-addressed members reply)
+- `@Name` wakes the people you mention. Without a mention, **All messages** wakes everyone, giving an optional lead a six-second head start to assign work. In **Mentions only**, an unaddressed request goes to the lead; without a lead, mention someone to get a reply.
 - An automatic turn limit pauses bot-to-bot replies after 12 messages per user message so teams cannot loop forever
 - Open the team chat inside the panel or in its own window, and click any member to inspect its working chat
 - The team board stays editable in the team editor
+- Removing a member or team also cleans up its working chats. If ownership or deletion cannot be confirmed, the sidebar shows the session ID under open repairs. Check the chat in OpenCode before manually removing an orphan. The next startup clears the warning once the chat is gone.
 
 ### Integrations
 
@@ -151,6 +167,8 @@ The MCP icon above the list opens **Integrations**. It shows the MCP servers of 
 In the editor of an agent, **MCP servers** lets you choose which servers it may use. Without a choice it depends on its permissions: "Autonomous" and "Custom" may use every server, all others none. With a choice only the ticked servers are allowed, without asking each time; the others are hidden as soon as the plugin has seen them once, and servers that are added later stay blocked. The choice also applies to subagents the agent starts. If the names of two servers cannot be told apart in the names of their tools, for example `a b` and `a_b`, the agent needs both.
 
 ### Control center
+
+OpenCode 2.7.0 can show the same approval in several open folders. The sidebar answers it once in the session's folder only if the copies match and that folder is unambiguous. If they conflict, decide in the chat.
 
 **Needs you** lists open approvals and questions from agents, teams, team members and their subagents. You see the folder and everything the request contains (what the agent has passed to the tool, what OpenCode asks for, every file change) and can allow once, always allow or reject without opening the chat. If something cannot be shown in full, you can only reject it there and allow it in the chat. Questions are answered in the chat. "Always" is stored by OpenCode for the whole project, so it also applies to other agents there, and the rule is often broader than the single command (e.g. `touch *`). Rejecting usually ends the run.
 
@@ -193,11 +211,11 @@ Open the link on the phone, enable the plugin when OpenCode asks, open a chat an
 
 ## Data & privacy
 
-The plugin keeps its data in `~/.config/opencode/agent-sidebar/`: agents, teams, run history, memory, custom skills, team boards, and journals used to recover after a crash. Chats are stored by OpenCode itself; the plugin only keeps references to them, so a backup of this folder does not include chat contents.
+The plugin keeps its data in `~/.config/opencode/agent-sidebar/`: agents, teams, run history, memory, custom skills, boards, recovery journals and **shared group messages** (`teams/<team-id>/CHAT.json`). OpenCode stores the underlying agent, lead and member sessions separately. Copying this folder does not back up those sessions.
 
 **Backup, or moving to another computer.** The import and export button above the list saves all agents and teams as one file, with instructions, memory, custom skills, routines, team boards and limits. Not included are chats, run history, today's usage, messages between team members and the credentials of services. The file is not encrypted, and memory and instructions may contain private things.
 
-Importing it only adds: agents and teams that are here already stay as they are, and you see beforehand what will be added. On another computer, importing the same file twice creates everything twice. Routines start switched off. If a working folder does not exist, the import tells you which one is used instead; you can change it in the editor. While a repair case is open, no backup is saved, because it would be incomplete.
+Importing it only adds: agents and teams that are here already stay as they are, and you see beforehand what will be added. On another computer, importing the same file twice creates everything twice. Routines start switched off. If a working folder does not exist, the import tells you which one is used instead; you can change it in the editor. An incomplete agent record or an unresolved change to routines, team leadership or deletions can block export. Working chat cleanup warnings alone do not block it.
 
 The plugin needs no external service or account of its own. Your agents use the models configured in OpenCode, so content can be sent to those model providers.
 

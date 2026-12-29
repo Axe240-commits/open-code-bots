@@ -203,6 +203,36 @@ describe("open approvals and forms", () => {
     expect(harness!.openAtHost.replies).toEqual([]);
   });
 
+  it("answers identical 2.7 mirrors once at the confirmed session location", async () => {
+    const h = await start();
+    await h.joinLocation("/tmp/other");
+    const request = ask("per-1", "ses-eins", { directory: "/tmp/other" });
+    h.ctx.permission.list = async ({ sessionID }: any) => sessionID === request.sessionID ? [structuredClone(request)] : [];
+    h.sessions.get("ses-eins")!.location.directory = "/tmp/other";
+    expect((await list()).requests).toHaveLength(1);
+    await reply("per-1", "ses-eins");
+    expect(h.openAtHost.replies).toEqual([{ directory: "/tmp/other", sessionID: "ses-eins", requestID: "per-1", decision: "once" }]);
+  });
+
+  it("refuses mirrors without a unique location or with conflicting data, including at the last read", async () => {
+    const h = await start();
+    await h.joinLocation("/tmp/other");
+    const request = ask("per-1", "ses-eins", { directory: "/tmp/other" });
+    const copy = structuredClone(request);
+    h.ctx.permission.list = async ({ sessionID }: any) => sessionID === request.sessionID ? [copy] : [];
+    await expect(reply("per-1", "ses-eins")).rejects.toThrow("in mehreren Ordnern");
+    h.sessions.get("ses-eins")!.location.directory = "/tmp/other";
+    copy.save = ["*"];
+    await expect(reply("per-1", "ses-eins")).rejects.toThrow("in mehreren Ordnern");
+    copy.save = request.save;
+    const { token } = await shown("per-1");
+    let checks = 0;
+    h.openAtHost.beforeList = async () => { if (++checks === 3) copy.save = ["*"]; };
+    await expect(reply("per-1", "ses-eins", "once", token)).rejects.toThrow();
+    expect(checks).toBe(3);
+    expect(h.openAtHost.replies).toEqual([]);
+  });
+
   it("says when the host does not confirm the answer (H134)", async () => {
     const item = { id: "per-1", sessionID: "ses-1", action: "edit", resources: ["a"], metadata: { files: [{ file: "a", patch: "+a" }] } };
     const all = async (items: any[] = []) => ({ items, complete: true });

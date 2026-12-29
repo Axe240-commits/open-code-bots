@@ -1,12 +1,14 @@
 # Projektstatus – OpenCode Bots
 
-Stand: 25.12.2026
+Stand: 29.12.2026
 
 ## Kurzüberblick
 
 Das Agent-Sidebar-Plugin ist funktionsfähig und aktiv in OpenCode Desktop geladen. Der Code liegt im Git-Repo `~/Projekte/open-code-bots`; der bisherige Plugin-Pfad `~/.config/opencode/plugins/agent-sidebar` ist ein Symlink darauf. Laufende Daten (Agenten, Teams, Memory, Skills) bleiben unverändert unter `~/.config/opencode/agent-sidebar/`.
 
 GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich).
+
+**Abschluss der aktuellen Phase:** Installation von `main` und Funktionsbeschreibung auf Deutsch und Englisch. Der isolierte Host-Test mit OpenCode 2.7.0 prüft Freigaben über Ordnergrenzen hinweg, den Sprachwechsel sowie Wiederverwendung und Löschung eines Arbeitschats. Die früheren Einträge unten dokumentieren den jeweiligen Zwischenstand.
 
 ## Was fertig ist
 
@@ -24,7 +26,7 @@ GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich).
 - **Chats:** „Chat öffnen“, „Neuer Chat“ (alte Session bleibt in `previousSessions`, frische Session mit gleichem Modell/Ordner/Agent; Routine wird auf die neue Session umgestellt), „Frühere Chats (n)“ über `listChats`
 - **Hindsight:** separates, produktives Plugin unter `~/.config/opencode/plugins/hindsight` (nicht in diesem Repo); Banken pro Bot `opencode-<agent-id>` mit `per_agent_pattern: "^bot-"`; **keine** zweite Bridge in diesem Plugin
 
-- **Sprache:** Oberfläche, Vorlagen und Avatarnamen folgen der OpenCode-Sprache (Deutsch, sonst Englisch; `locales/`, `src/templates.en.ts`). Auch die Meldungen des Server-Teils folgen ihr: Die Oberfläche schickt ihre Sprache bei jedem Aufruf mit (`src/server-i18n.ts`, `src/messages.de.ts`). Bereits gespeicherte Texte (Reparaturgründe, Team-Board, Team-Nachrichten) behalten ihre Sprache. Fehler beim Laden der Daten erscheinen in der Sprache, die beim Laden galt (beim ersten Start die Systemsprache). Offen: interne Anweisungen an Agenten, Werkzeugbeschreibungen, Standardaufträge und Automationsnamen sind noch deutsch
+- **Sprache:** Oberfläche, Vorlagen, Avatarnamen, Meldungen, Agenten- und Teamanweisungen, sieben Werkzeugbeschreibungen und neue Standardaufträge folgen der OpenCode-Sprache (Deutsch, sonst Englisch). Der Server verwendet die Sprache des Aufrufs, außerhalb eines Aufrufs die letzte bekannte Sprache, davor die Systemsprache. Bereits gespeicherte Texte und Automationsnamen bleiben erhalten.
 
 ### Projektinfrastruktur
 
@@ -120,7 +122,9 @@ GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich).
 - Review 147 (`docs/reviews/2026-12-29-hundertsiebenundvierzigstesreview.md`) gab den Fix frei; offen bleiben H222 (Restrennen bei `clearMemberSession` während `removeTeam`) und W304.
 - Eingabefelder (Branch `fix/editor-memo-version`): `view.Memo` berücksichtigt jetzt `Editor.Version()` im Panel und im eigenen Team-Chat-Fenster. Der Ordnerknopf bleibt auch bei schmalem Panel sichtbar. Alle fünf Textfelder eines neuen Teams im isolierten Webclient 2.7.0 per Klick bearbeitet, gespeichert und wieder geöffnet. Die beiden neuen Regressionstests scheitern auf `2dc19e0`.
 - [Review 148](docs/reviews/2026-12-29-hundertachtundvierzigstesreview.md) gab den Fix frei. Die Prüfung in der Desktop-App und mit dem nativen Ordnerdialog steht noch aus.
-- Tests: 1164 Vitest-Tests in 57 Dateien auf macOS bestanden, einer übersprungen. `tests/isolation.test.ts` prüft die Testisolation selbst; `tests/gui-plugin.test.ts` prüft unter anderem Manifest, Exports, Icons, Editorfokus, Ordnerwahl, verspätete Erfolgs- und Fehlerantworten, Skill-Dialogvalidierung, Import/Export inklusive Workspace-Fehler, Bestätigungsdialoge und abgelehnte Host-Capabilities.
+- H222: `drain` wartet auch beim Löschen des letzten Agenten auf abgebrochene Starts und deren Schreibvorgänge. W304: ungeklärte oder fehlgeschlagene Löschungen der Arbeitschats bleiben als Reparaturfall in `session-repairs.json` sichtbar. Der Neustart prüft die Existenz, löscht aber keine fraglichen Sitzungen. Bei einer nicht speicherbaren Warnung weist die Oberfläche darauf hin.
+- Neun neue Regressionstests scheitern auf `b353dff`. `tests/isolation.test.ts` prüft die Testisolation selbst; `tests/gui-plugin.test.ts` prüft unter anderem Manifest, Exports, Icons, Editorfokus, Ordnerwahl, verspätete Erfolgs- und Fehlerantworten, Skill-Dialogvalidierung, Import/Export inklusive Workspace-Fehler, Bestätigungsdialoge und abgelehnte Host-Capabilities.
+- [Review 149](docs/reviews/2026-12-29-hundertneunundvierzigstesreview.md) gab `d4d614c` frei. H223–H226 nachgezogen: Altaufträge behalten ihren historischen Ersatztext, die Meldung nach einer Unterbrechungsanfrage unterscheidet sich von der vor dem Eingriff. Zwei weitere Tests scheitern auf `d4d614c`, darunter der Fall einer nicht speicherbaren Warnung. Der Host-Test prüft die Memory-Werkzeugbeschreibung über den Werkzeugkatalog auf Englisch und Deutsch. Ein Durchlauf meldete beim simulierten Modellfehler keine Fehlerart, die Wiederholung bestand unverändert.
 - `npm run check`: `oxlint src tests gui` + `tsc --noEmit` (Server/Tests) + `tsc -p gui/tsconfig.json --noEmit` (Psychoscript-GUI) + `vitest run` grün
 - `.github/workflows/ci.yml`: Quality-Chain (Lint, Typecheck inkl. GUI, Tests), `npm audit --omit=dev --audit-level=high`, gitleaks-CLI mit voller Historie
 - `.gitleaks.toml`, fail-closed pre-commit-Hook (`scripts/githooks/pre-commit`), `core.hooksPath` lokal gesetzt
@@ -173,7 +177,7 @@ GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich).
 
 ### Automatisiert
 
-- `npm run check`: grün (Lint, Typecheck inkl. Tests und GUI, 456 Tests)
+- `npm run check`: Lint, Typecheck inkl. Tests und GUI sowie Vitest. Aktuelle Ergebnisse stehen im jeweiligen Review-Bericht und in der CI.
 - `npm run check:whitespace`: ergänzender inhaltsfreier Whitespace-Check für alle gestagten Textdateien (inkl. versteckter Dateien und endungsloser Hooks); `git diff --staged --check` wird vom Hauptagenten vor jedem Review manuell mit Ergebnis ausgeführt
 - `npm audit --omit=dev --audit-level=high`: Exit 0 (nur moderate transitive Findings)
 - Gitleaks-Scan lokal: sauber
@@ -365,7 +369,7 @@ GitHub: <https://github.com/Axe240-commits/open-code-bots> (öffentlich).
 
 1. Manuellen Klicktest der Oberfläche in OpenCode Desktop durchführen
 2. Warnungen aus den Reviews als Folgearbeit abarbeiten (W168–W171, W173, W174, W181, W183)
-3. Goal 2 fortsetzen: Tab „Zentrale“, Freigaben, Limits
+3. Praxistests mit einem nativen Screenreader und einem echten Handy sowie MCP-Ereignisauslöser separat behandeln.
 
 ## Hinweise zur Tool-Landschaft
 
