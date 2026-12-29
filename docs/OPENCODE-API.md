@@ -1,6 +1,6 @@
 # OpenCode-APIs für die nächsten Goals
 
-Stand: 24.12.2026 · OpenCode 2.6.7 · `@opencode/plugin` 2.6.7 · GUI-Vertrag 1.23
+Basis: 24.12.2026 · OpenCode 2.6.7 · `@opencode/plugin` 2.6.7 · GUI-Vertrag 1.23. Ergänzung vom 29.12.2026: Textfelder mit OpenCode 2.7.0 geprüft.
 
 Diese Notiz hält fest, was OpenCode für die Goals 2–6 bereitstellt. Quellen sind die OpenAPI-Beschreibung des laufenden Servers (`opencode api GET /openapi.json`), die Typen und der Adapter in `node_modules/@opencode/plugin/dist/promise/` sowie die mit der App ausgelieferten GUI-Typen. **Am Server gelesen** heißt: mit einer lesenden Anfrage ausprobiert. Alles andere ist aus Schema und Typen abgelesen und vor der Nutzung noch zu testen.
 
@@ -129,6 +129,12 @@ Mit einem Sonden-Plugin auf einem isolierten Server (OpenCode 2.6.7) und einem l
 - **Ohne Anmeldung** antworten alle 214 in `/openapi.json` beschriebenen Methoden und die Datei selbst mit 401, nur die leere Weboberfläche lädt. Eine `OPTIONS`-Anfrage fremder Herkunft bekam kein `access-control-allow-origin`. In den Ordnern für Konfiguration, Daten, Zustand und Cache des Hosts standen weder Passwort noch Kopplungscode. 30 falsche Passwörter hintereinander wurden weder gebremst noch gesperrt.
 - **Dienst:** `opencode service start` ist wiederholbar. Nach einem Absturz startet er nicht von selbst wieder.
 - **Das Plugin lädt erst, wenn jemand es braucht.** Nach einem Neustart ohne verbundene App bleiben Datei-Auslöser stumm, und die Änderung wird nicht nachgeholt. Ein RPC-Aufruf (oder ein Lauf nach Zeitplan) lädt es; danach blieb es auch nach 6 Minuten ohne Client wach. Läufe nach Zeitplan starten ohne App, landen im Verlauf und werden durch Limits aufgehalten.
+
+## Textfelder im Panel (2.7.0)
+
+`view.Memo` muss die `Version()` der angezeigten Editoren berücksichtigen. Sie ändert sich laut GUI-Vertrag auch bei Fokus, Auswahl und Texteingabe über eine Eingabemethode. Mit `changed.Version()` allein blieb die Ansicht beim Klick auf das Feld im Cache: Der Mauszeiger löste eine Hervorhebung aus, die Tastatur blieb beim Canvas. Stabile Feldschlüssel und weniger Aktualisierungen durch `Sessions.Changed` reichten dafür nicht aus.
+
+Im isolierten Webclient mit Chromium: Unter „Neues Team“ ließen sich Teamname, Emoji, Kurzbeschreibung, Teamziel und Arbeitsordner anklicken und bearbeiten. Nach Speichern und erneutem Öffnen waren alle fünf Werte erhalten. Bei 323 Pixeln Fensterbreite liegt der Ordnerknopf jetzt vollständig in der Karte. Die native Ordnerauswahl und die Desktop-App sind damit noch nicht geprüft.
 
 ## Tastatur und Screenreader (2.6.7)
 

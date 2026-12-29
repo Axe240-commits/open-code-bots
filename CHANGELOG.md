@@ -30,7 +30,9 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Fixed
 
-- Text fields in open editors no longer lose focus when other sessions are active in the background, and a new team starts with an empty name field instead of “New team”
+- Fixed unresponsive text fields in the panel and team chat window. The views now refresh when a field gains or loses focus or its text changes
+- The working folder button stays inside the agent and team forms in narrow panels
+- Background session activity no longer redraws an open editor, and a new team starts with an empty name field instead of “New team”
 - Auto-allowed permissions that finish within milliseconds no longer trigger a “needs you” notification
 - A long hint in the team editor was cut off at the right edge
 - After switching an integration or a routine on or off, the keyboard no longer jumps away
