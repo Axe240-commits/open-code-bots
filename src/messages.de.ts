@@ -33,6 +33,8 @@ export const MESSAGES_DE: Record<string, string> = {
     "Zeigt alle Mitglieder dieses Teams mit Namen, Rolle (Lead/Mitglied) und Kurzbeschreibung.",
   "Ownership could not be confirmed. The chat was left untouched.":
     "Die Zugehörigkeit konnte nicht bestätigt werden. Der Chat blieb unverändert.",
+  "Interruption requested. Ownership could no longer be confirmed, so the chat was not deleted.":
+    "Unterbrechung angefordert. Die Zugehörigkeit konnte nicht mehr bestätigt werden, deshalb wurde der Chat nicht gelöscht.",
   "OpenCode could not confirm removal. Check the working chat before deleting it manually.":
     "OpenCode konnte die Löschung nicht bestätigen. Prüfe den Arbeitschat, bevor du ihn von Hand löschst.",
   "Working chat {{session}} (team {{team}}, member {{member}}): {{reason}}{{warning}}":

@@ -7324,7 +7324,7 @@ export default Plugin.define({
           await answered(() => ctx.session.interrupt({ sessionID, resume: false })).catch(() => undefined);
           const latest = await answered(() => readSessionInfoForOwnership(sessionID));
           if (latest.exists && !isTeamChatMemberSession(teamId, memberId, latest.info)) {
-            await reportChatCleanup(teamId, memberId, sessionID, say("Ownership could not be confirmed. The chat was left untouched."));
+            await reportChatCleanup(teamId, memberId, sessionID, say("Interruption requested. Ownership could no longer be confirmed, so the chat was not deleted."));
             continue;
           }
           if (latest.exists) await answered(() => ctx.session.remove({ sessionID }));

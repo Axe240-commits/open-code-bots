@@ -331,6 +331,26 @@ describe("team chat server integration", () => {
     expect((await h.rpc("list")).repairs).toMatchObject([{ label: expect.stringContaining(sessionID) }]);
   });
 
+  it("reports an ownership change after interrupt even when the warning cannot be saved (H224/H225)", async () => {
+    const h = await createHarness();
+    harness = h;
+    const a = await h.rpc("save", { input: { name: "Alpha" } });
+    const team = await h.rpc("saveTeam", { input: { name: "Crew", memberIDs: [a.id] } });
+    const { sessionID } = await h.rpc("teamMemberSession", { id: team.id, memberId: a.id });
+    const interrupt = h.ctx.session.interrupt;
+    h.ctx.session.interrupt = async (input: any) => {
+      await interrupt(input);
+      h.sessions.get(sessionID)!.metadata = {};
+    };
+    await fs.mkdir(path.join(h.dataDir, "session-repairs.json"));
+    await h.rpc("removeTeam", { id: team.id });
+    expect(h.interruptedSessions).toContain(sessionID);
+    expect(h.sessions.has(sessionID)).toBe(true);
+    const [repair] = (await h.rpc("list")).repairs;
+    expect(repair.label).toContain("Diese Warnung konnte nicht gespeichert werden.");
+    expect(repair.label).toContain("Unterbrechung angefordert");
+  });
+
   it("never deletes a foreign working chat or reports a confirmed missing one as a failure", async () => {
     const h = await createHarness();
     harness = h;

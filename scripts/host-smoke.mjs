@@ -479,12 +479,14 @@ try {
   });
 
   await step("MCP-Server je Bot: erlaubt, gesperrt, später hinzugefügt", async () => {
-    const use = async (bot, code) => {
-      const { sessionID } = await rpc("newChat", { id: bot.id });
+    const use = async (bot, code, locale = "de") => {
+      const { sessionID } = await rpc("newChat", { id: bot.id }, locale);
       await request("POST", `/api/session/${sessionID}/prompt`, { text: `WERKZEUG${JSON.stringify({ name: "execute", input: { code } })}` });
       for (const until = Date.now() + 20_000; Date.now() < until; await new Promise((resolve) => setTimeout(resolve, 200))) {
         const { data } = await request("GET", `/api/session/${sessionID}/context`);
-        const state = (data.data ?? data).flatMap((item) => item.content ?? []).find((part) => part?.type === "tool")?.state;
+        const messages = data?.data ?? data;
+        if (!Array.isArray(messages)) continue;
+        const state = messages.flatMap((item) => item.content ?? []).find((part) => part?.type === "tool")?.state;
         if (state?.status === "completed" || state?.status === "error") return JSON.stringify([state.content, state.error]);
       }
       throw new Error("Werkzeug wurde nicht ausgeführt");
@@ -492,6 +494,9 @@ try {
     const make = (name, preset, mcpServers) => rpc("save", { input: agentInput(name, { preset, mcpServers }) });
     const ping = "return await tools.probe.ping({})";
     const [chosen, none, free, usual] = [await make("Gewählt", "balanced", ["probe"]), await make("Keine", "autonomous", []), await make("Frei", "autonomous", null), await make("Üblich", "balanced", null)];
+    const catalog = `return search({ namespace: "agent_sidebar" }).items.map(item => item.description)`;
+    assert.match(await use(free, catalog, "en"), /Read or update this agent's persistent memory/);
+    assert.match(await use(free, catalog, "de"), /Lies oder aktualisiere dein dauerhaftes Gedächtnis/);
     assert.match(await use(chosen, ping), /PONG/);
     assert.match(await use(free, ping), /PONG/);
     assert.doesNotMatch(await use(none, ping), /PONG/);

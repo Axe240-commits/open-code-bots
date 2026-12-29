@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createRoutines, RefusedError, UnpreparedError, type LegacyRoutine, type RoutineConfig, type RoutineOwner } from "../src/routines.js";
 import { MAX_ROUTINES } from "../src/types.js";
+import { withCallLocale } from "../src/server-i18n.js";
 
 const BOT: RoutineOwner = { agentId: "bot-a", teamId: null };
 const TEAM: RoutineOwner = { agentId: null, teamId: "team-a" };
@@ -984,6 +985,20 @@ describe("findings of review 100", () => {
 });
 
 describe("taking over the single routine", () => {
+  it("preserves the historical empty prompt fallback even under English (H223)", async () => {
+    const w = world();
+    const old = legacy("old");
+    old.routine.prompt = "";
+    const host = legacyAutomation("old");
+    host.action.prompt = "Führe deine Aufgabe aus.";
+    w.items.push(host);
+    const r = await w.start();
+    await withCallLocale("en", () => r.takeOver([{ ...old, runPrompt: "" }]));
+    await r.reconcile();
+    expect(r.list(BOT)).toMatchObject([{ prompt: host.action.prompt, status: "active", automationId: "old" }]);
+    expect(w.log).toEqual([]);
+  });
+
   it("keeps the running automation untouched", async () => {
     const w = world();
     w.items.push(legacyAutomation("old"));
