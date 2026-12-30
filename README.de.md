@@ -131,7 +131,11 @@ Ein gestarteter Auftrag behält die Sprache seines Aufrufs. Andere Hintergrundau
 - **Side-Panel `+`-Menü:** Eintrag **Agents** (als primäre Aktion)
 - Der Shortcut lässt sich in OpenCode unter Einstellungen → Tastenkürzel ändern.
 
-OpenCode zeigt das Panel neben einem Chat. Ist keiner offen, wählst du über den Knopf, wessen Chat sich öffnen soll, oder legst den ersten Agenten an.
+Bei geöffnetem Chat blendet das Gehirn-Symbol das Seitenpanel ein oder aus. Auf der Startseite stehen oben in der Auswahl **Neuen Bot erstellen** und **Neues Team erstellen**. Darunter kannst du wie bisher einen Chat auswählen. Für einen Bot wählst du eine Vorlage, für ein Team die Mitglieder. Brichst du vor dem Speichern ab, entsteht kein Chat.
+
+Nach dem Speichern öffnet sich der neue Chat mit dem Seitenpanel. Schließt du den Editor über das Fenstersymbol, kannst du den Entwurf in derselben Sitzung über das Gehirn-Symbol oder **Erstellung fortsetzen** im Panel wieder öffnen. **Abbrechen** verwirft den Entwurf.
+
+Hast du noch keine Agenten, bietet OpenCode Bots dir an, den ersten anzulegen. Ein Team braucht mindestens einen Agenten.
 
 ## Funktionen
 

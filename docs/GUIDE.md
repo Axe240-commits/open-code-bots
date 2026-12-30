@@ -8,7 +8,7 @@ You need OpenCode with a model that answers in a normal chat, and the [installed
 
 An agent that answers questions with sources from the web. It cannot change your files.
 
-1. Click **Agents** in the title bar. If no chat is open, the plugin offers to create this agent: press **Create and open chat** and go on with step 4. If you already have agents, first choose whose chat to open; the panel then appears next to it.
+1. Click **Agents** in the title bar. If no chat is open and you have no agents, press **Create and open chat** and go to step 4. If you see the chat picker, choose “Create a new bot”, then **Research Scout** and **Save**. Continue at step 4.
 2. Press **Start with “Research Scout”**. If you already have agents, press **New agent** and choose the template **Research Scout**.
 3. Leave everything as it is, press **Save**, then **Open chat**. With several agents, click the picture of the agent instead.
 4. Ask it something, for example: "Which Node.js version is the current LTS, and until when is it supported?"
@@ -39,7 +39,7 @@ With the permissions of the template it asks before it writes. The request waits
 ### A team that builds and reviews
 
 1. Create three agents from the templates **Team Lead**, **Test Writer** and **Repo Reviewer**, all with your project as **Working folder**.
-2. Open the tab **Teams** and press **New team**. Tick all three and choose the Team Lead as **Team lead**.
+2. Open the tab **Teams** and press **New team**. From the start page, click the brain icon and choose “Create a new team”. Tick all three and choose the Team Lead as **Team lead**.
 3. As **Team goal / default task**, write for example: "Add missing tests for the most important functions and have them reviewed."
 4. **Save**, then press the lightning button on the card of the team.
 

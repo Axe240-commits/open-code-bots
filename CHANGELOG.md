@@ -6,6 +6,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Added
 
+- From the start page, click the brain icon to create a bot or team directly from the chat picker.
 - Shared team group chat: every team member runs in its own persistent working chat and posts visibly under its own name; supports `@Name` mentions, “All messages” vs. “Mentions only”, optional lead (hears your messages first) or equal members, anti-loop turn limit, and opening the team chat in its own window
 - Agents with their own role, model, working folder, skills, memory, permissions and permanent chat, and teams with a lead, a shared board and delegation
 - English and German interface and messages, following the language of OpenCode
@@ -48,6 +49,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ## Aktuelle Änderungen auf Deutsch
 
+- **Startseite:** Über das Gehirn-Symbol kannst du direkt in der Chatauswahl einen Bot oder ein Team anlegen.
 - **Team-Chat:** Mitglieder schreiben unter ihrem eigenen Namen. Mit `@Name` verteilst du Aufgaben. Der Chat lässt sich im eigenen Fenster öffnen, mit oder ohne Teamleitung.
 - **Sprachen:** Oberfläche, Vorlagen, neue Standardaufträge, Agenten- und Teamanweisungen sowie die sieben Werkzeugbeschreibungen folgen OpenCode automatisch auf Deutsch oder Englisch. Gespeicherte Texte und Automationsnamen bleiben erhalten.
 - **OpenCode 2.7.0:** Die Zentrale beantwortet identische Freigaben aus mehreren Ordnern einmal im zugehörigen Ordner. Widersprüche klärst du im Chat. Texteingaben im Editor reagieren wieder auf Klicks.

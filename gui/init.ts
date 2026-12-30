@@ -90,6 +90,8 @@ type RoutineDraft = {
 
 type Tab = "agents" | "teams" | "control";
 
+type CreateKind = "create-agent" | "create-team";
+
 /** The open view asks more often than this; only a folder that was out of sight gets older. In ms. */
 const INTEGRATIONS_AGE = 40_000;
 
@@ -187,6 +189,7 @@ export default plugin.defineWindow((ctx) => {
       return null;
     }
   })();
+  const canOpenWindows = Windows && typeof ctx.AddWindow === "function";
 
   // Host-owned text fields. Their order is fixed so the host restores them across a hot reload.
   const editors: ReturnType<typeof ctx.CreateEditor>[] = [];
@@ -299,6 +302,15 @@ export default plugin.defineWindow((ctx) => {
     /** The server has confirmed that it blocks every action. */
     blocked: false,
   };
+
+  // The panel and the standalone editor share the editor controls. Only one can own a draft.
+  let createEntry: {
+    kind: CreateKind;
+    directory: string;
+    previousView: Screen;
+    surface: "window" | "dialog" | null;
+    skillOpen: boolean;
+  } | null = null;
 
   function notify() {
     changed.Fire();
@@ -416,7 +428,7 @@ export default plugin.defineWindow((ctx) => {
           const sessionID = Sessions.Routed()?.id ?? notice.sessionId;
           if (sessionID) Layout.OpenPanel("agents", { sessionId: sessionID });
           // Never discard unsaved input when the user is editing an agent, team or routine (K218).
-          if (state.view.mode === "edit" || state.view.mode === "team-edit" || state.view.mode === "routine") return;
+          if (createEntry || state.view.mode === "edit" || state.view.mode === "team-edit" || state.view.mode === "routine") return;
           scrollReset += 1;
           switchTab("control");
           if (notice.id.startsWith("as-request-")) Layout.Focus(`request-${notice.id.slice("as-request-".length)}`);
@@ -536,7 +548,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function reloadIntegrations() {
-    if (!isPanelVisible()) return;
+    if (!createEntry?.surface && !isPanelVisible()) return;
     if (state.view.mode === "integrations" || (state.view.mode === "list" && state.tab === "control")) void loadIntegrations(baseDirectory());
     // The servers a bot may use are being chosen.
     else if (state.view.mode === "edit" && state.draft?.mcpServers) void loadIntegrations(state.draft.directory || baseDirectory());
@@ -568,7 +580,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function baseDirectory(): string {
-    return state.panelDirectory || Sessions.Routed()?.directory || state.meta.defaultDirectory || "";
+    return createEntry?.directory ?? (state.panelDirectory || Sessions.Routed()?.directory || state.meta.defaultDirectory || "");
   }
 
   function markAgent(id: string, mark: "done" | "error") {
@@ -713,6 +725,10 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function backToList() {
+    if (createEntry) {
+      if (!state.saving) finishCreateEntry();
+      return;
+    }
     invalidateBoardLoad();
     bumpEditorGeneration();
     state.error = null;
@@ -932,26 +948,28 @@ export default plugin.defineWindow((ctx) => {
   }
 
   async function pickAgentDirectory() {
+    const generation = state.editorGeneration;
     try {
       const picked = await Workspace.PickDirectoryAsync({ title: t("Choose working folder") });
-      if (picked) {
+      if (picked && generation === state.editorGeneration) {
         agentDirectoryEd.SetText(picked);
         updateDraft({ directory: picked });
       }
     } catch (err) {
-      setError(err);
+      if (generation === state.editorGeneration) setError(err);
     }
   }
 
   async function pickTeamDirectory() {
+    const generation = state.editorGeneration;
     try {
       const picked = await Workspace.PickDirectoryAsync({ title: t("Choose the team's working folder") });
-      if (picked) {
+      if (picked && generation === state.editorGeneration) {
         teamDirectoryEd.SetText(picked);
         updateTeamDraft({ directory: picked });
       }
     } catch (err) {
-      setError(err);
+      if (generation === state.editorGeneration) setError(err);
     }
   }
 
@@ -1047,19 +1065,36 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function openSkillDialog(index: number) {
+    if (state.saving) return;
     const skill = index >= 0 ? state.draft?.customSkills[index] : undefined;
     state.skillIndex = index;
     skillNameEd.SetText(skill?.name ?? "");
     skillIdEd.SetText(skill?.id ?? "");
     skillDescEd.SetText(skill?.description ?? "");
     skillContentEd.SetText(skill?.content ?? "");
-    Dialog.Open("skill-editor");
+    if (createEntry) {
+      createEntry.skillOpen = true;
+      state.error = null;
+      notify();
+    } else {
+      Dialog.Open("skill-editor");
+    }
+  }
+
+  function closeSkillDialog() {
+    if (createEntry) {
+      createEntry.skillOpen = false;
+      state.error = null;
+      notify();
+    } else {
+      Dialog.Close();
+    }
   }
 
   function saveSkillDialog() {
     const draft = state.draft;
     if (!draft) {
-      Dialog.Close();
+      closeSkillDialog();
       return;
     }
     const skill: CustomSkill = {
@@ -1068,19 +1103,22 @@ export default plugin.defineWindow((ctx) => {
       description: skillDescEd.Text().trim(),
       content: skillContentEd.Text().trim(),
     };
-    if (!skill.name) {
-      Toast.Show({ title: t("Custom skill"), description: t("Please enter a name for the skill."), variant: "error" });
-      return;
-    }
-    if (!skill.content) {
-      Toast.Show({ title: t("Custom skill"), description: t("Please enter the skill's content."), variant: "error" });
+    if (!skill.name || !skill.content) {
+      if (createEntry) {
+        if (!skill.name) state.error = "Please enter a name for the skill.";
+        else state.error = "Please enter the skill's content.";
+        notify();
+      } else {
+        const description = !skill.name ? t("Please enter a name for the skill.") : t("Please enter the skill's content.");
+        Toast.Show({ title: t("Custom skill"), description, variant: "error" });
+      }
       return;
     }
     const next = [...draft.customSkills];
     if (state.skillIndex >= 0 && state.skillIndex < next.length) next[state.skillIndex] = skill;
     else next.push(skill);
     state.draft = { ...draft, customSkills: next };
-    Dialog.Close();
+    closeSkillDialog();
     notify();
   }
 
@@ -1090,7 +1128,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function saveDraft() {
-    if (state.saving) return;
+    if (state.saving || createEntry?.skillOpen) return;
     void (async () => {
       const current = readAgentDraft();
       if (!current) return;
@@ -1119,10 +1157,14 @@ export default plugin.defineWindow((ctx) => {
         state.saving = false;
         state.draft = null;
         state.editingId = null;
-        state.view = { mode: "list" };
-        notify();
-        continueAt(!editingId && firstChatNote() ? "first-chat" : cardKey(saved.id));
         const failed = editingId ? undefined : saved.routines?.find((item) => item.status === "error");
+        if (createEntry) {
+          finishCreateEntry(saved.id);
+        } else {
+          state.view = { mode: "list" };
+          notify();
+          continueAt(!editingId && firstChatNote() ? "first-chat" : cardKey(saved.id));
+        }
         toastSaved(t("Agent saved"), failed ? { ...saved, routineError: failed.error ?? undefined } : saved);
       } catch (err) {
         await refresh(false);
@@ -1137,6 +1179,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function saveTeamDraft() {
+    if (state.saving) return;
     void (async () => {
       const current = readTeamDraft();
       if (!current) return;
@@ -1169,10 +1212,14 @@ export default plugin.defineWindow((ctx) => {
         state.saving = false;
         state.teamDraft = null;
         state.editingTeamId = null;
-        state.tab = "teams";
-        state.view = { mode: "list" };
-        notify();
-        continueAt(cardKey(saved.id));
+        if (createEntry) {
+          finishCreateEntry(saved.id);
+        } else {
+          state.tab = "teams";
+          state.view = { mode: "list" };
+          notify();
+          continueAt(cardKey(saved.id));
+        }
         toast(t("Team saved"), saved.name, "success");
       } catch (err) {
         await refresh(false);
@@ -1343,13 +1390,85 @@ export default plugin.defineWindow((ctx) => {
     });
   }
 
-  /** OpenCode only shows the panel beside a chat, so without one a chat has to be opened first. */
+  const createEntryTitle = (kind: CreateKind) => kind === "create-agent" ? t("New agent") : t("New team");
+
+  function showCreateEntry() {
+    const entry = createEntry;
+    if (!entry || entry.surface === "dialog") return;
+    if (canOpenWindows && Windows) {
+      try {
+        entry.surface = "window";
+        // The native host queues this request; IsOpen cannot confirm it within this callback.
+        Windows.Open("create-entry", { title: createEntryTitle(entry.kind) });
+        notify();
+        return;
+      } catch {
+        // The Windows service may not be usable on this host.
+      }
+    }
+    entry.surface = "dialog";
+    Dialog.Open("create-entry");
+    notify();
+  }
+
+  function startCreateEntry(kind: CreateKind, directory: string) {
+    if (createEntry) {
+      showCreateEntry();
+      return;
+    }
+    if (state.busyId || !state.loaded) return;
+    if (state.view.mode === "templates" || state.view.mode === "edit" || state.view.mode === "team-edit" || state.view.mode === "routine") {
+      toast("Agents", t("Save or cancel the draft in the agents panel first."));
+      return;
+    }
+    if (kind === "create-team" && state.agents.length === 0) {
+      toast("Teams", t("First create at least one agent that can join the team."));
+      return;
+    }
+    createEntry = { kind, directory, previousView: state.view, surface: null, skillOpen: false };
+    if (kind === "create-agent") startNew();
+    else startNewTeam();
+    showCreateEntry();
+  }
+
+  function finishCreateEntry(savedId?: string) {
+    const entry = createEntry;
+    if (!entry) return;
+    createEntry = null;
+    bumpEditorGeneration();
+    state.draft = null;
+    state.teamDraft = null;
+    state.newRoutines = [];
+    state.routineDraft = null;
+    state.error = null;
+    const isTeam = entry.kind === "create-team";
+    state.view = savedId ? { mode: "list" } : entry.previousView;
+    if (savedId) state.tab = isTeam ? "teams" : "agents";
+    if (entry.surface === "window") Windows?.Close("create-entry");
+    if (entry.surface === "dialog") Dialog.Close();
+    notify();
+    if (savedId) void withBusy(savedId, () => openBeside(isTeam ? "teamSession" : "ensureSession", savedId));
+  }
+
+  function suspendCreateEntry(surface: "window" | "dialog") {
+    if (createEntry?.surface !== surface) return;
+    createEntry.surface = null;
+    notify();
+  }
+
+  let pickerOpen = false;
+
+  /** Without a chat we can open an existing one, or open the editor on its own. */
   async function openWithoutChat() {
+    if (createEntry) {
+      showCreateEntry();
+      return;
+    }
     if (!state.loaded) {
       toast("Agents", state.loadError ?? t("Loading agents …"), state.loadError ? "error" : "default");
       return;
     }
-    if (state.busyId) return;
+    if (state.busyId || pickerOpen) return;
     if (state.agents.length === 0) {
       const first = firstTemplate();
       const confirmed = await Dialog.ConfirmAsync({
@@ -1369,17 +1488,34 @@ export default plugin.defineWindow((ctx) => {
       });
       return;
     }
-    const picked = await Dialog.SelectAsync({
-      title: t("Whose chat do you want to open?"),
-      placeholder: t("Choose an agent or team …"),
-      options: [
-        ...state.agents.map((item) => ({ value: `ensureSession:${item.id}`, label: `${item.emoji} ${item.name}` })),
-        ...state.teams.map((item) => ({ value: `teamSession:${item.id}`, label: `${item.emoji} ${item.name}` })),
-      ],
-    });
-    if (!picked) return;
-    const [method, id] = [picked.slice(0, picked.indexOf(":")), picked.slice(picked.indexOf(":") + 1)];
-    await withBusy(id, () => openBeside(method as "ensureSession" | "teamSession", id));
+    const directory = state.meta.defaultDirectory || "";
+    pickerOpen = true;
+    try {
+      const picked = await Dialog.SelectAsync({
+        title: t("Whose chat do you want to open?"),
+        placeholder: t("Choose an agent or team …"),
+        options: [
+          { value: "create-agent", label: t("➕ Create a new bot") },
+          { value: "create-team", label: t("➕ Create a new team") },
+          ...state.agents.map((item) => ({ value: `ensureSession:${item.id}`, label: `${item.emoji} ${item.name}` })),
+          ...state.teams.map((item) => ({ value: `teamSession:${item.id}`, label: `${item.emoji} ${item.name}` })),
+        ],
+      });
+      if (!picked) return;
+      if (picked === "create-agent" || picked === "create-team") {
+        startCreateEntry(picked, directory);
+        return;
+      }
+      const separator = picked.indexOf(":");
+      if (separator <= 0) return;
+      const method = picked.slice(0, separator);
+      const id = picked.slice(separator + 1);
+      if (id && (method === "ensureSession" || method === "teamSession")) await withBusy(id, () => openBeside(method, id));
+    } catch (err) {
+      setError(err);
+    } finally {
+      pickerOpen = false;
+    }
   }
 
   async function openBeside(method: "ensureSession" | "teamSession", id: string) {
@@ -1825,7 +1961,7 @@ export default plugin.defineWindow((ctx) => {
       { id: "delete", title: t("Delete"), icon: "trash", danger: true },
     );
     const picked = await Menu.OpenAsync({ anchorKey, label: t("More actions for {{name}}", { name: agent.name }), items });
-    if (!picked) return;
+    if (!picked || createEntry) return;
     if (picked === "open") await openChat(agent);
     else if (picked === "new-chat") await newChat(agent);
     else if (picked === "old-chats") await openOldChats(agent);
@@ -1854,7 +1990,7 @@ export default plugin.defineWindow((ctx) => {
       { id: "delete", title: t("Delete team"), icon: "trash", danger: true },
     ];
     const picked = await Menu.OpenAsync({ anchorKey, label: t("More actions for team {{name}}", { name: team.name }), items });
-    if (!picked) return;
+    if (!picked || createEntry) return;
     if (picked === "open") await openTeamChat(team);
     else if (picked === "window") await openTeamChatWindow(team);
     else if (picked === "edit") await editTeam(team);
@@ -2031,25 +2167,21 @@ export default plugin.defineWindow((ctx) => {
 
   // ---------- dialog ----------
 
-  // The host keeps the title it was given, so the dialog is added again in a new language.
-  const addSkillDialog = () => ctx.AddDialog({
-    id: "skill-editor",
-    title: t("Custom skill"),
-    size: "normal",
-    render: () =>
-      ui.col({ w: "full", gap: 10, pad: 16 }, [
-        ui.text(t("Custom skill"), { weight: "semibold", size: 15 }),
-        labeled("Name", ui.field({ key: "field-skill-name", label: "Name", editor: skillNameEd, placeholder: t("e.g. Source check"), w: "full" })),
-        labeled("ID (optional)", ui.field({ key: "field-skill-id", label: "ID (optional)", editor: skillIdEd, placeholder: t("e.g. source-check"), w: "full" })),
-        labeled(t("Description"), ui.field({ key: "field-skill-desc", label: t("Description"), editor: skillDescEd, placeholder: t("When should the agent use this skill?"), w: "full" })),
-        labeled(t("Content"), ui.field({ key: "field-skill-content", label: t("Content"), editor: skillContentEd, placeholder: t("Instructions, checklist or rules …"), multiline: true, w: "full" })),
-        ui.row({ w: "full", gap: 8, justify: "end" }, [
-          ui.button({ text: t("Cancel"), variant: "neutral", onPress: () => Dialog.Close() }),
-          ui.button({ text: t("Apply"), variant: "contrast", onPress: () => saveSkillDialog() }),
-        ]),
-      ]),
-  });
-  let skillDialog = addSkillDialog();
+  function skillFields() {
+    return [
+      labeled("Name", ui.field({ key: "field-skill-name", label: "Name", editor: skillNameEd, placeholder: t("e.g. Source check"), w: "full" })),
+      labeled("ID (optional)", ui.field({ key: "field-skill-id", label: "ID (optional)", editor: skillIdEd, placeholder: t("e.g. source-check"), w: "full" })),
+      labeled(t("Description"), ui.field({ key: "field-skill-desc", label: t("Description"), editor: skillDescEd, placeholder: t("When should the agent use this skill?"), w: "full" })),
+      labeled(t("Content"), ui.field({ key: "field-skill-content", label: t("Content"), editor: skillContentEd, placeholder: t("Instructions, checklist or rules …"), multiline: true, w: "full" })),
+    ];
+  }
+
+  function skillActions() {
+    return [
+      ui.button({ text: t("Cancel"), variant: "neutral", onPress: closeSkillDialog }),
+      ui.button({ text: t("Apply"), variant: "contrast", onPress: saveSkillDialog }),
+    ];
+  }
 
   // ---------- rendering helpers ----------
 
@@ -2144,6 +2276,7 @@ export default plugin.defineWindow((ctx) => {
 
   /** Save and Delete lose the keyboard, because OpenCode takes it from a button that is disabled. Whoever is writing in the meantime, in the chat or in a field, stays there. */
   function continueAt(key: string) {
+    if (createEntry) return;
     // Not `RegionFocused`: once the disabled button has lost the keyboard, it says sometimes yes and sometimes no.
     const session = Sessions.Routed();
     if (session && Layout.PanelState("agents", session.id) === "visible" && !Composer.Focused() && !editors.some((editor) => editor.Focused())) Layout.Focus(key);
@@ -2812,6 +2945,7 @@ export default plugin.defineWindow((ctx) => {
         para(t("Every template is a starting point with its own role, matching skills, sensible permissions and an optional routine. You can change everything afterwards.")),
         ...groups,
       ],
+      createEntry ? [ui.button({ text: t("Cancel"), variant: "neutral", onPress: backToList })] : undefined,
     );
   }
 
@@ -3530,6 +3664,9 @@ export default plugin.defineWindow((ctx) => {
   function renderPanel(view: View, props: PanelProps): UiNode {
     state.panelDirectory = props.directory || "";
     return view.Memo(`agents-panel-${props.instance ?? "main"}`, `${localeId()}:${changed.Version()}:${panelEditorVersions()}:${props.sessionId}:${props.directory}:${props.placement}:${props.active}:${props.width}:${view.dark}`, () => {
+      if (createEntry) return page(header("Agents", undefined, []), [
+        ui.button({ text: t("Resume creation"), variant: "contrast", onPress: showCreateEntry }),
+      ]);
       // Before the editors: nothing can be saved now. Their input is kept until the list loads again.
       if (state.blocked) return ui.col({ w: "full", h: "full", grow: 1, minH: 0 }, [header("Agents", undefined, []), loadErrorView()]);
       if (state.view.mode === "templates") return renderTemplates();
@@ -3543,7 +3680,45 @@ export default plugin.defineWindow((ctx) => {
     })!;
   }
 
+  function renderCreateEntry(view: View, surface: "window" | "dialog"): UiNode | null {
+    const entry = createEntry;
+    if (entry?.surface !== surface) return null;
+    return view.Memo(`create-entry-${surface}`, `${localeId()}:${changed.Version()}:${panelEditorVersions()}:${view.dark}`, () => {
+      if (state.blocked) return page(header(createEntryTitle(entry.kind), undefined, []), [loadErrorView()], [
+        ui.button({ text: t("Cancel"), variant: "neutral", disabled: state.saving, onPress: backToList }),
+      ]);
+      if (entry.skillOpen) return page(header(t("Custom skill"), undefined, [], closeSkillDialog), [errorBanner(), ...skillFields()], skillActions());
+      if (state.view.mode === "templates") return renderTemplates();
+      if (state.view.mode === "edit") return renderAgentEditor();
+      if (state.view.mode === "team-edit") return renderTeamEditor();
+      if (state.view.mode === "routine") return renderRoutineEditor();
+      return null;
+    }) ?? null;
+  }
+
   // ---------- contributions ----------
+
+  // The host keeps the titles it was given, so add the dialogs again in a new language.
+  const addSkillDialog = () => ctx.AddDialog({
+    id: "skill-editor",
+    title: t("Custom skill"),
+    size: "normal",
+    render: () =>
+      ui.col({ w: "full", gap: 10, pad: 16 }, [
+        ui.text(t("Custom skill"), { weight: "semibold", size: 15 }),
+        ...skillFields(),
+        ui.row({ w: "full", gap: 8, justify: "end" }, skillActions()),
+      ]),
+  });
+  let skillDialog = addSkillDialog();
+  const addCreateDialog = () => ctx.AddDialog({
+    id: "create-entry",
+    title: t("Create a bot or team"),
+    size: "large",
+    render: (view: View) => renderCreateEntry(view, "dialog"),
+    onDismiss: () => suspendCreateEntry("dialog"),
+  });
+  let createDialog = addCreateDialog();
 
   ctx.AddPanel({
     id: "agents",
@@ -3555,6 +3730,16 @@ export default plugin.defineWindow((ctx) => {
   });
 
   if (typeof ctx.AddWindow === "function") {
+    ctx.AddWindow({
+      id: "create-entry",
+      title: t("Create a bot or team"),
+      width: 680,
+      height: 720,
+      minWidth: 420,
+      minHeight: 420,
+      render: (view: View) => renderCreateEntry(view, "window"),
+      onClose: () => suspendCreateEntry("window"),
+    });
     ctx.AddWindow({
       id: "team-chat",
       title: t("Team chat"),
@@ -3594,8 +3779,19 @@ export default plugin.defineWindow((ctx) => {
   I18n.Changed.Connect(() => {
     openCommand.Withdraw();
     openCommand = addOpenCommand();
+    const skillOpen = Dialog.IsOpen?.("skill-editor");
     skillDialog.Withdraw();
     skillDialog = addSkillDialog();
+    if (skillOpen) Dialog.Open("skill-editor");
+    const entry = createEntry;
+    const createDialogOpen = entry?.surface === "dialog";
+    createDialog.Withdraw();
+    createDialog = addCreateDialog();
+    if (entry && createDialogOpen) {
+      entry.surface = "dialog";
+      Dialog.Open("create-entry");
+    }
+    if (entry?.surface === "window") Windows?.SetTitle?.("create-entry", createEntryTitle(entry.kind));
     notify();
   });
 

@@ -1,8 +1,12 @@
 # Projektstatus – OpenCode Bots
 
-Stand: 29.12.2026
+Stand: 30.12.2026
 
 ## Kurzüberblick
+
+**Startseite:** Ohne geöffneten Chat und mit vorhandenen Agenten bietet die Chatauswahl zuerst „Neuen Bot erstellen“ und „Neues Team erstellen“ an. Vorhandene Chats stehen darunter. Die Aktionen sind über das Gehirn-Symbol und den Tastaturbefehl erreichbar.
+
+Im isolierten Webclient von OpenCode 2.7.0 (323 × 692) beide Einträge per Klick geöffnet, Team mit Mitglied und Bot aus leerer Vorlage gespeichert, jeweils mit dem neuen Eintrag im passenden Panel. Der Webclient verwendete den Dialog. Das separate native Fenster ist im simulierten Host geprüft.
 
 Das Agent-Sidebar-Plugin ist funktionsfähig und aktiv in OpenCode Desktop geladen. Der Code liegt im Git-Repo `~/Projekte/open-code-bots`; der bisherige Plugin-Pfad `~/.config/opencode/plugins/agent-sidebar` ist ein Symlink darauf. Laufende Daten (Agenten, Teams, Memory, Skills) bleiben unverändert unter `~/.config/opencode/agent-sidebar/`.
 
