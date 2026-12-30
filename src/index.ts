@@ -368,6 +368,21 @@ function hashText(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
+
+/** Preserve joined emoji (e.g. 👩‍💻) and the existing two-character limit for plain labels. */
+function normalizeEmoji(raw: unknown, fallback: string): string {
+  const text = String(raw ?? "").trim();
+  if (!text) return fallback;
+  // Bound segmentation and reject pathological runs of combining marks.
+  const segments = graphemes.segment(text.slice(0, 64));
+  const first = segments.containing(0)?.segment;
+  if (!first || Array.from(first).length > 16) return fallback;
+  if (Array.from(first).length > 1) return first;
+  const second = segments.containing(first.length)?.segment;
+  return second && Array.from(second).length === 1 ? first + second : first;
+}
+
 function normalizeInput(raw: unknown, fallbackDirectory: string, legacy = false): AgentInput {
   const input = (raw ?? {}) as Record<string, unknown>;
   // Keep old defaults stable for journal comparisons and legacy automation matching.
@@ -407,12 +422,11 @@ function normalizeInput(raw: unknown, fallbackDirectory: string, legacy = false)
       )
     : [];
   const rawDirectory = typeof input.directory === "string" ? input.directory.trim() : "";
-  const emoji = String(input.emoji ?? "").trim() || "🤖";
   const color = /^#[0-9a-fA-F]{6}$/.test(String(input.color ?? "")) ? String(input.color) : "#7aa2ff";
   const avatar = typeof input.avatar === "string" && input.avatar.trim() ? input.avatar.trim() : null;
   return {
     name,
-    emoji: Array.from(emoji).slice(0, 2).join("") || "🤖",
+    emoji: normalizeEmoji(input.emoji, "🤖"),
     avatar,
     color,
     description: String(input.description ?? "").trim(),
@@ -13953,7 +13967,7 @@ Regeln für dich:
             typeof data.leadID === "string" && memberIDs.includes(data.leadID) ? data.leadID : memberIDs[0];
           const noLead = data.noLead === true;
           const chatMode = data.chatMode === "mentions" ? "mentions" : "all";
-          const emoji = Array.from(String(data.emoji ?? "").trim() || "👥").slice(0, 2).join("") || "👥";
+          const emoji = normalizeEmoji(data.emoji, "👥");
           const color = /^#[0-9a-fA-F]{6}$/.test(String(data.color ?? "")) ? String(data.color) : "#a78bfa";
           const description = String(data.description ?? "").trim();
           const goal = String(data.goal ?? "").trim();

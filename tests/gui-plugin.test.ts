@@ -1461,6 +1461,83 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     ]);
   });
 
+  it.each(["window", "dialog"])("chooses a team emoji from the preview in the %s without losing other fields", async (surface) => {
+    const host = setupFakeHost({ platform: "macos", select: async () => "create-team" });
+    if (surface === "dialog") host.ctx.AddWindow = undefined;
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.titlebar[0].run();
+    await flushPromises();
+    const form = (surface === "dialog" ? host.dialogs : host.windows).find((item) => item.id === "create-entry");
+    const nodes = () => collect(form.render(host.view, host.props));
+    const control = (key: string) => nodes().find((node) => node.args[0]?.key === key)?.args[0];
+    const name: FakeEditor = control("field-team-name").editor;
+    name.Focus();
+    name.SetText("Bananenteam");
+    expect(control("emoji-preview")).toMatchObject({ role: "button", label: "Emoji auswählen" });
+    control("emoji-preview").onPress();
+    const search: FakeEditor = control("field-emoji-search").editor;
+    search.Focus();
+    expect(name.Focused()).toBe(false);
+    expect(control("emoji-category").options).toContainEqual({ value: "food", label: "Essen" });
+    control("emoji-category").onChange({ value: "food" });
+    expect(control("emoji-choice-🍌")).toMatchObject({ role: "button", label: "Banane", help: "Banane" });
+    const stale = control("emoji-choice-🍌");
+    search.SetText("gibt-es-nicht");
+    expect(control("emoji-choice-🍌")).toBeUndefined();
+    expect(JSON.stringify(nodes())).toContain("Keine passenden Emojis gefunden.");
+    expect(control("open-emoji-picker").text).toBe("Auswahl schließen");
+    control("open-emoji-picker").onPress();
+    expect(search.Focused()).toBe(false);
+    expect(control("field-team-emoji").editor.Text()).toBe("👥");
+    control("open-emoji-picker").onPress();
+    expect(search.Text()).toBe("");
+    stale.onPress();
+    expect(control("field-team-emoji").editor.Text()).toBe("👥");
+    search.SetText("banana");
+    control("emoji-choice-🍌").onPress();
+    expect(control("emoji-picker")).toBeUndefined();
+    expect(control("field-team-emoji").editor.Text()).toBe("🍌");
+    expect(name.Text()).toBe("Bananenteam");
+    expect(host.calls).not.toContain("saveTeam");
+    control("member-agent-alpha").onChange({ checked: true });
+    nodes().find((node) => node.type === "button" && node.args[0]?.text === "Speichern").args[0].onPress();
+    await flushPromises(8);
+    expect(host.rpcCalls.find((call) => call.method === "saveTeam")?.input.input).toMatchObject({ name: "Bananenteam", emoji: "🍌" });
+  });
+
+  it("switches from an animated bot avatar to a searched emoji only on selection in the panel", async () => {
+    const host = setupFakeHost();
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.show("active");
+    findButton(host, "Details").onPress();
+    await flushPromises();
+    const nodes = () => collect(host.panels[0].render(host.view, host.props));
+    const control = (key: string) => nodes().find((node) => node.args[0]?.key === key)?.args[0];
+    const preview = () => nodes().find((node) => node.args[0]?.key === "emoji-preview");
+    expect(JSON.stringify(preview())).toContain("avatar-spark");
+    control("open-emoji-picker").onPress();
+    const search: FakeEditor = control("field-emoji-search").editor;
+    search.SetText("entwicklerin");
+    host.i18n.change("en");
+    expect(control("field-emoji-search").label).toBe("Search emoji");
+    expect(control("emoji-choice-👩‍💻").label).toBe("Woman developer");
+    control("emoji-preview").onPress();
+    expect(JSON.stringify(preview())).toContain("avatar-spark");
+    expect(control("open-emoji-picker").text).toBe("Choose emoji");
+    control("emoji-preview").onPress();
+    control("emoji-choice-👩‍💻").onPress();
+    expect(JSON.stringify(preview())).toContain("👩‍💻");
+    expect(control("field-agent-emoji").editor.Text()).toBe("👩‍💻");
+    expect(host.calls).not.toContain("save");
+    findButton(host, "Save").onPress();
+    await flushPromises(8);
+    expect(host.rpcCalls.find((call) => call.method === "save")?.input).toMatchObject({ id: "agent-alpha", input: { emoji: "👩‍💻", avatar: null } });
+  });
+
   it.each(["team", "agent"])("keeps long %s emoji previews inside their tiles without changing the draft", async (kind) => {
     const host = setupFakeHost({ platform: "macos", select: async () => `create-${kind}` });
     installTaskStub();
@@ -3008,7 +3085,7 @@ describe("several routines", () => {
       alpha,
       shown: () => nodes().filter((node) => node.type === "text").map((node) => node.args[0]),
       has: (label: string) => nodes().some((node) => node.type === "button" && node.args[0].text === label),
-      type: (value: string, to: string) => host.editors.filter((item) => item.Text() === value).at(-1)!.SetText(to),
+      type: (value: string, to: string) => nodes().find((node) => node.type === "field" && node.args[0].editor.Text() === value).args[0].editor.SetText(to),
       press: async (label: string) => {
         await findButton(host, label).onPress();
         await flushPromises();
@@ -3665,7 +3742,7 @@ describe("shared team group chat UI", () => {
 
     // Clicking @Alpha inserts @Alpha into the team chat editor, then Send calls postTeamChat.
     findButton(host, "@Alpha").onPress();
-    const chatEd = host.editors[host.editors.length - 3]!;
+    const chatEd: FakeEditor = tree().find((node) => node.args[0]?.key === "field-team-chat-panel").args[0].editor;
     expect(chatEd.Text()).toBe("@Alpha ");
     chatEd.SetText("@Alpha bitte prüfen");
     findButton(host, "Senden").onPress();
@@ -3718,12 +3795,6 @@ describe("shared team group chat UI", () => {
     installTaskStub();
     (await loadGui()).setup(host.ctx);
     await flushPromises();
-    const panelEd = host.editors[host.editors.length - 3]! as any;
-    const winEd = host.editors[host.editors.length - 2]! as any;
-    let focusCount = 0;
-    panelEd.Focus = () => {
-      focusCount += 1;
-    };
     const tree = () => collect(host.panels[0].render(host.view, host.props));
     tree().find((node) => node.type === "tabs")!.args[0].onChange({ value: "teams" });
 
@@ -3732,6 +3803,13 @@ describe("shared team group chat UI", () => {
     await flushPromises();
     findButton(host, "In eigenem Fenster öffnen").onPress();
     await flushPromises();
+    const windowTree = collect(host.windows.find((item) => item.id === "team-chat").render(host.view));
+    const winEd: FakeEditor = windowTree.find((node) => node.args[0]?.key === "field-team-chat-window").args[0].editor;
+    const panelEd: FakeEditor = tree().find((node) => node.args[0]?.key === "field-team-chat-panel").args[0].editor;
+    let focusCount = 0;
+    panelEd.Focus = () => {
+      focusCount += 1;
+    };
     winEd.SetText("Nachricht im Fenster für A");
     findButton(host, "Zurück").onPress();
     await flushPromises();
