@@ -6,6 +6,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Added
 
+- Click the large preview or **Choose emoji** in a bot or team editor to browse eight categories or search by English or German name. Saving keeps joined emoji such as 👩‍💻 intact.
 - From the start page, click the brain icon to create a bot or team directly from the chat picker.
 - Shared team group chat: every team member runs in its own persistent working chat and posts visibly under its own name; supports `@Name` mentions, “All messages” vs. “Mentions only”, optional lead (hears your messages first) or equal members, anti-loop turn limit, and opening the team chat in its own window
 - Agents with their own role, model, working folder, skills, memory, permissions and permanent chat, and teams with a lead, a shared board and delegation
@@ -52,6 +53,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ## Aktuelle Änderungen auf Deutsch
 
+- **Emojis:** Im Bot- und Team-Editor öffnet ein Klick auf die Vorschau oder **Emoji auswählen** acht Kategorien und eine Suche auf Deutsch und Englisch. Zusammengesetzte Emojis wie 👩‍💻 bleiben beim Speichern vollständig.
 - **Eingabefelder:** Beim Wechsel vom Emoji zum Teamnamen verliert das Emoji-Feld den Fokus, auch wenn der Host beide Felder aktiv lässt. Die Vorschau bleibt bei langen Eingaben innerhalb der Kachel.
 - **Darstellung:** Die Chatauswahl trennt „Neu erstellen“, „Agenten“ und „Teams“ mit Überschriften. Auf dem Mac bleibt in den separaten Fenstern für die Erstellung und den Team-Chat oben Platz für die Fensterknöpfe.
 

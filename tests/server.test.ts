@@ -129,6 +129,31 @@ function snapshotAutomations(h: Harness): Array<Record<string, any>> {
   return Array.from(h.automations.values()).map((item) => JSON.parse(JSON.stringify(item)));
 }
 
+describe("emoji picker persistence", () => {
+  it("keeps a complete joined emoji on bots and teams when saved and listed", async () => {
+    const h = await createHarness();
+    harness = h;
+    const bot = await saveAgent(h, makeAgent({ emoji: "👩‍💻" }));
+    await h.rpc("saveTeam", { input: { name: "Orbit", memberIDs: [bot.id], emoji: "🧑🏽‍🚀" } });
+    const listed = (await h.rpc("list")) as unknown as ListResult;
+    expect(listed.agents[0]?.emoji).toBe("👩‍💻");
+    expect(listed.teams[0]?.emoji).toBe("🧑🏽‍🚀");
+  });
+
+  it("preserves short labels, bounds pasted text and falls back on empty input", async () => {
+    const h = await createHarness();
+    harness = h;
+    const bot = await saveAgent(h, makeAgent({ emoji: " QA " }));
+    expect(bot.emoji).toBe("QA");
+    const updated = await saveExisting(h, bot.id, makeAgent({ emoji: "abc".repeat(1000) }));
+    expect(updated.emoji).toBe("ab");
+    const oversized = await saveExisting(h, bot.id, makeAgent({ emoji: `a${"\u0301".repeat(1000)}` }));
+    expect(oversized.emoji).toBe("🤖");
+    const team = await h.rpc("saveTeam", { input: { name: "Orbit", memberIDs: [bot.id], emoji: "  " } });
+    expect(team).toMatchObject({ emoji: "👥" });
+  });
+});
+
 describe("load failures (K3)", () => {
   it("blocks RPC and tools when agents.json is corrupt and never overwrites it", async () => {
     const h = await createHarness({ files: { "agents.json": "{ broken" } });

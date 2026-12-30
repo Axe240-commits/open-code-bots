@@ -119,7 +119,7 @@ If you have no agents yet, OpenCode Bots offers to create your first one. A team
 - Create, edit, duplicate, delete, export and import agents (JSON)
 - One backup of everything: see [Data & privacy](#data--privacy)
 - 14 templates, including Repo Reviewer, Test Writer, Bug Hunter, Research Scout, Data Analyst, Release Planner and Team Lead
-- 18 animated avatars, or an emoji. The emoji preview stays inside its tile, even when you paste a long string.
+- 18 animated avatars for bots. For a bot or team, click the large preview or **Choose emoji**. Browse 160 emoji in eight categories, search in English or German, or paste your own into the field. Choosing an emoji replaces the animated avatar in the draft. Click **Save** to keep it.
 - Model (including thinking variant) and working folder per agent
 - Skills: choose existing OpenCode skills or write custom ones; an agent can only use the skills assigned to it
 - Memory: one file per agent, loaded automatically; the agent can extend it with the `agent_sidebar_memory` tool

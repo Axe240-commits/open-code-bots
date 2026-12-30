@@ -22,6 +22,7 @@ import {
   triggerPresetId,
 } from "../src/gui/helpers.js";
 import { createConnector } from "../src/gui/connect.js";
+import { emojiGroups } from "../src/gui/emojis.js";
 import { accountText, integrationProblems, serverStatus, serviceStatus } from "../src/gui/integrations.js";
 import { formatNumber, localeId, t, useI18n } from "../src/gui/i18n.js";
 import { createNotices } from "../src/gui/notifications.js";
@@ -232,6 +233,7 @@ export default plugin.defineWindow((ctx) => {
   const teamChatEd = createEditor("");
   const teamChatWinEd = createEditor("");
   const routineNameEd = createEditor("");
+  const emojiSearchEd = createEditor("");
   // ui.field snapshots focus, selection and text. Read Version() outside the memo that draws it.
   const panelEditors = editors.filter((editor) => editor !== teamChatWinEd);
   const panelEditorVersions = () => panelEditors.map((editor) => editor.Version()).join(".");
@@ -312,6 +314,7 @@ export default plugin.defineWindow((ctx) => {
     surface: "window" | "dialog" | null;
     skillOpen: boolean;
   } | null = null;
+  let emojiPicker: { category: string | null } | null = null;
 
   function notify() {
     changed.Fire();
@@ -721,6 +724,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function bumpEditorGeneration() {
+    closeEmojiPicker();
     state.editorGeneration += 1;
     state.saving = false;
   }
@@ -822,6 +826,7 @@ export default plugin.defineWindow((ctx) => {
 
   /** Opens the editor for one routine: of a saved bot or team, or with `agent` = `null` of the bot that is being created. */
   function openRoutine(agent: AgentView | TeamView | null, routine: RoutineInput | null, index = -1) {
+    closeEmojiPicker();
     const runPrompt = state.view.mode === "edit" ? agentRunPromptEd.Text() : !agent ? "" : "memberIDs" in agent ? agent.goal : agent.runPrompt;
     const value = routine ? routineInput(routine) : defaultRoutine({ runPrompt });
     state.routineDraft = {
@@ -1067,6 +1072,7 @@ export default plugin.defineWindow((ctx) => {
 
   function openSkillDialog(index: number) {
     if (state.saving) return;
+    closeEmojiPicker();
     const skill = index >= 0 ? state.draft?.customSkills[index] : undefined;
     state.skillIndex = index;
     skillNameEd.SetText(skill?.name ?? "");
@@ -1079,6 +1085,7 @@ export default plugin.defineWindow((ctx) => {
       notify();
     } else {
       Dialog.Open("skill-editor");
+      notify();
     }
   }
 
@@ -1155,6 +1162,7 @@ export default plugin.defineWindow((ctx) => {
           return;
         }
         state.memoryBase = saved.memory ?? current.memory;
+        closeEmojiPicker();
         state.saving = false;
         state.draft = null;
         state.editingId = null;
@@ -1211,6 +1219,7 @@ export default plugin.defineWindow((ctx) => {
           return;
         }
         state.saving = false;
+        closeEmojiPicker();
         state.teamDraft = null;
         state.editingTeamId = null;
         if (createEntry) {
@@ -1453,6 +1462,7 @@ export default plugin.defineWindow((ctx) => {
 
   function suspendCreateEntry(surface: "window" | "dialog") {
     if (createEntry?.surface !== surface) return;
+    closeEmojiPicker();
     createEntry.surface = null;
     notify();
   }
@@ -2207,7 +2217,89 @@ export default plugin.defineWindow((ctx) => {
     return ui.text(emoji || "🤖", { size, w: "full", minW: 0, textAlign: "center", noWrap: true, truncate: true });
   }
 
-  function avatarNode(emoji: string, color: string, avatarId: string | null | undefined, size: number): UiNode {
+  function toggleEmojiPicker() {
+    if (state.saving) return;
+    if (emojiPicker) closeEmojiPicker();
+    else {
+      emojiSearchEd.SetText("");
+      emojiPicker = { category: null };
+    }
+    notify();
+  }
+
+  function closeEmojiPicker() {
+    if (!emojiPicker) return;
+    emojiPicker = null;
+    if (emojiSearchEd.Focused()) emojiSearchEd.Blur();
+  }
+
+  function renderEmojiPicker(kind: "agent" | "team"): UiNode | null {
+    const picker = emojiPicker;
+    if (!picker) return null;
+    const editor = kind === "agent" ? agentEmojiEd : teamEmojiEd;
+    const query = emojiSearchEd.Text().trim();
+    const groups = emojiGroups(localeId(), query);
+    const category = groups.find((group) => group.id === picker.category) ?? groups[0];
+    const visibleGroups = query ? groups : category ? [category] : [];
+    return card({ key: "emoji-picker", name: t("Choose emoji") }, [
+      labeled(t("Search emoji"), ui.field({
+        key: "field-emoji-search", label: t("Search emoji"), placeholder: t("Search emoji"), editor: emojiSearchEd, w: "full",
+      })),
+      !query && category ? labeled(t("Emoji category"), ui.select({
+        key: "emoji-category",
+        label: t("Emoji category"),
+        value: category.id,
+        options: groups.map((group) => ({ value: group.id, label: group.label })),
+        onChange: (event: UiEvent) => {
+          if (emojiPicker !== picker) return;
+          picker.category = event.value ?? null;
+          notify();
+        },
+      })) : null,
+      visibleGroups.length === 0 ? notice("info", [hint(t("No matching emoji."))], "status") : null,
+      ...visibleGroups.map((group) => ui.col({ key: `emoji-group-${group.id}`, w: "full", gap: 6 }, [
+        query ? heading(group.label) : null,
+        ui.row({ w: "full", gap: 6, wrap: true }, group.items.map(({ emoji, name }) => ui.frame({
+          key: `emoji-choice-${emoji}`,
+          w: 44,
+          h: 44,
+          shrink: false,
+          center: true,
+          clip: true,
+          radius: 10,
+          fill: editor.Text() === emoji ? "accent-subtle" : "surface-1",
+          hover: "surface-hover",
+          border: "border-weak",
+          borderWidth: 1,
+          role: "button",
+          label: name,
+          help: name,
+          focusReturn: "open-emoji-picker",
+          onPress: () => {
+            if (emojiPicker !== picker || state.saving) return;
+            closeEmojiPicker();
+            editor.SetText(emoji);
+            if (kind === "agent") updateDraft({ avatar: null });
+            else notify();
+          },
+        }, [emojiPreview(emoji, 22)]))),
+      ])),
+    ]);
+  }
+
+  function emojiControls(kind: "agent" | "team"): UiNode {
+    const editor = kind === "agent" ? agentEmojiEd : teamEmojiEd;
+    return ui.col({ w: "full", gap: 6 }, [
+      ui.row({ w: "full", gap: 8, wrap: true, align: "end" }, [
+        labeled("Emoji", ui.field({ key: `field-${kind}-emoji`, label: "Emoji", editor, placeholder: kind === "agent" ? "🤖" : "👥", w: 110 }), undefined, {}),
+        ui.button({ key: "open-emoji-picker", text: emojiPicker ? t("Close emoji picker") : t("Choose emoji"), variant: "neutral", disabled: state.saving, onPress: toggleEmojiPicker }),
+      ]),
+      renderEmojiPicker(kind),
+    ]);
+  }
+
+  function avatarNode(emoji: string, color: string, avatarId: string | null | undefined, size: number, chooseEmoji = false): UiNode {
+    const action = chooseEmoji ? { key: "emoji-preview", role: "button" as const, label: emojiPicker ? t("Close emoji picker") : t("Choose emoji"), help: t("Choose emoji"), hover: "surface-hover" as const, onPress: toggleEmojiPicker } : {};
     const def = avatarDef(avatarId);
     if (def) {
       return ui.frame(
@@ -2220,6 +2312,7 @@ export default plugin.defineWindow((ctx) => {
           border: hexColor(def.accent, "55"),
           borderWidth: 1,
           shrink: false,
+          ...action,
         },
         [ui.icon(`avatar-${def.id}`, { size: Math.round(size * 0.92) })],
       );
@@ -2235,6 +2328,7 @@ export default plugin.defineWindow((ctx) => {
         border: hexColor(color, "55"),
         borderWidth: 1,
         shrink: false,
+        ...action,
       },
       [emojiPreview(emoji, Math.round(size * 0.5))],
     );
@@ -3113,10 +3207,10 @@ export default plugin.defineWindow((ctx) => {
         boardErrorBanner(),
         section(t("General"), [
           ui.row({ w: "full", gap: 10, align: "center" }, [
-            avatarNode(agentEmojiEd.Text(), draft.color, draft.avatar, 52),
+            avatarNode(agentEmojiEd.Text(), draft.color, draft.avatar, 52, true),
             labeled("Name", ui.field({ key: "field-agent-name", label: "Name", editor: agentNameEd, placeholder: t("e.g. Research Scout"), w: "full" }), undefined, { w: "full", grow: 1, minW: 0 }),
           ]),
-          labeled("Emoji", ui.field({ key: "field-agent-emoji", label: "Emoji", editor: agentEmojiEd, placeholder: "🤖", w: 110 })),
+          emojiControls("agent"),
           labeled(t("Color"), colorPalette(draft.color, (color) => updateDraft({ color }))),
           labeled(
             "Avatar",
@@ -3412,10 +3506,10 @@ export default plugin.defineWindow((ctx) => {
         boardErrorBanner(),
         section(t("General"), [
           ui.row({ w: "full", gap: 10, align: "center" }, [
-            avatarNode(teamEmojiEd.Text() || "👥", draft.color, null, 52),
+            avatarNode(teamEmojiEd.Text() || "👥", draft.color, null, 52, true),
             labeled(t("Team name"), ui.field({ key: "field-team-name", label: t("Team name"), editor: teamNameEd, placeholder: t("e.g. Research team"), w: "full" }), undefined, { w: "full", grow: 1, minW: 0 }),
           ]),
-          labeled("Emoji", ui.field({ key: "field-team-emoji", label: "Emoji", editor: teamEmojiEd, placeholder: "👥", w: 110 })),
+          emojiControls("team"),
           labeled(t("Color"), colorPalette(draft.color, (color) => updateTeamDraft({ color }))),
           labeled(t("Short description"), ui.field({ key: "field-team-desc", label: t("Short description"), editor: teamDescEd, placeholder: t("What is this team for?"), w: "full" })),
           labeled(
