@@ -390,6 +390,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
         return {
           Open: (id: string, opts: any) => dialogCalls.push({ method: "WindowsOpen", args: [id, opts] }),
           Close: (id: string) => dialogCalls.push({ method: "WindowsClose", args: [id] }),
+          SetTitle: (id: string, title: string) => dialogCalls.push({ method: "WindowsSetTitle", args: [id, title] }),
           IsOpen: () => false,
         };
       }
@@ -1436,6 +1437,32 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(host.opened).toEqual([]);
     expect(host.calls.filter((method) => ["save", "ensureSession", "newChat"].includes(method))).toEqual([]);
     expect(findButton(host, "New agent")).toBeTruthy();
+  });
+
+  it("resumes the chat picker window after closing and translates its title without losing the draft", async () => {
+    const host = setupFakeHost({ select: async () => "create-team" });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.titlebar[0].run();
+    await flushPromises();
+    const win = host.windows.find((item) => item.id === "create-entry");
+    expect(win).toBeDefined();
+    const name = () => collect(win.render(host.view, host.props)).find((node) => node.args[0]?.key === "field-team-name").args[0].editor;
+    name().SetText("Nova");
+    host.i18n.change("en");
+    expect(host.dialogCalls).toContainEqual({ method: "WindowsSetTitle", args: ["create-entry", "New team"] });
+    win.onClose();
+    expect(win.render(host.view, host.props)).toBeNull();
+    host.titlebar[0].run();
+    await flushPromises();
+    expect(host.dialogCalls.filter((call) => call.method === "SelectAsync")).toHaveLength(1);
+    expect(host.dialogCalls.filter((call) => call.method === "WindowsOpen").map((call) => call.args)).toEqual([
+      ["create-entry", { title: "Neues Team" }], ["create-entry", { title: "New team" }],
+    ]);
+    expect(name().Text()).toBe("Nova");
+    expect(host.opened).toEqual([]);
+    expect(host.calls).not.toContain("saveTeam");
   });
 
   it("does not overwrite an existing panel draft from the chat picker", async () => {
