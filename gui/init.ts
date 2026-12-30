@@ -2146,6 +2146,16 @@ export default plugin.defineWindow((ctx) => {
     });
   }
 
+  // The panel and creation form share one set of fields; the separate team chat owns its own.
+  // A focus gain can arrive without a blur on the old field. Ignore stale signals.
+  for (const editor of panelEditors) {
+    editor.FocusChanged.Connect((gainedFocus) => {
+      if (!gainedFocus || !editor.Focused()) return;
+      for (const previous of panelEditors) {
+        if (previous !== editor && previous.Focused()) previous.Blur();
+      }
+    });
+  }
   agentEmojiEd.Changed.Connect(() => notify());
   teamEmojiEd.Changed.Connect(() => notify());
   // Background activity in other sessions only affects status badges in the list view; redrawing an open editor can drop field focus.
@@ -2193,6 +2203,10 @@ export default plugin.defineWindow((ctx) => {
     return typeof value === "string" && value.trim() ? value : fallback;
   }
 
+  function emojiPreview(emoji: string, size: number): UiNode {
+    return ui.text(emoji || "🤖", { size, w: "full", minW: 0, textAlign: "center", noWrap: true, truncate: true });
+  }
+
   function avatarNode(emoji: string, color: string, avatarId: string | null | undefined, size: number): UiNode {
     const def = avatarDef(avatarId);
     if (def) {
@@ -2215,13 +2229,14 @@ export default plugin.defineWindow((ctx) => {
         w: size,
         h: size,
         center: true,
+        clip: true,
         radius: Math.round(size * 0.24),
         fill: hexColor(color, "24"),
         border: hexColor(color, "55"),
         borderWidth: 1,
         shrink: false,
       },
-      [ui.text(emoji || "🤖", { size: Math.round(size * 0.5) })],
+      [emojiPreview(emoji, Math.round(size * 0.5))],
     );
   }
 
@@ -2343,6 +2358,7 @@ export default plugin.defineWindow((ctx) => {
           w: 46,
           h: 46,
           center: true,
+          clip: true,
           radius: 10,
           fill: selected ? "surface-1" : "accent-subtle",
           border: selected ? "border-weak" : "accent",
@@ -2352,7 +2368,7 @@ export default plugin.defineWindow((ctx) => {
           help: t("Use emoji"),
           onPress: () => onPick(null),
         },
-        [ui.text(emoji || "🤖", { size: 22 })],
+        [emojiPreview(emoji, 22)],
       ),
     ];
     for (const avatar of AVATARS) {

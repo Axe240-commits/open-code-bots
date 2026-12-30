@@ -32,6 +32,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Fixed
 
+- Switching from the emoji to the team name now releases focus from the previous field even if the host leaves both active. Long emoji previews stay inside the avatar tile.
 - The chat picker groups creation actions separately from agents and teams. On macOS, the editor and team chat windows leave space above the header for the window controls.
 
 - OpenCode 2.7.0: the control center can answer identical copies of an approval in the session's folder. Conflicting requests still require a decision in the chat.
@@ -51,6 +52,7 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ## Aktuelle Änderungen auf Deutsch
 
+- **Eingabefelder:** Beim Wechsel vom Emoji zum Teamnamen verliert das Emoji-Feld den Fokus, auch wenn der Host beide Felder aktiv lässt. Die Vorschau bleibt bei langen Eingaben innerhalb der Kachel.
 - **Darstellung:** Die Chatauswahl trennt „Neu erstellen“, „Agenten“ und „Teams“ mit Überschriften. Auf dem Mac bleibt in den separaten Fenstern für die Erstellung und den Team-Chat oben Platz für die Fensterknöpfe.
 
 - **Startseite:** Über das Gehirn-Symbol kannst du direkt in der Chatauswahl einen Bot oder ein Team anlegen.

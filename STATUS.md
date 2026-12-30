@@ -4,6 +4,8 @@ Stand: 30.12.2026
 
 ## Kurzüberblick
 
+**Team-Editor:** Wenn der Host beim Wechsel vom Emoji zum Teamnamen beide Felder aktiv lässt, nimmt das Plugin dem alten Feld den Fokus. Die Tests simulieren diesen Fall im Fenster, Dialog und Panel und prüfen die Werte beim Speichern. Die Emoji-Vorschau bleibt bei Teams und Bots innerhalb der Kachel. Eine manuelle Prüfung des Feldwechsels im nativen macOS-Fenster steht aus.
+
 **Startseite:** Ohne geöffneten Chat und mit vorhandenen Agenten zeigt die Chatauswahl die Aktionen „Neuen Bot erstellen“ und „Neues Team erstellen“ unter „Neu erstellen“. Bestehende Chats folgen unter „Agenten“ und „Teams“. Die Auswahl ist über das Gehirn-Symbol und den Tastaturbefehl erreichbar.
 
 **macOS:** Die separaten Fenster für die Erstellung und den Team-Chat halten den Bereich über der Kopfzeile für die Fensterknöpfe frei. Das Seitenpanel und eingebettete Dialoge behalten ihre bisherigen Abstände.

@@ -105,17 +105,17 @@ function team(id: string, name: string, leadID: string): TeamView {
   };
 }
 
-function makeSignal() {
-  const listeners: Array<() => void> = [];
+function makeSignal<Args extends unknown[] = []>() {
+  const listeners: Array<(...args: Args) => void> = [];
   return {
-    Connect: (fn?: () => void) => {
+    Connect: (fn?: (...args: Args) => void) => {
       if (fn) listeners.push(fn);
       return { Disconnect: () => undefined };
     },
     Once: () => ({ Disconnect: () => undefined }),
     Wait: async () => undefined,
-    Fire: () => {
-      for (const fn of listeners) fn();
+    Fire: (...args: Args) => {
+      for (const fn of listeners) fn(...args);
     },
   };
 }
@@ -127,7 +127,8 @@ type FakeEditor = {
   Focus: () => void;
   Blur: () => void;
   Focused: () => boolean;
-  Changed: { Connect: (fn: () => void) => { Disconnect: () => void } };
+  Changed: ReturnType<typeof makeSignal<[string]>>;
+  FocusChanged: ReturnType<typeof makeSignal<[boolean]>>;
 };
 
 function makeEditor(initial = "", editors?: FakeEditor[]): FakeEditor {
@@ -139,20 +140,24 @@ function makeEditor(initial = "", editors?: FakeEditor[]): FakeEditor {
     SetText: (next: string) => {
       text = next;
       version += 1;
+      editor.Changed.Fire(text);
     },
     Version: () => version,
     Focus: () => {
       if (focused) return;
       focused = true;
       version += 1;
+      editor.FocusChanged.Fire(true);
     },
     Blur: () => {
       if (!focused) return;
       focused = false;
       version += 1;
+      editor.FocusChanged.Fire(false);
     },
     Focused: () => focused,
-    Changed: { Connect: () => ({ Disconnect: () => undefined }) },
+    Changed: makeSignal<[string]>(),
+    FocusChanged: makeSignal<[boolean]>(),
   };
   editors?.push(editor);
   return editor;
@@ -1404,6 +1409,82 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     expect(host.opened).toEqual([sessionId]);
     expect(host.dialogCalls).toContainEqual({ method: "OpenPanel", args: ["agents", { sessionId }] });
     expect(host.dialogCalls).toContainEqual({ method: "WindowsClose", args: ["create-entry"] });
+  });
+
+  it.each(["window", "dialog", "panel"])("types only in the newly focused team field in the %s even if the host misses blur", async (surface) => {
+    const host = setupFakeHost({ platform: "macos", select: async () => "create-team" });
+    if (surface === "dialog") host.ctx.AddWindow = undefined;
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    const panel = host.panels[0];
+    if (surface === "panel") {
+      host.show("existing");
+      collect(panel.render(host.view, host.props)).find((node) => node.type === "tabs").args[0].onChange({ value: "teams" });
+      findButton(host, "Neues Team").onPress();
+    } else {
+      host.titlebar[0].run();
+    }
+    await flushPromises();
+    const form = surface === "panel" ? panel : (surface === "window" ? host.windows : host.dialogs).find((item) => item.id === "create-entry");
+    const nodes = () => collect(form.render(host.view, host.props));
+    const control = (key: string) => nodes().find((node) => node.args[0]?.key === key).args[0];
+    const emoji: FakeEditor = control("field-team-emoji").editor;
+    const name: FakeEditor = control("field-team-name").editor;
+    const desc: FakeEditor = control("field-team-desc").editor;
+    // Reproduce two blue focus rings: focus the next field without first blurring the previous one.
+    const type = (text: string) => {
+      for (const ed of [emoji, name, desc]) if (ed.Focused()) ed.SetText(ed.Text() + text);
+    };
+    emoji.Focus();
+    emoji.SetText("🍌");
+    name.Focus();
+    type("Bananen");
+    expect(emoji.Text()).toBe("🍌");
+    expect(name.Text()).toBe("Bananen");
+    desc.Focus();
+    type("Obst");
+    emoji.Focus();
+    emoji.SetText("🍎");
+    name.Focus();
+    // A delayed signal from the old field must not clear the current focus.
+    emoji.FocusChanged.Fire(true);
+    type("team");
+    expect([emoji.Focused(), name.Focused(), desc.Focused()]).toEqual([false, true, false]);
+    name.Blur();
+    type("ignored");
+    control("member-agent-alpha").onChange({ checked: true });
+    nodes().find((node) => node.type === "button" && node.args[0]?.text === "Speichern").args[0].onPress();
+    await flushPromises(8);
+    expect(host.rpcCalls.filter(({ method }) => method === "saveTeam")).toMatchObject([
+      { input: { input: { name: "Bananenteam", emoji: "🍎", description: "Obst" } } },
+    ]);
+  });
+
+  it.each(["team", "agent"])("keeps long %s emoji previews inside their tiles without changing the draft", async (kind) => {
+    const host = setupFakeHost({ platform: "macos", select: async () => `create-${kind}` });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.titlebar[0].run();
+    await flushPromises();
+    const win = host.windows.find((item) => item.id === "create-entry");
+    const nodes = () => collect(win.render(host.view, host.props));
+    if (kind === "agent") {
+      nodes().find((node) => node.args[0]?.label === "Vorlage Leerer Agent").args[0].onPress();
+      nodes().find((node) => node.args[0]?.key === "avatar-emoji").args[0].onPress();
+    }
+    const emoji: FakeEditor = nodes().find((node) => node.args[0]?.key === `field-${kind}-emoji`).args[0].editor;
+    const previews = () => nodes().filter((node) => node.type === "frame" && (node.args[0]?.w === 52 || node.args[0]?.key === "avatar-emoji"));
+    emoji.SetText("Banaaaaaaaaaaaaaaaaaana");
+    expect(previews()).toHaveLength(kind === "agent" ? 2 : 1);
+    for (const frame of previews()) {
+      expect(frame.args[0].clip).toBe(true);
+      expect(collect(frame).find((node) => node.type === "text")?.args[1]).toMatchObject({ noWrap: true, truncate: true });
+    }
+    expect(emoji.Text()).toBe("Banaaaaaaaaaaaaaaaaaana");
+    emoji.SetText("👩🏽‍💻");
+    for (const frame of previews()) expect(collect(frame).some((node) => node.type === "text" && node.args[0] === "👩🏽‍💻")).toBe(true);
   });
 
   it("keeps a failed chat picker team draft editable and cancels without creating a session", async () => {
@@ -3800,6 +3881,17 @@ describe("shared team group chat UI", () => {
     expect(renderWindow().args[0].scrollY).not.toBe(true);
     expect(renderPanel().args[0].pt ?? 0).toBe(0);
     expectRebuildsForEveryField("team-chat-window", renderWindow);
+
+    // The separate chat window owns its own keyboard focus and unsent message.
+    const windowInput: FakeEditor = collect(renderWindow()).find((node) => node.args[0]?.key === "field-team-chat-window").args[0].editor;
+    windowInput.SetText("Entwurf im Chatfenster");
+    windowInput.Focus();
+    const panelInput: FakeEditor = tree().find((node) => node.args[0]?.key === "field-team-chat-panel").args[0].editor;
+    panelInput.Focus();
+    expect(windowInput.Focused()).toBe(true);
+    expect(windowInput.Text()).toBe("Entwurf im Chatfenster");
+    panelInput.Blur();
+    windowInput.Blur();
 
     findButton(host, "Zurück").onPress();
     await flushPromises();
