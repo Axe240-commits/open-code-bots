@@ -88,6 +88,7 @@
   "Cost limit per run reached": "Cost limit per run reached",
   "Costs per day in US dollars": "Costs per day in US dollars",
   "Costs per run in US dollars": "Costs per run in US dollars",
+  "Create a bot or team": "Create a bot or team",
   "Create and open chat": "Create and open chat",
   "Create your first agent?": "Create your first agent?",
   "Created: {{date}}": "Created: {{date}}",
@@ -288,6 +289,7 @@
   "Request failed ({{status}})": "Request failed ({{status}})",
   "Result unknown": "Result unknown",
   "Resume": "Resume",
+  "Resume creation": "Resume creation",
   "Resume routine": "Resume routine",
   "Review (Git & GitHub)": "Review (Git & GitHub)",
   "Routine": "Routine",
@@ -314,6 +316,7 @@
   "Save": "Save",
   "Save everything as a backup …": "Save everything as a backup …",
   "Save limits": "Save limits",
+  "Save or cancel the draft in the agents panel first.": "Save or cancel the draft in the agents panel first.",
   "Save team board": "Save team board",
   "Save the team first, then you can add routines.": "Save the team first, then you can add routines.",
   "Save {{file}} …": "Save {{file}} …",
@@ -509,6 +512,8 @@
   "{{name}}, chosen": "{{name}}, chosen",
   "{{read}} read, {{write}} written": "{{read}} read, {{write}} written",
   "“{{name}}” answers questions with sources from the web and cannot change your files. Its chat opens right away, with all agents next to it.": "“{{name}}” answers questions with sources from the web and cannot change your files. Its chat opens right away, with all agents next to it.",
+  "➕ Create a new bot": "➕ Create a new bot",
+  "➕ Create a new team": "➕ Create a new team",
   "👥 How the team chat works: every member runs in its own persistent working chat and posts visibly under its own name in the shared team chat. Use @Name to address someone directly. Important results can be stored on the shared team board below.": "👥 How the team chat works: every member runs in its own persistent working chat and posts visibly under its own name in the shared team chat. Use @Name to address someone directly. Important results can be stored on the shared team board below.",
   "🛡️ These still ask first: file access outside the working folder, reading and searching protected files (.env, keys), and known risky shell commands (e.g. rm, sudo, git push, git reset --hard, npm publish). This is not complete protection: other shell commands run without asking, even if they read secrets (e.g. cat .env) or have outside effects.": "🛡️ These still ask first: file access outside the working folder, reading and searching protected files (.env, keys), and known risky shell commands (e.g. rm, sudo, git push, git reset --hard, npm publish). This is not complete protection: other shell commands run without asking, even if they read secrets (e.g. cat .env) or have outside effects."
 }

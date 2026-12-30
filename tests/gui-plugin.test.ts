@@ -1305,9 +1305,157 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     await flushPromises(8);
     expect(saves()).toHaveLength(1);
     const select = host.dialogCalls.find((call: any) => call.method === "SelectAsync")!;
-    expect(select.args[0].options.map((item: any) => item.value)).toEqual(["ensureSession:agent-new", "teamSession:team-alpha"]);
+    expect(select.args[0].options.map((item: any) => item.value)).toEqual(["create-agent", "create-team", "ensureSession:agent-new", "teamSession:team-alpha"]);
     expect(host.opened.at(-1)).toBe("chat-team-alpha");
     expect(panels().at(-1)).toEqual(["agents", { sessionId: "chat-team-alpha" }]);
+  });
+
+  it.each([
+    ["de", "Neuen Bot erstellen", "Neues Team erstellen"],
+    ["en", "Create a new bot", "Create a new team"],
+  ])("offers creation first in the %s chat picker, without changing the active chat shortcut", async (locale, bot, crew) => {
+    const host = setupFakeHost({ locale, select: async () => null });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.titlebar[0].run();
+    await flushPromises();
+    const picker = host.dialogCalls.find((call) => call.method === "SelectAsync")!.args[0];
+    expect(picker.options.slice(0, 2)).toMatchObject([
+      { value: "create-agent", label: expect.stringContaining(bot) },
+      { value: "create-team", label: expect.stringContaining(crew) },
+    ]);
+    expect(host.opened).toEqual([]);
+    expect(host.calls.filter((name) => ["save", "saveTeam", "ensureSession", "teamSession"].includes(name))).toEqual([]);
+    host.show("existing");
+    host.commands.find((item) => item.id === "open").run();
+    host.titlebar[0].run();
+    await flushPromises();
+    expect(host.dialogCalls.filter((call) => call.method === "SelectAsync")).toHaveLength(1);
+    expect(host.dialogCalls.filter((call) => call.method === "TogglePanel").map((call) => call.args)).toEqual([
+      ["agents", { sessionId: "existing" }], ["agents", { sessionId: "existing" }],
+    ]);
+  });
+
+  it.each(["create-agent", "create-team"])("opens %s from the chat picker and only opens the new chat after one save", async (choice) => {
+    const bot = choice === "create-agent";
+    const host = setupFakeHost({ select: async () => choice });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    if (bot) host.titlebar[0].run();
+    else host.commands.find((item) => item.id === "open").run();
+    await flushPromises();
+    const editor = host.windows.find((item) => item.id === "create-entry");
+    expect(host.dialogCalls.some((call) => call.method === "WindowsOpen" && call.args[0] === "create-entry")).toBe(true);
+    const render = () => editor.render(host.view, host.props);
+    const control = (key: string) => collect(render()).find((node) => node.args[0]?.key === key)?.args[0];
+    if (bot) collect(render()).find((node) => node.args[0]?.label === "Vorlage Team-Lead").args[0].onPress();
+    const name = control(bot ? "field-agent-name" : "field-team-name").editor;
+    const before = render();
+    name.Focus();
+    expect(render()).not.toBe(before);
+    name.SetText("Nova");
+    if (!bot) control("member-agent-alpha").onChange({ checked: true });
+    const writes = () => host.rpcCalls.filter(({ method }) => ["save", "saveTeam", "ensureSession", "teamSession", "newChat"].includes(method));
+    expect(writes()).toEqual([]);
+    expect(host.opened).toEqual([]);
+    const save = collect(render()).find((node) => node.type === "button" && node.args[0]?.text === "Speichern").args[0];
+    save.onPress();
+    save.onPress();
+    await flushPromises(8);
+    expect(writes()).toMatchObject([
+      { method: bot ? "save" : "saveTeam", input: { input: { name: "Nova", ...(bot ? {} : { memberIDs: ["agent-alpha"] }) } } },
+      { method: bot ? "ensureSession" : "teamSession", input: { id: bot ? "agent-new" : "team-new" } },
+    ]);
+    const sessionId = bot ? "session-new" : "team-session-new";
+    expect(host.opened).toEqual([sessionId]);
+    expect(host.dialogCalls).toContainEqual({ method: "OpenPanel", args: ["agents", { sessionId }] });
+    expect(host.dialogCalls).toContainEqual({ method: "WindowsClose", args: ["create-entry"] });
+  });
+
+  it("keeps a failed chat picker team draft editable and cancels without creating a session", async () => {
+    const host = setupFakeHost({
+      select: async () => "create-team",
+      rpc: { saveTeam: () => { throw new Error("Speichern fehlgeschlagen"); } },
+    });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.titlebar[0].run();
+    await flushPromises();
+    const editor = host.windows.find((item) => item.id === "create-entry");
+    expect(editor).toBeDefined();
+    const nodes = () => collect(editor.render(host.view, host.props));
+    const byKey = (key: string) => nodes().find((node) => node.args[0]?.key === key).args[0];
+    byKey("field-team-name").editor.SetText("Entwurf");
+    byKey("member-agent-alpha").onChange({ checked: true });
+    nodes().find((node) => node.type === "button" && node.args[0]?.text === "Speichern").args[0].onPress();
+    await flushPromises(8);
+    expect(JSON.stringify(nodes())).toContain("Speichern fehlgeschlagen");
+    expect(byKey("field-team-name").editor.Text()).toBe("Entwurf");
+    byKey("cancel").onPress();
+    await flushPromises();
+    expect(host.dialogCalls).toContainEqual({ method: "WindowsClose", args: ["create-entry"] });
+    expect(host.calls.filter((method) => ["saveTeam", "teamSession", "ensureSession"].includes(method))).toEqual(["saveTeam"]);
+    expect(host.opened).toEqual([]);
+  });
+
+  it("resumes a dismissed chat picker dialog with the skill draft intact and cancels without writing", async () => {
+    const host = setupFakeHost({ select: async () => "create-agent" });
+    host.ctx.AddWindow = undefined;
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.titlebar[0].run();
+    await flushPromises();
+    expect(host.dialogCalls).toContainEqual({ method: "Open", args: ["create-entry"] });
+    const dialog = () => host.dialogs.find((item) => item.id === "create-entry");
+    const nodes = () => collect(dialog().render(host.view, {}));
+    const button = (text: string) => nodes().find((node) => [node.args[0]?.label, node.args[0]?.text].includes(text)).args[0];
+    const field = (key: string) => nodes().find((node) => node.args[0]?.key === key).args[0].editor;
+    button("Vorlage Leerer Agent").onPress();
+    field("field-agent-name").SetText("Nova");
+    button("Eigenen Skill hinzufügen").onPress();
+    button("Übernehmen").onPress();
+    expect(collect(dialog().render(host.view, {})).some((node) => node.args[0]?.role === "alert")).toBe(true);
+    field("field-skill-name").SetText("Prüfen");
+    field("field-skill-content").SetText("Testinhalt");
+    dialog().onDismiss();
+    host.show("existing");
+    expect(() => findButton(host, "Neuer Agent")).toThrow("control not found");
+    findButton(host, "Erstellung fortsetzen").onPress();
+    expect(field("field-skill-name").Text()).toBe("Prüfen");
+    host.i18n.change("en");
+    expect(field("field-skill-content").Text()).toBe("Testinhalt");
+    button("Apply").onPress();
+    expect(field("field-agent-name").Text()).toBe("Nova");
+    expect(JSON.stringify(nodes())).toContain("Prüfen");
+    button("Cancel").onPress();
+    expect(host.dialogCalls.at(-1)?.method).toBe("Close");
+    expect(host.opened).toEqual([]);
+    expect(host.calls.filter((method) => ["save", "ensureSession", "newChat"].includes(method))).toEqual([]);
+    expect(findButton(host, "New agent")).toBeTruthy();
+  });
+
+  it("does not overwrite an existing panel draft from the chat picker", async () => {
+    const host = setupFakeHost({ select: async () => "create-team" });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.show("existing");
+    findButton(host, "Details").onPress();
+    await flushPromises();
+    host.editors.find((item) => item.Text() === "Alpha")!.SetText("Nicht gespeichert");
+    host.show(null);
+    host.titlebar[0].run();
+    await flushPromises();
+    expect(host.dialogCalls.some((call) => call.method === "WindowsOpen")).toBe(false);
+    expect(host.toasts.at(-1)?.description).toContain("Entwurf");
+    host.show("existing");
+    findButton(host, "Speichern").onPress();
+    await flushPromises(8);
+    expect(host.rpcCalls.find((call) => call.method === "save")?.input).toMatchObject({ id: "agent-alpha", input: { name: "Nicht gespeichert" } });
   });
 
   it("does not create the first agent twice when its chat fails to open", async () => {
@@ -3394,8 +3542,8 @@ describe("shared team group chat UI", () => {
     findButton(host, "In eigenem Fenster öffnen").onPress();
     await flushPromises();
     expect(host.dialogCalls).toContainEqual({ method: "WindowsOpen", args: ["team-chat", { title: "👥 Alpha-Team" }] });
-    expect(host.windows).toHaveLength(1);
-    expect(JSON.stringify(host.windows[0].render(host.view))).toContain("Erster **Beitrag**");
+    expect(host.windows.filter((item) => item.id === "team-chat")).toHaveLength(1);
+    expect(JSON.stringify(host.windows.find((item) => item.id === "team-chat").render(host.view))).toContain("Erster **Beitrag**");
 
     // Team editor lets the user switch to Mentions only and No lead (all equal).
     findButton(host, "Bearbeiten & Team-Board").onPress();
@@ -3451,7 +3599,7 @@ describe("shared team group chat UI", () => {
     await flushPromises();
     panelEd.SetText("Nachricht im Panel für B");
     expect(winEd.Text()).toBe("Nachricht im Fenster für A");
-    const winNodes = collect(host.windows[0].render(host.view));
+    const winNodes = collect(host.windows.find((item) => item.id === "team-chat").render(host.view));
     winNodes.find((n) => n.type === "button" && n.args?.[0]?.key === "send-team-chat")!.args[0].onPress();
     finishPost!();
     await flushPromises();
@@ -3587,7 +3735,7 @@ describe("shared team group chat UI", () => {
     expectRebuildsForEveryField("team-chat-panel", renderPanel);
     findButton(host, "In eigenem Fenster öffnen").onPress();
     await flushPromises();
-    expectRebuildsForEveryField("team-chat-window", () => host.windows[0].render(host.view));
+    expectRebuildsForEveryField("team-chat-window", () => host.windows.find((item) => item.id === "team-chat").render(host.view));
 
     findButton(host, "Zurück").onPress();
     await flushPromises();

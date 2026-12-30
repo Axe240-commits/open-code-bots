@@ -8,7 +8,7 @@ Du brauchst OpenCode mit einem Modell, das in einem normalen Chat antwortet, und
 
 Ein Agent, der Fragen mit Quellen aus dem Web beantwortet. Deine Dateien ändern kann er nicht.
 
-1. Klicke in der Titelleiste auf **Agents**. Ist kein Chat offen, bietet das Plugin an, diesen Agenten anzulegen: Drücke **Anlegen und Chat öffnen** und mach mit Schritt 4 weiter. Hast du schon Agenten, wählst du zuerst, wessen Chat sich öffnen soll; daneben erscheint dann das Panel.
+1. Klicke in der Titelleiste auf **Agents**. Ist kein Chat offen und hast du noch keine Agenten, drücke **Anlegen und Chat öffnen** und mach mit Schritt 4 weiter. Erscheint die Chatauswahl, wähle „Neuen Bot erstellen“, dann **Recherche-Bote** und **Speichern**. Weiter mit Schritt 4.
 2. Drücke **Mit „Recherche-Bote“ anfangen**. Hast du schon Agenten, drücke **Neuer Agent** und wähle die Vorlage **Recherche-Bote**.
 3. Lass alles, wie es ist, drücke **Speichern** und dann **Chat öffnen**. Bei mehreren Agenten klickst du stattdessen auf das Bild des Agenten.
 4. Frag ihn etwas, zum Beispiel: „Welche Node.js-Version ist die aktuelle LTS, und wie lange wird sie unterstützt?“
@@ -39,7 +39,7 @@ Mit den Rechten der Vorlage fragt er, bevor er schreibt. Die Anfrage wartet in d
 ### Ein Team, das baut und prüft
 
 1. Lege aus den Vorlagen **Team-Lead**, **Test-Schreiber** und **Repo-Reviewer** drei Agenten an, alle mit deinem Projekt als **Arbeitsordner**.
-2. Öffne den Reiter **Teams** und drücke **Neues Team**. Hake alle drei an und wähle den Team-Lead als **Team-Lead**.
+2. Öffne den Reiter **Teams** und drücke **Neues Team**. Auf der Startseite kannst du über das Gehirn-Symbol direkt „Neues Team erstellen“ wählen. Hake alle drei an und wähle den Team-Lead als **Team-Lead**.
 3. Schreibe als **Teamziel / Standardauftrag** zum Beispiel: „Ergänze fehlende Tests für die wichtigsten Funktionen und lass sie prüfen.“
 4. **Speichern**, dann den Blitz auf der Karte des Teams drücken.
 
