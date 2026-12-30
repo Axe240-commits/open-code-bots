@@ -375,10 +375,12 @@ function normalizeEmoji(raw: unknown, fallback: string): string {
   const text = String(raw ?? "").trim();
   if (!text) return fallback;
   // Bound segmentation and reject pathological runs of combining marks.
-  const first = graphemes.segment(text.slice(0, 64)).containing(0)?.segment;
-  if (!first || first.length > 32) return fallback;
+  const segments = graphemes.segment(text.slice(0, 64));
+  const first = segments.containing(0)?.segment;
+  if (!first || Array.from(first).length > 16) return fallback;
   if (Array.from(first).length > 1) return first;
-  return Array.from(text.slice(0, 4)).slice(0, 2).join("");
+  const second = segments.containing(first.length)?.segment;
+  return second && Array.from(second).length === 1 ? first + second : first;
 }
 
 function normalizeInput(raw: unknown, fallbackDirectory: string, legacy = false): AgentInput {

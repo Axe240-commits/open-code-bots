@@ -152,6 +152,15 @@ describe("emoji picker persistence", () => {
     const team = await h.rpc("saveTeam", { input: { name: "Orbit", memberIDs: [bot.id], emoji: "  " } });
     expect(team).toMatchObject({ emoji: "👥" });
   });
+
+  it("never saves part of a second joined emoji or a long combining sequence", async () => {
+    const h = await createHarness();
+    harness = h;
+    const bot = await saveAgent(h, makeAgent({ emoji: "🍌👩‍💻" }));
+    expect(bot.emoji).toBe("🍌");
+    const team = await h.rpc("saveTeam", { input: { name: "QA", memberIDs: [bot.id], emoji: `a${"\u0301".repeat(30)}` } });
+    expect(team).toMatchObject({ emoji: "👥" });
+  });
 });
 
 describe("load failures (K3)", () => {
