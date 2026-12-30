@@ -4,7 +4,9 @@ Stand: 30.12.2026
 
 ## Kurzüberblick
 
-**Startseite:** Ohne geöffneten Chat und mit vorhandenen Agenten bietet die Chatauswahl zuerst „Neuen Bot erstellen“ und „Neues Team erstellen“ an. Vorhandene Chats stehen darunter. Die Aktionen sind über das Gehirn-Symbol und den Tastaturbefehl erreichbar.
+**Startseite:** Ohne geöffneten Chat und mit vorhandenen Agenten zeigt die Chatauswahl die Aktionen „Neuen Bot erstellen“ und „Neues Team erstellen“ unter „Neu erstellen“. Bestehende Chats folgen unter „Agenten“ und „Teams“. Die Auswahl ist über das Gehirn-Symbol und den Tastaturbefehl erreichbar.
+
+**macOS:** Die separaten Fenster für die Erstellung und den Team-Chat halten den Bereich über der Kopfzeile für die Fensterknöpfe frei. Das Seitenpanel und eingebettete Dialoge behalten ihre bisherigen Abstände.
 
 Im isolierten Webclient von OpenCode 2.7.0 (323 × 692) beide Einträge per Klick geöffnet, Team mit Mitglied und Bot aus leerer Vorlage gespeichert, jeweils mit dem neuen Eintrag im passenden Panel. Der Webclient verwendete den Dialog. Das separate native Fenster ist im simulierten Host geprüft.
 

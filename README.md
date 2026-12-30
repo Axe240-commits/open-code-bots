@@ -106,7 +106,7 @@ Changing languages leaves saved tasks, skills, memory, messages and automation n
 - **Command palette:** "Open agents panel" (default shortcut `Cmd/Ctrl+Alt+A`)
 - **Side panel `+` menu:** **Agents**
 
-With a chat open, the brain icon toggles the side panel. On the start page, choose **Create a new bot** or **Create a new team** at the top of the picker, or select an existing chat below. Pick a template for a bot or select members for a team. You can cancel before saving without creating a chat.
+With a chat open, the brain icon toggles the side panel. On the start page, choose **Create a new bot** or **Create a new team** under **Create new**. To open an existing chat, look under **Agents** or **Teams** below. Pick a template for a new bot or select members for a new team. You can cancel before saving without creating a chat.
 
 Saving opens the new chat with the side panel. If you close the editor window, use the brain icon or **Resume creation** in the panel to return to your draft during the same session. **Cancel** discards your draft.
 

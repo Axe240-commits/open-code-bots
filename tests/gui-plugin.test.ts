@@ -165,6 +165,7 @@ type FakeHostOptions = {
   /** Whether the user is writing in the chat. */
   writing?: boolean;
   locale?: string;
+  platform?: "macos" | "windows" | "linux" | "web";
   agents?: AgentView[];
   teams?: TeamView[];
   skills?: Array<{ id: string; name: string; description: string }>;
@@ -385,6 +386,7 @@ function setupFakeHost(options: FakeHostOptions = {}) {
           },
         };
       }
+      if (name === "App") return { Platform: options.platform ?? "linux" };
       if (name === "System") return { OpenExternal: (url: string) => void externalUrls.push(url) };
       if (name === "Windows") {
         return {
@@ -1312,9 +1314,9 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
   });
 
   it.each([
-    ["de", "Neuen Bot erstellen", "Neues Team erstellen"],
-    ["en", "Create a new bot", "Create a new team"],
-  ])("offers creation first in the %s chat picker, without changing the active chat shortcut", async (locale, bot, crew) => {
+    ["de", "Neuen Bot erstellen", "Neues Team erstellen", "Chat öffnen oder neu erstellen", "Neu erstellen", "Agenten"],
+    ["en", "Create a new bot", "Create a new team", "Open or create a chat", "Create new", "Agents"],
+  ])("groups actions before agents and teams in the %s chat picker without changing the active chat shortcut", async (locale, bot, crew, title, create, agents) => {
     const host = setupFakeHost({ locale, select: async () => null });
     installTaskStub();
     (await loadGui()).setup(host.ctx);
@@ -1322,10 +1324,14 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     host.titlebar[0].run();
     await flushPromises();
     const picker = host.dialogCalls.find((call) => call.method === "SelectAsync")!.args[0];
-    expect(picker.options.slice(0, 2)).toMatchObject([
-      { value: "create-agent", label: expect.stringContaining(bot) },
-      { value: "create-team", label: expect.stringContaining(crew) },
+    expect(picker.options).toMatchObject([
+      { value: "create-agent", label: expect.stringContaining(bot), group: create },
+      { value: "create-team", label: expect.stringContaining(crew), group: create },
+      { value: "ensureSession:agent-alpha", label: expect.stringContaining("Alpha"), group: agents },
+      { value: "teamSession:team-alpha", label: expect.stringContaining("Alpha-Team"), group: "Teams" },
     ]);
+    expect(picker.title).toBe(title);
+    expect(picker.placeholder).toBe(locale === "de" ? "Agent oder Team wählen …" : "Choose an agent or team …");
     expect(host.opened).toEqual([]);
     expect(host.calls.filter((name) => ["save", "saveTeam", "ensureSession", "teamSession"].includes(name))).toEqual([]);
     host.show("existing");
@@ -1338,9 +1344,33 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     ]);
   });
 
+  it.each(["macos", "windows", "linux"] as const)("reserves space for window controls only on macOS in the %s creation window", async (platform) => {
+    const host = setupFakeHost({ platform, select: async () => "create-agent" });
+    installTaskStub();
+    (await loadGui()).setup(host.ctx);
+    await flushPromises();
+    host.titlebar[0].run();
+    await flushPromises();
+    const win = host.windows.find((item) => item.id === "create-entry");
+    const render = () => win.render(host.view, host.props);
+    const checkPage = () => {
+      const root = render();
+      expect(render()).toBe(root);
+      expect(root.args[0].pt ?? 0).toBe(platform === "macos" ? 32 : 0);
+      expect(root.args[0].scrollY).not.toBe(true);
+      const nodes = collect(root);
+      expect(nodes.some((node) => node.args[0]?.label === "Zurück")).toBe(true);
+      return nodes;
+    };
+    checkPage().find((node) => node.args[0]?.label === "Vorlage Leerer Agent").args[0].onPress();
+    checkPage().find((node) => node.args[0]?.text === "Eigenen Skill hinzufügen").args[0].onPress();
+    expect(checkPage().some((node) => node.args[0]?.key === "field-skill-name")).toBe(true);
+    expect(host.panels[0].render(host.view, host.props).args[0].pt ?? 0).toBe(0);
+  });
+
   it.each(["create-agent", "create-team"])("opens %s from the chat picker and only opens the new chat after one save", async (choice) => {
     const bot = choice === "create-agent";
-    const host = setupFakeHost({ select: async () => choice });
+    const host = setupFakeHost({ platform: "macos", select: async () => choice });
     installTaskStub();
     (await loadGui()).setup(host.ctx);
     await flushPromises();
@@ -1350,6 +1380,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     const editor = host.windows.find((item) => item.id === "create-entry");
     expect(host.dialogCalls.some((call) => call.method === "WindowsOpen" && call.args[0] === "create-entry")).toBe(true);
     const render = () => editor.render(host.view, host.props);
+    expect(render().args[0].pt).toBe(32);
     const control = (key: string) => collect(render()).find((node) => node.args[0]?.key === key)?.args[0];
     if (bot) collect(render()).find((node) => node.args[0]?.label === "Vorlage Team-Lead").args[0].onPress();
     const name = control(bot ? "field-agent-name" : "field-team-name").editor;
@@ -1403,7 +1434,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
   });
 
   it("resumes a dismissed chat picker dialog with the skill draft intact and cancels without writing", async () => {
-    const host = setupFakeHost({ select: async () => "create-agent" });
+    const host = setupFakeHost({ platform: "macos", select: async () => "create-agent" });
     host.ctx.AddWindow = undefined;
     installTaskStub();
     (await loadGui()).setup(host.ctx);
@@ -1412,6 +1443,7 @@ describe("Psychoscript GUI review-9 coverage (H29/W73)", () => {
     await flushPromises();
     expect(host.dialogCalls).toContainEqual({ method: "Open", args: ["create-entry"] });
     const dialog = () => host.dialogs.find((item) => item.id === "create-entry");
+    expect(dialog().render(host.view, {}).args[0].pt ?? 0).toBe(0);
     const nodes = () => collect(dialog().render(host.view, {}));
     const button = (text: string) => nodes().find((node) => [node.args[0]?.label, node.args[0]?.text].includes(text)).args[0];
     const field = (key: string) => nodes().find((node) => node.args[0]?.key === key).args[0].editor;
@@ -3714,6 +3746,7 @@ describe("shared team group chat UI", () => {
     const alpha = agent("agent-alpha", "Alpha");
     const crew = team("team-a", "Crew", alpha.id);
     const host = setupFakeHost({
+      platform: "macos",
       agents: [alpha],
       teams: [crew],
       rpc: {
@@ -3762,7 +3795,11 @@ describe("shared team group chat UI", () => {
     expectRebuildsForEveryField("team-chat-panel", renderPanel);
     findButton(host, "In eigenem Fenster öffnen").onPress();
     await flushPromises();
-    expectRebuildsForEveryField("team-chat-window", () => host.windows.find((item) => item.id === "team-chat").render(host.view));
+    const renderWindow = () => host.windows.find((item) => item.id === "team-chat").render(host.view);
+    expect(renderWindow().args[0].pt).toBe(32);
+    expect(renderWindow().args[0].scrollY).not.toBe(true);
+    expect(renderPanel().args[0].pt ?? 0).toBe(0);
+    expectRebuildsForEveryField("team-chat-window", renderWindow);
 
     findButton(host, "Zurück").onPress();
     await flushPromises();
