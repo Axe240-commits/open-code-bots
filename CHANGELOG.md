@@ -32,6 +32,8 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 
 ### Fixed
 
+- The chat picker groups creation actions separately from agents and teams. On macOS, the editor and team chat windows leave space above the header for the window controls.
+
 - OpenCode 2.7.0: the control center can answer identical copies of an approval in the session's folder. Conflicting requests still require a decision in the chat.
 - Deleting a team waits for cancelled replies to finish writing, including when its last member is deleted. A failed working chat cleanup is listed with its session ID, even after a restart.
 - A temporary connection failure no longer replaces an existing working chat.
@@ -48,6 +50,8 @@ Changes that users notice. There is no numbered release yet; the plugin is insta
 - An interrupted change of a team's lead no longer locks the team for ever when its chat has been deleted
 
 ## Aktuelle Änderungen auf Deutsch
+
+- **Darstellung:** Die Chatauswahl trennt „Neu erstellen“, „Agenten“ und „Teams“ mit Überschriften. Auf dem Mac bleibt in den separaten Fenstern für die Erstellung und den Team-Chat oben Platz für die Fensterknöpfe.
 
 - **Startseite:** Über das Gehirn-Symbol kannst du direkt in der Chatauswahl einen Bot oder ein Team anlegen.
 - **Team-Chat:** Mitglieder schreiben unter ihrem eigenen Namen. Mit `@Name` verteilst du Aufgaben. Der Chat lässt sich im eigenen Fenster öffnen, mit oder ohne Teamleitung.

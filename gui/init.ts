@@ -182,6 +182,7 @@ export default plugin.defineWindow((ctx) => {
   const Notifications = ctx.GetService("Notifications");
   const Workspace = ctx.GetService("Workspace");
   const System = ctx.GetService("System");
+  const isMac = ctx.GetService("App").Platform === "macos";
   const Windows = (() => {
     try {
       return ctx.GetService("Windows");
@@ -1491,14 +1492,17 @@ export default plugin.defineWindow((ctx) => {
     const directory = state.meta.defaultDirectory || "";
     pickerOpen = true;
     try {
+      const createGroup = t("Create new");
+      const agentsGroup = t("Agents");
+      const teamsGroup = t("Teams");
       const picked = await Dialog.SelectAsync({
-        title: t("Whose chat do you want to open?"),
+        title: t("Open or create a chat"),
         placeholder: t("Choose an agent or team …"),
         options: [
-          { value: "create-agent", label: t("➕ Create a new bot") },
-          { value: "create-team", label: t("➕ Create a new team") },
-          ...state.agents.map((item) => ({ value: `ensureSession:${item.id}`, label: `${item.emoji} ${item.name}` })),
-          ...state.teams.map((item) => ({ value: `teamSession:${item.id}`, label: `${item.emoji} ${item.name}` })),
+          { value: "create-agent", label: t("➕ Create a new bot"), group: createGroup },
+          { value: "create-team", label: t("➕ Create a new team"), group: createGroup },
+          ...state.agents.map((item) => ({ value: `ensureSession:${item.id}`, label: `${item.emoji} ${item.name}`, group: agentsGroup })),
+          ...state.teams.map((item) => ({ value: `teamSession:${item.id}`, label: `${item.emoji} ${item.name}`, group: teamsGroup })),
         ],
       });
       if (!picked) return;
@@ -3680,19 +3684,29 @@ export default plugin.defineWindow((ctx) => {
     })!;
   }
 
+  function withWindowInset(content: UiNode): UiNode {
+    // macOS draws its window controls over the content. Keep the inset above the scrolling page.
+    return isMac ? ui.col({ key: "aux-window-inset", w: "full", h: "full", grow: 1, minH: 0, pt: 32 }, [content]) : content;
+  }
+
+  function renderCreateEntryPage(kind: CreateKind, skillOpen: boolean): UiNode | null {
+    if (state.blocked) return page(header(createEntryTitle(kind), undefined, []), [loadErrorView()], [
+      ui.button({ text: t("Cancel"), variant: "neutral", disabled: state.saving, onPress: backToList }),
+    ]);
+    if (skillOpen) return page(header(t("Custom skill"), undefined, [], closeSkillDialog), [errorBanner(), ...skillFields()], skillActions());
+    if (state.view.mode === "templates") return renderTemplates();
+    if (state.view.mode === "edit") return renderAgentEditor();
+    if (state.view.mode === "team-edit") return renderTeamEditor();
+    if (state.view.mode === "routine") return renderRoutineEditor();
+    return null;
+  }
+
   function renderCreateEntry(view: View, surface: "window" | "dialog"): UiNode | null {
     const entry = createEntry;
     if (entry?.surface !== surface) return null;
     return view.Memo(`create-entry-${surface}`, `${localeId()}:${changed.Version()}:${panelEditorVersions()}:${view.dark}`, () => {
-      if (state.blocked) return page(header(createEntryTitle(entry.kind), undefined, []), [loadErrorView()], [
-        ui.button({ text: t("Cancel"), variant: "neutral", disabled: state.saving, onPress: backToList }),
-      ]);
-      if (entry.skillOpen) return page(header(t("Custom skill"), undefined, [], closeSkillDialog), [errorBanner(), ...skillFields()], skillActions());
-      if (state.view.mode === "templates") return renderTemplates();
-      if (state.view.mode === "edit") return renderAgentEditor();
-      if (state.view.mode === "team-edit") return renderTeamEditor();
-      if (state.view.mode === "routine") return renderRoutineEditor();
-      return null;
+      const content = renderCreateEntryPage(entry.kind, entry.skillOpen);
+      return content && surface === "window" ? withWindowInset(content) : content;
     }) ?? null;
   }
 
@@ -3749,7 +3763,7 @@ export default plugin.defineWindow((ctx) => {
       minHeight: 420,
       render: (view: View) =>
         view.Memo(`team-chat-window`, `${localeId()}:${changed.Version()}:${teamChatWinEd.Version()}:${state.teamChatWindowId ?? ""}:${view.dark}`, () =>
-          state.teamChatWindowId ? renderTeamChat(state.teamChatWindowId, true) : emptyState("👥", t("No team selected."), []),
+          withWindowInset(state.teamChatWindowId ? renderTeamChat(state.teamChatWindowId, true) : emptyState("👥", t("No team selected."), [])),
         )!,
       onClose: () => {
         state.teamChatWindowId = null;
